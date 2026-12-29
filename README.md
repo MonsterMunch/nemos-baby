@@ -12,7 +12,32 @@ Dory 2.0 4B AI on your Android phone. No cloud. No subscription.
 
 [![SHARE ON WHATSAPP](https://img.shields.io/badge/SHARE-WHATSAPP-25D366?style=for-the-badge&logo=whatsapp&logoColor=white)](https://wa.me/?text=https%3A%2F%2Fgithub.com%2FMonsterMunch%2Fnemos-baby%2Freleases)
 
-**v0.3.10 (build 18) now available.** In-app feedback, private anonymous feedback form, screenshot sharing and GitHub issue templates. Optional automatic app and approved model updates on unmetered connections, cached model recovery, and retry/resume for interrupted direct downloads. Report Bug with privacy-safe diagnostics, resumable direct-download recovery, independent model switching, and chat finalisation fixes. Local chat persistence, left-side history drawer, per-model prompt and temperature settings, and offline speech disconnect recovery. Compose while Dory reasons, bounded reasoning with direct-answer retry, and continuously rotating diagnostic and native logs. Android-managed background model downloads survive activity recreation and resume after network interruptions.  Version and build appear in the app, installer label and APK filename. Update compares installed and available versions. Redesigned chat, animated brain, Stop, live activity, diagnostic logs, Update button, optional abliterated model and improved microphone handling. Original build ran successfully on the reference phone; this update has not yet been device-tested. Permanent release signing verified. **Migrating from build 6 or older?** Uninstall the old debug-signed app once, then install this APK (model must be downloaded again). Subsequent official updates use the same release certificate. [All releases](https://github.com/MonsterMunch/nemos-baby/releases)
+## What you can do
+
+- Ask questions by text or offline microphone. Both model variants can be installed and switched without re-downloading.
+- Read older messages while Dory responds, stop generation, and resume saved chats.
+- Change response length, temperature and reasoning under **☰ → Model settings**.
+- Update via **Update**, or report a problem via **Feedback** (diagnostic logs are optional).
+
+## Try these prompts
+
+| Example | What to look for |
+|---|---|
+| `What is the capital of France? Answer in one word.` | Paris; a short direct answer. |
+| `How many r's are in strawberry?` | Three. |
+| `Write a funny, sarcastic review of a broken toaster in 3 sentences.` | The requested tone and length. |
+| `Explain how solar panels work in five bullets.` | A structured explanation without an unnecessary preamble. |
+| `Compare trains and cars for a 200 km trip.` | A balanced longer response. |
+
+These are suggested checks, not fabricated model outputs. Compare Original and community-abliterated Dory in a fresh chat using the same settings. The response header records time to first answer and total duration; results vary by device and model. See [model-quality issue #33](https://github.com/MonsterMunch/nemos-baby/issues/33).
+
+## Installation and updates
+
+**v0.3.10 (build 18) is available.** The next release is being built.
+
+Tap the download button, install the signed APK and select a model. Each model takes around 2.7–2.8 GB. Once installed, chat works offline.
+
+Android asks for confirmation before installing sideloaded APK updates. **Migrating from build 6 or older?** The old debug-signed package must be uninstalled once; newer official builds use a persistent release certificate. [All releases](https://github.com/MonsterMunch/nemos-baby/releases).
 
 Reference device: **POCO F7 Ultra · Android 17 · Snapdragon 8 Elite**
 
