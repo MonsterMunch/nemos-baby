@@ -26,10 +26,10 @@ jobs:
           RUN: ${{ github.event.workflow_run.run_number }}
         run: |
           set -euo pipefail
-          test -f release/app-debug.apk
-          cp release/app-debug.apk release/nemos-baby.apk
+          test -f release/app-release.apk
+          cp release/app-release.apk release/nemos-baby.apk
           (cd release && sha256sum nemos-baby.apk > nemos-baby.apk.sha256)
           gh release create "android-build-$RUN" --repo "$REPO" --target "$REV" --prerelease \
             --title "Nemo's Baby experimental Android build $RUN" \
-            --notes "Automated ARM64 debug APK. Compilation and native payload checked; physical-device inference and microphone not yet verified. Downloads 2.78 GB model weights on first use." \
+            --notes "Automated ARM64 APK signed with the persistent Nemo release certificate. Signature and native payload verified; physical-device behavior not yet verified. Users migrating from builds 3–6 must uninstall the old debug-signed version once, then reinstall and download the model. Subsequent official releases use the same signing identity." \
             release/nemos-baby.apk release/nemos-baby.apk.sha256

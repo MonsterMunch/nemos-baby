@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'MonsterMunch/nemos-baby'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,11 +43,29 @@ jobs:
             export ANDROID_NDK_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk/27.2.12479018"
             bash scripts/build-engine.sh
           fi
-      - name: Assemble debug APK
-        run: gradle --no-daemon assembleDebug
+      - name: Assemble unsigned release APK
+        run: gradle --no-daemon assembleRelease
+      - name: Sign release with persistent private key
+        env:
+          NEMO_SIGNING_BUNDLE: ${{ secrets.NEMO_SIGNING_BUNDLE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$NEMO_SIGNING_BUNDLE"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          printf '%s' "${NEMO_SIGNING_BUNDLE%%:*}" | base64 --decode > "$work/key.pk8"
+          printf '%s' "${NEMO_SIGNING_BUNDLE#*:}" | base64 --decode > "$work/cert.der"
+          unset NEMO_SIGNING_BUNDLE
+          echo "418631ad3b7e84a4262f4144a09dcacc923bff9f277ec311631be10ef38df826  $work/cert.der" | sha256sum --check
+          tools="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/35.0.0"
+          "$tools/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$work/aligned.apk"
+          "$tools/apksigner" sign --key "$work/key.pk8" --cert "$work/cert.der" --v4-signing-enabled false --out app-release.apk "$work/aligned.apk"
+          "$tools/apksigner" verify --print-certs app-release.apk
       - name: Verify native payload
-        run: unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libdory.so'
+        run: unzip -l app-release.apk | grep 'lib/arm64-v8a/libdory.so'
       - uses: actions/upload-artifact@v4
         with:
           name: Nemos-Baby-Android
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app-release.apk
+          if-no-files-found: error
