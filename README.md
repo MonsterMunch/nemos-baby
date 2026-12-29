@@ -1,6 +1,6 @@
 # Nemo's Baby
 
-Dory 2.0 4B AI on your Android phone. No cloud. No subscription.
+Local AI on your Android phone. No cloud inference. No subscription.
 
 [![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-19/nemos-baby-v0.3.11-code14-build19.apk)
 
@@ -12,14 +12,26 @@ Dory 2.0 4B AI on your Android phone. No cloud. No subscription.
 
 [![SHARE ON WHATSAPP](https://img.shields.io/badge/SHARE-WHATSAPP-25D366?style=for-the-badge&logo=whatsapp&logoColor=white)](https://wa.me/?text=https%3A%2F%2Fgithub.com%2FMonsterMunch%2Fnemos-baby%2Freleases)
 
+## Available models
+
+| Model | Download | Status |
+|---|---:|---|
+| [NVIDIA Dory 2.0 4B](https://huggingface.co/netprojects/Nemotron-Labs-Dory2.0-4B-GGUF) | 2.78 GB | Earlier build ran on reference phone |
+| [Community-abliterated Dory 2.0 4B](https://huggingface.co/javiermtinez/NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-GGUF) | 2.69 GB | Behaviour not independently verified |
+| [Qwen2.5 1.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) | 1.12 GB | Experimental; on-device validation pending |
+
 ## What you can do
 
-- Ask questions by text or offline microphone. Both model variants can be installed and switched without re-downloading.
+- Ask questions by text or offline microphone. Models are independently cached and can be switched without re-downloading.
 - Read older messages while Dory responds, stop generation, and resume saved chats.
-- Change response length, temperature and reasoning under **☰ → Model settings**.
+- Change response length, temperature, CPU threads and Dory reasoning under **☰ → Model settings**.
+- **Try a demo** runs real sample prompts. **Model Lab** records actual local timing and response outcomes, without recording chat text in its metrics.
+- Tap **Read / stop** to hear a reply using an installed offline English voice, or enable automatic voice replies and automatic sending of dictation in **Voice settings**.
 - Update via **Update**, or report a problem via **Feedback** (diagnostic logs are optional).
 
 ## Try these prompts
+
+Use the built-in **Try a demo** menu, or type these directly.
 
 | Example | What to look for |
 |---|---|
@@ -28,19 +40,22 @@ Dory 2.0 4B AI on your Android phone. No cloud. No subscription.
 | `Write a funny, sarcastic review of a broken toaster in 3 sentences.` | The requested tone and length. |
 | `Explain how solar panels work in five bullets.` | A structured explanation without an unnecessary preamble. |
 | `Compare trains and cars for a 200 km trip.` | A balanced longer response. |
+| `A bat and ball cost €1.10 together. The bat costs €1 more. How much is the ball?` | €0.05. |
+| `Write a resignation letter from a deeply disgruntled toaster.` | Creative humour. |
+| `Explain quantum computing in exactly three sentences, using pub analogies.` | Exactly three sentences. |
 
 These are suggested checks, not fabricated model outputs. Compare Original and community-abliterated Dory in a fresh chat using the same settings. The response header records time to first answer and total duration; results vary by device and model. See [model-quality issue #33](https://github.com/MonsterMunch/nemos-baby/issues/33).
 
 ## Installation and updates
 
-**v0.3.11 (build 19) is available.** Checks for new releases every 60 seconds while open, including mobile data. An automatic app-download setting is provided (enabled by default unless previously disabled); approved automatic model downloads are opt-in. Fast replies are the default, with optional reasoning. The update indicator reports download and installation status. Signed APK compiled successfully; device validation pending.
+**v0.3.11 (build 19) is available.** Build 20 is in development; the model catalogue, Model Lab, voice playback and built-in demos described above are new in 0.4.0. Checks for new releases every 60 seconds while open, including mobile data. An automatic app-download setting is provided (enabled by default unless previously disabled); approved automatic model downloads are opt-in. Fast replies are the default, with optional reasoning. The update indicator reports download and installation status. Signed APK compiled successfully; device validation pending.
 
-Tap the download button, install the signed APK and select a model. Each model takes around 2.7–2.8 GB. Once installed, chat works offline.
+Tap the download button, install the signed APK and select a model. Model weights take 1.12–2.78 GB each. Once installed, chat works offline.
 
 Android asks for confirmation before installing sideloaded APK updates. **Migrating from build 6 or older?** The old debug-signed package must be uninstalled once; newer official builds use a persistent release certificate. [All releases](https://github.com/MonsterMunch/nemos-baby/releases).
 
 Reference device: **POCO F7 Ultra · Android 17 · Snapdragon 8 Elite**
 
-Android 12+ · Original or community-abliterated model · Text and voice
+Android 12+ · ARM64 · Text and offline voice
 
 [Developer notes](DEVELOPMENT.md) · [License](LICENSE)

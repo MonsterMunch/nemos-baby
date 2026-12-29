@@ -16,6 +16,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Run inference policy regression checks
+        run: bash scripts/test-policy.sh
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'

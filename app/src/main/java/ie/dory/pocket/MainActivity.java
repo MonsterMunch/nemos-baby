@@ -25,17 +25,18 @@ import java.util.concurrent.*;
 import java.util.regex.*;
 
 public final class MainActivity extends Activity {
-    private static final String[] MODEL_NAMES={"Original Dory 2.0","Abliterated Dory 2.0"};
-    private static final String[] MODEL_FILES={"Nemotron-Labs-Dory2.0-4B-Q4_K_M.gguf","NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-Q4_K_M.gguf"};
+    private static final String[] MODEL_NAMES={"Original Dory 2.0","Abliterated Dory 2.0","Qwen2.5 1.5B (experimental)"};
+    private static final String[] MODEL_FILES={"Nemotron-Labs-Dory2.0-4B-Q4_K_M.gguf","NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-Q4_K_M.gguf","qwen2.5-1.5b-instruct-q4_k_m.gguf"};
     private static final String[] MODEL_URLS={
         "https://huggingface.co/netprojects/Nemotron-Labs-Dory2.0-4B-GGUF/resolve/5f4c3ff3cbfacf3e965e1728b6901357b083245f/",
-        "https://huggingface.co/javiermtinez/NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-GGUF/resolve/fbc996281c0a52aa97324f6904eefc15e14827fb/"};
-    private static final String[] MODEL_HASHES={"8213078d65d599a17607644bca1a70f336d62f21f4a09152c0ccb309f787229c","db5385bfb08b0341a4fa6017387dad723045fb3a8e636f030cbdcf5315d14462"};
-    private static final long[] MODEL_SIZES={2776273856L,2693928128L};
+        "https://huggingface.co/javiermtinez/NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-GGUF/resolve/fbc996281c0a52aa97324f6904eefc15e14827fb/",
+        "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/"};
+    private static final String[] MODEL_HASHES={"8213078d65d599a17607644bca1a70f336d62f21f4a09152c0ccb309f787229c","db5385bfb08b0341a4fa6017387dad723045fb3a8e636f030cbdcf5315d14462","6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"};
+    private static final long[] MODEL_SIZES={2776273856L,2693928128L,1117320736L};
     // Legacy weights from builds 1–15; keep this list unchanged when changing the approved catalog above.
-    private static final String[] LEGACY_FILES={"Nemotron-Labs-Dory2.0-4B-Q4_K_M.gguf","NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-Q4_K_M.gguf"};
-    private static final String[] LEGACY_HASHES={"8213078d65d599a17607644bca1a70f336d62f21f4a09152c0ccb309f787229c","db5385bfb08b0341a4fa6017387dad723045fb3a8e636f030cbdcf5315d14462"};
-    private static final long[] LEGACY_SIZES={2776273856L,2693928128L};
+    private static final String[] LEGACY_FILES={"Nemotron-Labs-Dory2.0-4B-Q4_K_M.gguf","NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-Q4_K_M.gguf","qwen2.5-1.5b-instruct-q4_k_m.gguf"};
+    private static final String[] LEGACY_HASHES={"8213078d65d599a17607644bca1a70f336d62f21f4a09152c0ccb309f787229c","db5385bfb08b0341a4fa6017387dad723045fb3a8e636f030cbdcf5315d14462","6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"};
+    private static final long[] LEGACY_SIZES={2776273856L,2693928128L,1117320736L};
     private boolean foreground,updateChecking,modelMaintenance;
     private static final String FEEDBACK_FORM="https://docs.google.com/forms/d/e/1FAIpQLSflAOXrRl3V_V19IxBomB-EZfmnZHi6O8Eluqs91S2m_vNgPA/viewform?usp=publish-editor";
     private android.net.Uri feedbackScreenshot;
@@ -46,6 +47,7 @@ public final class MainActivity extends Activity {
     private Button updateButton;
     private String updateState="Checking for updates…";
     private String releaseETag,cachedReleaseUrl,cachedReleaseLabel;
+    private volatile long releaseBackoffUntil;
     private long cachedReleaseCode=-1;
     private static final int BG=0xff0a101d,PANEL=0xff151f30,EDGE=0xff29374b,TEXT=0xffe6edf7,MUTED=0xff91a3bd,ACCENT=0xff65e6cf;
     private static final long LIMIT_MS=600000;
@@ -56,7 +58,12 @@ public final class MainActivity extends Activity {
     private final String key=UUID.randomUUID().toString();
     private volatile Process engine;
     private volatile HttpURLConnection active;
-    private volatile boolean closed,ready,busy,generating,cancelRequested,firstText;
+    private volatile boolean closed,ready,busy,generating,cancelRequested,firstText,receivedProgress;
+    private long idleRecoveryAt;
+    private int activeThreads=6;
+    private android.speech.tts.TextToSpeech tts;
+    private boolean ttsReady,ttsStarting;
+    private String pendingSpeech;
     private volatile long requestStarted,lastActivity;
     private volatile int streamEvents,answerChars,reasoningChars;
     private volatile String phase="Preparing prompt";
@@ -90,12 +97,13 @@ public final class MainActivity extends Activity {
     private boolean chatDirty, listening;
     private long chatSavedAt;
     private int speechSession;
-    private static final String[] DEFAULT_PROMPTS={"Answer accurately and directly. Follow the requested format, tone and length. Be concise for simple requests.","Answer accurately and directly. Follow the requested format, tone and length. Be concise for simple requests."};
+    private static final String[] DEFAULT_PROMPTS={"Answer accurately and directly. Follow the requested format, tone and length. Be concise for simple requests.","Answer accurately and directly. Follow the requested format, tone and length. Be concise for simple requests.","Answer accurately and directly. Follow the requested format, tone and length. Be concise for simple requests."};
     private boolean voiceDownloading;
     private final Runnable ticker=new Runnable(){public void run(){
         if(closed)return;
         if(chatDirty&&SystemClock.elapsedRealtime()-chatSavedAt>=1000)saveChats();
         if(foreground){if(SystemClock.elapsedRealtime()-updatePollAt>=5000){updatePollAt=SystemClock.elapsedRealtime();pollAppUpdate(false);}checkAutomaticUpdates();}
+        if(foreground&&!busy&&ready&&(engine==null||!engine.isAlive())&&SystemClock.elapsedRealtime()-idleRecoveryAt>=15000){idleRecoveryAt=SystemClock.elapsedRealtime();ready=false;log("Idle engine exited · recovering");controls();boot();}
         if(foreground&&!busy&&SystemClock.elapsedRealtime()-modelPollAt>=15000){modelPollAt=SystemClock.elapsedRealtime();maintainModels(false);}
         if(generating){
             long elapsed=SystemClock.elapsedRealtime()-requestStarted;
@@ -103,8 +111,7 @@ public final class MainActivity extends Activity {
                 long quiet=SystemClock.elapsedRealtime()-lastActivity;
                 status.setText(phase+" · "+duration(elapsed)+" · idle "+duration(quiet));
                 if(pending!=null)pending.meta.setText(pending.started+" · "+phase+" "+duration(elapsed)+" · "+streamEvents+" events");
-                if(elapsed>=LIMIT_MS)cancelGeneration("Timed out after 10 minutes");
-                else if(quiet>=STALL_MS)cancelGeneration("Stalled: no engine response for 45s");
+                String timeout=InferencePolicy.timeout(elapsed,quiet,receivedProgress);if(timeout!=null)cancelGeneration(timeout);
             }
         }
         ui.postDelayed(this,250);
@@ -155,7 +162,7 @@ public final class MainActivity extends Activity {
         brain=new BrainView(this);header.addView(brain,new LinearLayout.LayoutParams(dp(38),dp(38)));
         LinearLayout headText=new LinearLayout(this);headText.setOrientation(1);headText.setPadding(dp(7),0,0,0);
         TextView title=text("Nemo's Baby",21,TEXT);title.setTypeface(null,Typeface.BOLD);headText.addView(title);headText.addView(text(versionDisplay(),11,MUTED));
-        modelPicker=text(MODEL_NAMES[variant]+"  ▾",12,MUTED);modelPicker.setContentDescription("Select Dory model");modelPicker.setOnClickListener(v->chooseModel());headText.addView(modelPicker);
+        modelPicker=text(MODEL_NAMES[variant]+"  ▾",12,MUTED);modelPicker.setContentDescription("Select local model");modelPicker.setOnClickListener(v->chooseModel());headText.addView(modelPicker);
         header.addView(headText,new LinearLayout.LayoutParams(0,-2,1));
         share=new IconButton("share","Share download link",false);header.addView(share,new LinearLayout.LayoutParams(dp(42),dp(42)));
         reset=button("New",PANEL,TEXT);reset.setContentDescription("New chat");LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-2,dp(42));rp.leftMargin=dp(6);header.addView(reset,rp);root.addView(header);
@@ -173,6 +180,7 @@ public final class MainActivity extends Activity {
         heroTitle=text("What’s on your mind?",24,TEXT);heroTitle.setGravity(Gravity.CENTER);heroTitle.setTypeface(null,Typeface.BOLD);hero.addView(heroTitle);
         TextView subtitle=text("Your conversations stay on this phone.",13,MUTED);subtitle.setGravity(Gravity.CENTER);subtitle.setPadding(0,dp(8),0,dp(14));hero.addView(subtitle);
         start=button("Download & start",ACCENT,BG);hero.addView(start,new LinearLayout.LayoutParams(dp(220),dp(48)));
+        Button demo=button("Try a demo",PANEL,ACCENT);LinearLayout.LayoutParams demoParams=new LinearLayout.LayoutParams(dp(220),dp(44));demoParams.topMargin=dp(8);hero.addView(demo,demoParams);demo.setOnClickListener(v->showDemoPrompts());
         body.addView(hero,new LinearLayout.LayoutParams(-1,-2));
         chatViewport=new FrameLayout(this);chatViewport.setVisibility(View.GONE);
         scroll=new ScrollView(this){
@@ -190,7 +198,7 @@ public final class MainActivity extends Activity {
         scroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->{if(!programmaticScroll){if(y<oldY&&scroll.canScrollVertically(1))followOutput=false;else if(y>oldY&&!scroll.canScrollVertically(1))followOutput=true;}updateJump();});
         body.addView(chatViewport,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout composer=new LinearLayout(this);composer.setGravity(Gravity.CENTER_VERTICAL);composer.setBackground(shape(PANEL,27,EDGE));composer.setPadding(dp(13),dp(6),dp(6),dp(6));
-        input=new EditText(this);input.setHint("Ask Dory anything");input.setTextColor(TEXT);input.setHintTextColor(MUTED);input.setMaxLines(5);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);input.setTextSize(16);input.setBackgroundColor(Color.TRANSPARENT);input.setPadding(0,dp(8),dp(4),dp(8));
+        input=new EditText(this);input.setHint("Ask anything");input.setTextColor(TEXT);input.setHintTextColor(MUTED);input.setMaxLines(5);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);input.setTextSize(16);input.setBackgroundColor(Color.TRANSPARENT);input.setPadding(0,dp(8),dp(4),dp(8));
         composer.addView(input,new LinearLayout.LayoutParams(0,-2,1));
         mic=new IconButton("mic","Dictate offline",false);composer.addView(mic,new LinearLayout.LayoutParams(dp(44),dp(44)));
         send=new IconButton("send","Send message",true);LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(44),dp(44));sp.leftMargin=dp(5);composer.addView(send,sp);root.addView(composer);
@@ -238,13 +246,14 @@ public final class MainActivity extends Activity {
         ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(mem);
         StringBuilder b=new StringBuilder("Nemo's Baby ").append(versionDisplay()).append(" (code ").append(installedCode()).append(")\n")
             .append("Device: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\nAndroid: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
-            .append("Model: ").append(MODEL_NAMES[variant]).append(" · Q4 · 2 loops\n")
+            .append("Model: ").append(MODEL_NAMES[variant]).append(" · Q4 · CPU threads ").append(activeThreads).append("\n")
             .append("RAM: ").append(mem.availMem/1048576).append(" MiB available / ").append(mem.totalMem/1048576).append(" MiB total\n")
             .append("Storage available: ").append(getFilesDir().getUsableSpace()/1048576).append(" MiB\n")
             .append("Engine ready: ").append(ready).append(" · busy: ").append(busy).append(" · generating: ").append(generating).append("\n")
             .append("Download bytes observed: ").append(downloadBytes).append("\n")
             .append("Original cached: ").append(installedModel(0)).append(" · partial bytes: ").append(new File(getFilesDir(),catalogFile(0).getName()+".part").length()).append("\n")
             .append("Modified model cached: ").append(installedModel(1)).append(" · partial bytes: ").append(new File(getFilesDir(),catalogFile(1).getName()+".part").length()).append("\n")
+            .append("Qwen cached: ").append(installedModel(2)).append("\n")
             .append("Stream events: ").append(streamEvents).append(" · answer characters: ").append(answerChars).append(" · reasoning characters: ").append(reasoningChars).append("\n");
         if(generating)b.append("Elapsed: ").append(seconds(SystemClock.elapsedRealtime()-requestStarted)).append(" · idle: ").append(seconds(SystemClock.elapsedRealtime()-lastActivity)).append("\n");
         // Only reconstruct explicitly allowlisted operational events. Never copy raw exception messages, user input, native logs, or chat contents.
@@ -322,7 +331,7 @@ public final class MainActivity extends Activity {
     }
     private void showUpdateState(String value,boolean available){updateState=value;if(updateButton!=null){updateButton.setText(available?"Update ↑":"Update");updateButton.setTextColor(available?ACCENT:TEXT);updateButton.setContentDescription(value);}}
     private void checkAutomaticUpdates(){
-        long now=SystemClock.elapsedRealtime();if(foreground&&!updateChecking&&now-lastAppCheckAt>=APP_CHECK_INTERVAL_MS)checkUpdate(true);
+        long now=SystemClock.elapsedRealtime();if(foreground&&!updateChecking&&now-lastAppCheckAt>=APP_CHECK_INTERVAL_MS&&System.currentTimeMillis()>=releaseBackoffUntil)checkUpdate(true);
     }
     private void cancelAppUpdate(){SharedPreferences p=getPreferences(MODE_PRIVATE);long id=p.getLong("apk_job",-1);if(id>=0&&p.getBoolean("apk_auto",false)){((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).remove(id);p.edit().remove("apk_job").remove("apk_name").remove("apk_code").apply();}}
     private void queueAppUpdate(String url,String label,long code,boolean automatic){
@@ -396,11 +405,11 @@ public final class MainActivity extends Activity {
                         }
                     }
                 }
-            if(url!=null){cachedReleaseUrl=url;cachedReleaseLabel=version;cachedReleaseCode=newest;releaseETag=c.getHeaderField("ETag");}}else throw new IOException("Release HTTP "+http);
+            if(url!=null){cachedReleaseUrl=url;cachedReleaseLabel=version;cachedReleaseCode=newest;releaseETag=c.getHeaderField("ETag");}}else {if(http==403||http==429){long wait=60000L;try{String after=c.getHeaderField("Retry-After");String reset=c.getHeaderField("X-RateLimit-Reset");if(after!=null)wait=Math.max(wait,Long.parseLong(after)*1000L);else if(reset!=null)wait=Math.max(wait,Long.parseLong(reset)*1000L-System.currentTimeMillis());}catch(NumberFormatException ignored){}releaseBackoffUntil=System.currentTimeMillis()+Math.min(wait,3600000L);}throw new IOException("Release HTTP "+http);}
             }catch(Exception e){log("Update check: "+e.getClass().getSimpleName());}finally{if(c!=null)c.disconnect();}
             String target=url,latest=version;long code=newest;
             runOnUiThread(()->{
-                updateChecking=false;if(closed)return;if(target==null){if(!pollAppUpdate(false))showUpdateState("Could not check GitHub · retry in 60 seconds",cachedReleaseCode>installedCode());}else if(code>installedCode()){if(!pollAppUpdate(false))showUpdateState("Available: "+latest,true);}else if(!pollAppUpdate(false))showUpdateState("Up to date · last checked "+now(),false);if(automatic){if(target!=null&&code>installedCode()&&getPreferences(MODE_PRIVATE).getBoolean("auto_app_updates",true))queueAppUpdate(target,latest,code,true);return;}AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Nemo's Baby update").setNegativeButton("Close",null);
+                updateChecking=false;if(closed)return;if(target==null){if(!pollAppUpdate(false))showUpdateState(System.currentTimeMillis()<releaseBackoffUntil?"GitHub rate limited · retry after "+new SimpleDateFormat("HH:mm",Locale.ROOT).format(new Date(releaseBackoffUntil)):"Could not check GitHub · retry in 60 seconds",cachedReleaseCode>installedCode());}else if(code>installedCode()){if(!pollAppUpdate(false))showUpdateState("Available: "+latest,true);}else if(!pollAppUpdate(false))showUpdateState("Up to date · last checked "+now(),false);if(automatic){if(target!=null&&code>installedCode()&&getPreferences(MODE_PRIVATE).getBoolean("auto_app_updates",true))queueAppUpdate(target,latest,code,true);return;}AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Nemo's Baby update").setNegativeButton("Close",null);
                 if(target==null){dialog.setMessage("Installed: "+versionDisplay()+"\nCould not check the latest release.").setPositiveButton("Releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/nemos-baby/releases"))));}
                 else if(code<=installedCode()){dialog.setMessage("Installed: "+versionDisplay()+"\nLatest: "+latest+"\nYou're up to date.");}
                 else{dialog.setMessage("Installed: "+versionDisplay()+"\nAvailable: "+latest).setPositiveButton("Download",(d,w)->queueAppUpdate(target,latest,code,false));}
@@ -417,15 +426,16 @@ public final class MainActivity extends Activity {
             File f=new File(getFilesDir(),verified);long len=getPreferences(MODE_PRIVATE).getLong("verified_size_"+which,-1);if(!f.equals(catalogFile(which))&&f.isFile()&&f.length()==len)prior=f;
         }return prior;
     }
-    private void rememberModel(int which,File file){getPreferences(MODE_PRIVATE).edit().putString("verified_model_"+which,file.getName()).putLong("verified_size_"+which,file.length()).apply();}
+    private void rememberModel(int which,File file){SharedPreferences.Editor prefs=getPreferences(MODE_PRIVATE).edit().putString("verified_model_"+which,file.getName()).putLong("verified_size_"+which,file.length());if(file.equals(catalogFile(which)))prefs.putString("verified_hash_"+which,MODEL_HASHES[which]).putLong("verified_mtime_"+which,file.lastModified());prefs.apply();}
     private boolean installedModel(int which){return currentModel(which)!=null||previousModel(which)!=null;}
     private String modelStorageKey(int which){return MODEL_HASHES[which].equals(LEGACY_HASHES[which])?Integer.toString(which):which+"_"+MODEL_HASHES[which];}
     private boolean directMode(int which){return getPreferences(MODE_PRIVATE).getBoolean("direct_download_"+modelStorageKey(which),false);}
     private void setDirectMode(int which,boolean direct){getPreferences(MODE_PRIVATE).edit().putBoolean("direct_download_"+modelStorageKey(which),direct).apply();}
+    private String[] modelLabels(){String[] labels=new String[MODEL_NAMES.length];for(int i=0;i<labels.length;i++)labels[i]=modelLabel(i);return labels;}
     private String modelLabel(int which){return MODEL_NAMES[which]+" · "+String.format(Locale.ROOT,"%.2f GB",MODEL_SIZES[which]/1e9)+" · "+(currentModel(which)!=null?"Installed · current":previousModel(which)!=null?(modelJob(which)>=0?"Installed · update downloading":"Installed · update available"):modelJob(which)>=0?"Background download":directMode(which)?"Partial / resumable":"Not downloaded");}
     private void chooseModel(){
         if((busy&&!watchingDownload)||voiceDownloading||listening)return;
-        new AlertDialog.Builder(this).setTitle("Choose local model").setSingleChoiceItems(new String[]{modelLabel(0),modelLabel(1)},variant,(d,which)->{
+        new AlertDialog.Builder(this).setTitle("Choose local model").setSingleChoiceItems(modelLabels(),variant,(d,which)->{
             d.dismiss();if(which==variant)return;
             if(watchingDownload){requestedVariant=which;state("Switching model · download retained",BrainView.LOAD);}else if(!busy)selectModel(which);
         }).setNegativeButton("Cancel",null).show();
@@ -454,16 +464,18 @@ public final class MainActivity extends Activity {
         resumeModel.setVisibility(!ready&&!busy&&messages.getChildCount()>0?View.VISIBLE:View.GONE);resumeModel.setText(start.getText());
         if(!busy)progress.setVisibility(View.GONE);
     }});}
+    private int configuredThreads(int model){int available=Runtime.getRuntime().availableProcessors();return InferencePolicy.threads(getPreferences(MODE_PRIVATE).getInt("threads_"+model,6),available);}
+    private boolean dory(int model){return model<2;}
     private void boot(){
         if(busy||ready||closed)return;
         busy=true;downloadCommand=0;downloadBytes=0;watchingDownload=!installedModel(variant);log("Boot model "+MODEL_NAMES[variant]);controls();loading("Preparing model…",-1); final int chosen=variant;
         worker.execute(()->{
             try{
-                File file=model(chosen);if(closed||requestedVariant>=0||downloadCommand==2)throw new InterruptedIOException("Model selection changed");watchingDownload=false;controls();loading("Loading Dory into memory…",-1);
+                File file=model(chosen);if(closed||requestedVariant>=0||downloadCommand==2)throw new InterruptedIOException("Model selection changed");watchingDownload=false;controls();loading("Loading "+MODEL_NAMES[chosen]+" into memory…",-1);
                 try(ServerSocket socket=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=socket.getLocalPort();}
                 File bin=new File(getApplicationInfo().nativeLibraryDir,"libdory.so");
                 if(!bin.canExecute())throw new IOException("Native inference engine missing");
-                ProcessBuilder pb=new ProcessBuilder(bin.getAbsolutePath(),"-m",file.getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-c","4096","-t","6","-ngl","0","-np","1","--jinja","--reasoning","auto","--override-kv","dory2.num_loops=int:2");
+                activeThreads=configuredThreads(chosen);ArrayList<String> command=new ArrayList<>(Arrays.asList(bin.getAbsolutePath(),"-m",file.getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-c",String.valueOf(InferencePolicy.CONTEXT),"-t",String.valueOf(activeThreads),"-ngl","0","-np","1","--jinja","--reasoning","auto"));if(dory(chosen)){command.add("--override-kv");command.add("dory2.num_loops=int:2");}ProcessBuilder pb=new ProcessBuilder(command);
                 pb.redirectErrorStream(true);engine=pb.start();drainEngine(engine);log("Native engine started");
                 long end=SystemClock.elapsedRealtime()+180000;
                 while(!closed&&SystemClock.elapsedRealtime()<end){
@@ -472,7 +484,7 @@ public final class MainActivity extends Activity {
                     Thread.sleep(800);
                 }
                 if(!ready)throw new IOException("Model startup timed out");
-                log("Engine health ready");state("Ready · offline · Q4 · 2 loops",BrainView.IDLE);
+                log("Engine health ready");state("Ready · offline · Q4 · "+activeThreads+" threads",BrainView.IDLE);
             }catch(Exception e){stopEngine();if(requestedVariant<0){if(downloadCommand==2){directRetryOnResume=false;state("Download stopped · tap to resume",BrainView.IDLE);}else{log("Setup failed: "+e.getClass().getSimpleName()+" "+e.getMessage());state("Setup failed: "+e.getMessage()+" · tap to retry",BrainView.ERROR);}}}
             finally{runOnUiThread(()->{if(!closed){int next=requestedVariant;requestedVariant=-1;watchingDownload=false;busy=false;downloadCommand=0;controls();if(next>=0)selectModel(next);}});}
         });
@@ -494,7 +506,7 @@ public final class MainActivity extends Activity {
     }
     private File model(int chosen)throws Exception{
         String name=MODEL_FILES[chosen];long size=MODEL_SIZES[chosen];File target=catalogFile(chosen);
-        if(currentModel(chosen)!=null){rememberModel(chosen,target);log("Reusing installed model");return target;}File previous=previousModel(chosen);if(previous!=null){log("Reusing previous verified model");return previous;}
+        if(currentModel(chosen)!=null){SharedPreferences prefs=getPreferences(MODE_PRIVATE);if(!MODEL_HASHES[chosen].equals(prefs.getString("verified_hash_"+chosen,""))||target.lastModified()!=prefs.getLong("verified_mtime_"+chosen,-1)){verifyModel(target,chosen);}rememberModel(chosen,target);log("Reusing installed model");return target;}File previous=previousModel(chosen);if(previous!=null){log("Reusing previous verified model");return previous;}
         File recovered=recoverCachedModel(chosen,target);if(recovered!=null)return recovered;
         File oldPartial=new File(getFilesDir(),target.getName()+".part");
         if(target.exists()){if(target.length()>0&&target.length()<size&&target.length()>oldPartial.length()){if(oldPartial.exists()&&!oldPartial.delete())throw new IOException("Cannot recover model partial");if(!target.renameTo(oldPartial))throw new IOException("Cannot recover incomplete model");}else if(!target.delete())throw new IOException("Cannot replace incomplete model");}
@@ -530,7 +542,7 @@ public final class MainActivity extends Activity {
                 int pct=(int)Math.max(0,Math.min(100,received*100/size));
                 if(state!=lastStatus||pct/10!=lastPct/10){log("Download id="+id+" status="+state+" reason="+reason+" bytes="+received+" / "+size);lastStatus=state;lastPct=pct;}
                 if(state==DownloadManager.STATUS_SUCCESSFUL)break;
-                if(state==DownloadManager.STATUS_FAILED){dm.remove(id);saveJob(chosen,-1);throw new IOException(downloadReason(reason)+"; tap to restart");}
+                if(state==DownloadManager.STATUS_FAILED){if(reason==DownloadManager.ERROR_HTTP_DATA_ERROR||reason==DownloadManager.ERROR_CANNOT_RESUME){preserveStagePartial(stage,oldPartial,size);dm.remove(id);saveJob(chosen,-1);setDirectMode(chosen,true);log("Background transfer failed; resuming directly");return directModel(chosen,target,oldPartial);}dm.remove(id);saveJob(chosen,-1);throw new IOException(downloadReason(reason)+"; tap to restart");}
                 String phase=state==DownloadManager.STATUS_PAUSED?downloadReason(reason):state==DownloadManager.STATUS_PENDING?"Download queued":"Downloading in background";
                 long elapsed=SystemClock.elapsedRealtime()-started,idle=SystemClock.elapsedRealtime()-lastProgress;loading(phase+" · "+pct+"% · "+String.format(Locale.ROOT,"%.2f/%.2f GB",Math.max(0,received)/1e9,size/1e9)+" · "+duration(elapsed)+(idle>=30000?" · stalled "+duration(idle)+" — use Download options":""),pct);
             }
@@ -579,7 +591,7 @@ public final class MainActivity extends Activity {
             loading("Connecting to model host · "+duration(0),-1);
             c=(HttpURLConnection)new URL(MODEL_URLS[chosen]+MODEL_FILES[chosen]).openConnection();c.setConnectTimeout(15000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(true);c.setRequestProperty("Accept-Encoding","identity");if(offset>0)c.setRequestProperty("Range","bytes="+offset+"-");
             int code=c.getResponseCode();log("Direct download HTTP "+code);
-            if(code==206){String range=c.getHeaderField("Content-Range");if(range==null||!range.startsWith("bytes "+offset+"-")||!range.endsWith("/"+size))throw new IOException("Server returned invalid download range");}
+            if(code==206){String range=c.getHeaderField("Content-Range");if(!InferencePolicy.validRange(range,offset,size,c.getContentLengthLong()))throw new IOException("Server returned invalid download range");}
             else if(code==200)offset=0;else throw new IOException("Model download HTTP "+code);
             try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(part,offset>0)){
                 byte[] buf=new byte[262144];long done=offset,last=0;int n;
@@ -614,17 +626,18 @@ public final class MainActivity extends Activity {
         hero.setVisibility(View.GONE);chatViewport.setVisibility(View.VISIBLE);scroll.setVisibility(View.VISIBLE);
         LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(14),dp(10),dp(14),dp(10));
         if(user)card.setBackground(shape(0xff213746,20,0));else card.setBackground(shape(0xff101a2b,20,0xff1a2b43));
-        TextView meta=text((user?"You":"Dory")+" · "+timestamp,11,MUTED);card.addView(meta);
+        TextView meta=text((user?"You":MODEL_NAMES[variant])+" · "+timestamp,11,MUTED);card.addView(meta);
         TextView thought=text("",13,MUTED);thought.setVisibility(View.GONE);thought.setTextIsSelectable(true);thought.setPadding(0,dp(6),0,dp(5));card.addView(thought);
         TextView body=text("",16,TEXT);body.setLineSpacing(dp(2),1);body.setTextIsSelectable(true);body.setText(format(value));body.setPadding(0,dp(5),0,0);card.addView(body);
         LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);cp.gravity=user?Gravity.END:Gravity.START;cp.bottomMargin=dp(12);
         if(user)cp.leftMargin=dp(40);else cp.rightMargin=dp(22);messages.addView(card,cp);
-        scrollToBottom();return new Bubble(body,meta,thought,timestamp);
+        Bubble bubble=new Bubble(body,meta,thought,timestamp);if(!user){LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.START);Button copy=button("Copy",PANEL,MUTED);actions.addView(copy,new LinearLayout.LayoutParams(-2,dp(36)));copy.setOnClickListener(v->{String answer=bubble.record==null?"":bubble.record.optString("content","");if(!answer.isEmpty()&&!bubble.record.optBoolean("pending"))((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo reply",answer));});Button read=button("Read / stop",PANEL,MUTED);actions.addView(read,new LinearLayout.LayoutParams(-2,dp(36)));read.setOnClickListener(v->{if(tts!=null&&tts.isSpeaking()||ttsStarting){stopSpeech();return;}if(bubble.record!=null&&!bubble.record.optBoolean("pending"))speakReply(bubble.record.optString("content",""));});card.addView(actions);}
+        scrollToBottom();return bubble;
     }
     private Bubble bubble(boolean user,String value){
         if(currentChat==null)newChat();
         Bubble b=renderBubble(user,value,now());
-        JSONObject r=new JSONObject();put(r,"role",user?"user":"assistant");put(r,"content",value);put(r,"time",b.started);put(r,"meta",b.meta.getText().toString());put(r,"pending",!user);b.record=r;
+        JSONObject r=new JSONObject();put(r,"role",user?"user":"assistant");if(!user)put(r,"model",MODEL_NAMES[variant]);put(r,"content",value);put(r,"time",b.started);put(r,"meta",b.meta.getText().toString());put(r,"pending",!user);b.record=r;
         currentChat.optJSONArray("messages").put(r);if(user&&currentChat.optString("title").equals("New chat"))put(currentChat,"title",value.replaceAll("\\s+"," ").substring(0,Math.min(value.replaceAll("\\s+"," ").length(),80)));
         touchChat();saveChats();return b;
     }
@@ -641,22 +654,26 @@ public final class MainActivity extends Activity {
         String q=input.getText().toString().trim();if(q.isEmpty()||!ready||busy)return;
         final String prompt=getPreferences(MODE_PRIVATE).getString("prompt_"+variant,DEFAULT_PROMPTS[variant]);
         final float temperature=getPreferences(MODE_PRIVATE).getFloat("temp_"+variant,1.0f);
-        final boolean thinking=getPreferences(MODE_PRIVATE).getBoolean("thinking_"+variant,false);
-        final int maxTokens=Math.max(256,Math.min(MAX_OUTPUT_TOKENS,getPreferences(MODE_PRIVATE).getInt("max_tokens_"+variant,DEFAULT_OUTPUT_TOKENS)));
-        busy=true;generating=true;firstText=false;cancelRequested=false;requestStarted=SystemClock.elapsedRealtime();lastActivity=requestStarted;streamEvents=answerChars=reasoningChars=0;phase="Preparing prompt";log("Request started · context messages="+history.size()+" · input chars="+q.length());controls();
+        final int requestModel=variant,requestThreads=activeThreads;
+        final boolean thinking=dory(requestModel)&&getPreferences(MODE_PRIVATE).getBoolean("thinking_"+variant,false);
+        final int requestedTokens=Math.max(256,Math.min(MAX_OUTPUT_TOKENS,getPreferences(MODE_PRIVATE).getInt("max_tokens_"+variant,DEFAULT_OUTPUT_TOKENS)));
+        final int promptEstimate=InferencePolicy.estimatedTokens(prompt)+InferencePolicy.estimatedTokens(q);
+        final int maxTokens=InferencePolicy.outputBudget(requestedTokens,promptEstimate);
+        if(maxTokens<InferencePolicy.MIN_OUTPUT){input.setError("Message is too long for the local context. Shorten it or split it.");return;}
+        busy=true;generating=true;firstText=false;receivedProgress=false;cancelRequested=false;requestStarted=SystemClock.elapsedRealtime();lastActivity=requestStarted;streamEvents=answerChars=reasoningChars=0;phase="Preparing prompt";log("Request started · context messages="+history.size()+" · input chars="+q.length());controls();
         input.setText("");input.setEnabled(true);followOutput=true;userTouching=false;updateJump();hideComposerKeyboard();
         bubble(true,q);Bubble result=bubble(false,"Processing prompt…");pending=result;state("Thinking · 00:00",BrainView.THINK);
         worker.execute(()->{
-            StringBuilder answer=new StringBuilder(),reasoning=new StringBuilder();HttpURLConnection c=null;long firstAt=0;boolean complete=false;String finish="none";int attempt=0;
+            StringBuilder answer=new StringBuilder(),reasoning=new StringBuilder();HttpURLConnection c=null;long firstAt=0,lastPaint=0,lastThoughtPaint=0;boolean complete=false;String finish="none";int attempt=0;int completionTokens=-1;
             try{
                 JSONArray context=new JSONArray();if(!prompt.trim().isEmpty())context.put(message("system",prompt));
-                for(int i=Math.max(0,history.size()-8);i<history.size();i++)context.put(history.get(i));context.put(message("user",q));
+                int remaining=InferencePolicy.historyBudget(promptEstimate,maxTokens),from=history.size();for(int i=history.size()-2;i>=0;i-=2){int pair=InferencePolicy.estimatedTokens(history.get(i).optString("content"))+InferencePolicy.estimatedTokens(history.get(i+1).optString("content"));if(pair>remaining)break;remaining-=pair;from=i;}for(int i=from;i<history.size();i++)context.put(history.get(i));context.put(message("user",q));
                 for(attempt=1;attempt<=2;attempt++){
                     if(cancelRequested||closed)throw new InterruptedIOException(cancellation);
-                    boolean direct=attempt==2;complete=false;finish="none";lastActivity=SystemClock.elapsedRealtime();
+                    boolean direct=attempt==2;complete=false;finish="none";completionTokens=-1;receivedProgress=false;lastActivity=SystemClock.elapsedRealtime();
                     if(direct){phase="Retrying without reasoning";state("Retrying directly…",BrainView.THINK);runOnUiThread(()->{if(!closed)result.body.setText("Retrying for a direct answer…");});}
-                    JSONObject body=new JSONObject().put("model","dory").put("messages",context).put("stream",true).put("max_tokens",maxTokens).put("temperature",temperature).put("top_p",0.95)
-                        .put("reasoning_budget_tokens",direct||!thinking?0:128).put("chat_template_kwargs",new JSONObject().put("enable_thinking",!direct&&thinking));
+                    JSONObject body=new JSONObject().put("model","dory").put("messages",context).put("stream",true).put("max_tokens",maxTokens).put("temperature",temperature).put("top_p",0.95);
+                    if(dory(requestModel))body.put("reasoning_budget_tokens",direct||!thinking?0:128).put("chat_template_kwargs",new JSONObject().put("enable_thinking",!direct&&thinking));
                     log("Inference attempt="+attempt+" · max_tokens="+maxTokens+" · reasoning_budget="+(direct||!thinking?0:128));
                     c=local("/v1/chat/completions");active=c;c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");
                     try{
@@ -664,22 +681,23 @@ public final class MainActivity extends Activity {
                         phase="Waiting for engine";log("HTTP request sent");int responseCode=c.getResponseCode();log("HTTP status "+responseCode);if(responseCode!=200)throw new IOException("Inference HTTP "+responseCode);phase="Waiting for first token";lastActivity=SystemClock.elapsedRealtime();
                         try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),java.nio.charset.StandardCharsets.UTF_8))){
                             String line;while((line=r.readLine())!=null&&!closed&&!cancelRequested){
-                                if(!line.startsWith("data:"))continue;lastActivity=SystemClock.elapsedRealtime();streamEvents++;
-                                if(streamEvents==1)log("First stream event at "+seconds(lastActivity-requestStarted));else if(streamEvents%25==0)log("Stream events="+streamEvents+" answerChars="+answerChars+" reasoningChars="+reasoningChars);
+                                if(!line.startsWith("data:"))continue;streamEvents++;
+                                if(streamEvents==1)log("First stream event at "+seconds(SystemClock.elapsedRealtime()-requestStarted));else if(streamEvents%25==0)log("Stream events="+streamEvents+" answerChars="+answerChars+" reasoningChars="+reasoningChars);
                                 String data=line.substring(5).trim();if(data.equals("[DONE]")){complete=true;log("SSE [DONE]");break;}
                                 JSONObject event=new JSONObject(data);if(event.has("error")){JSONObject err=event.optJSONObject("error");log("Engine SSE error · type="+(err==null?"unknown":err.optString("type","unknown")));throw new IOException("Engine returned an error; see Logs");}
-                                JSONObject usage=event.optJSONObject("usage");if(usage!=null)log("Token usage · prompt="+usage.optInt("prompt_tokens",-1)+" completion="+usage.optInt("completion_tokens",-1));
+                                JSONObject usage=event.optJSONObject("usage");if(usage!=null){completionTokens=usage.optInt("completion_tokens",-1);log("Token usage · prompt="+usage.optInt("prompt_tokens",-1)+" completion="+completionTokens);}
                                 JSONArray choices=event.optJSONArray("choices");if(choices==null||choices.length()==0)continue;
-                                JSONObject choice=choices.getJSONObject(0);if(!choice.isNull("finish_reason")){finish=choice.optString("finish_reason","unknown");complete=true;log("Finish reason="+finish+" · attempt="+attempt+" · events="+streamEvents+" · answerChars="+answerChars+" · reasoningChars="+reasoningChars);}
+                                JSONObject choice=choices.getJSONObject(0);if(!choice.isNull("finish_reason")){finish=choice.optString("finish_reason","unknown");complete=true;lastActivity=SystemClock.elapsedRealtime();log("Finish reason="+finish+" · attempt="+attempt+" · events="+streamEvents+" · answerChars="+answerChars+" · reasoningChars="+reasoningChars);}
                                 JSONObject delta=choice.optJSONObject("delta");if(delta==null)continue;String part=delta.isNull("content")?"":delta.optString("content","");
                                 String thought=delta.isNull("reasoning_content")?"":delta.optString("reasoning_content","");if(thought.isEmpty()&&!delta.isNull("reasoning"))thought=delta.optString("reasoning","");
+                                if(InferencePolicy.hasProgress(part,thought,null)){receivedProgress=true;lastActivity=SystemClock.elapsedRealtime();}
                                 if(!thought.isEmpty()){
                                     if(reasoning.length()==0)log("First model reasoning at "+seconds(lastActivity-requestStarted));reasoning.append(thought);reasoningChars=reasoning.length();
-                                    if(!firstText)phase="Model reasoning";String visible=reasoning.toString();runOnUiThread(()->{if(!closed){result.thought.setVisibility(View.VISIBLE);result.thought.setText("Model reasoning:\n"+visible);put(result.record,"reasoning",visible);touchChat();scrollToBottom();}});
+                                    if(!firstText)phase="Model reasoning";if(lastThoughtPaint==0||lastActivity-lastThoughtPaint>=100){lastThoughtPaint=lastActivity;String visible=reasoning.toString();runOnUiThread(()->{if(!closed){result.thought.setVisibility(View.VISIBLE);result.thought.setText("Model reasoning:\n"+visible);put(result.record,"reasoning",visible);touchChat();scrollToBottom();}});}
                                 }
                                 if(!part.isEmpty()){
                                     if(firstAt==0){firstAt=SystemClock.elapsedRealtime();firstText=true;phase="Generating answer";log("First answer at "+seconds(firstAt-requestStarted));state("Responding…",BrainView.REPLY);}
-                                    answer.append(part);answerChars=answer.length();String current=answer.toString();runOnUiThread(()->{if(!closed){result.body.setText(format(current));put(result.record,"content",current);touchChat();scrollToBottom();}});
+                                    answer.append(part);answerChars=answer.length();if(lastPaint==0||lastActivity-lastPaint>=100){lastPaint=lastActivity;String current=answer.toString();runOnUiThread(()->{if(!closed){result.body.setText(format(current));put(result.record,"content",current);touchChat();scrollToBottom();}});}
                                 }
                             }
                         }
@@ -692,18 +710,19 @@ public final class MainActivity extends Activity {
                 if(answer.toString().trim().isEmpty())throw new IOException("No answer after direct retry (finish: "+finish+")");
                 log("Request completed · finish="+finish+" · attempts="+attempt+" · total "+seconds(SystemClock.elapsedRealtime()-requestStarted)+" · events="+streamEvents+" answerChars="+answerChars+" reasoningChars="+reasoningChars);
                 final JSONObject userMessage=message("user",q),assistantMessage=message("assistant",answer.toString());
-                String timing="Dory · "+result.started+" · "+(thinking&&attempt==1?"Reasoning":"Fast")+" · first "+seconds(firstAt-requestStarted)+" · total "+seconds(SystemClock.elapsedRealtime()-requestStarted);
-                boolean truncated="length".equals(finish);String finalAnswer=answer.toString();
-                runOnUiThread(()->{if(!closed){history.add(userMessage);history.add(assistantMessage);result.meta.setText(timing+(truncated?" · token limit":""));if(truncated)result.body.setText(format(finalAnswer+"\n\n[Response reached token limit — increase in Model settings or ask to continue]"));put(result.record,"content",finalAnswer);put(result.record,"meta",result.meta.getText().toString());put(result.record,"pending",false);put(result.record,"complete",true);touchChat();saveChats();}});state("Ready · offline",BrainView.IDLE);
+                String timing=MODEL_NAMES[requestModel]+" · "+result.started+" · "+(thinking&&attempt==1?"Reasoning":"Fast")+" · first "+seconds(firstAt-requestStarted)+" · total "+seconds(SystemClock.elapsedRealtime()-requestStarted);
+                boolean truncated="length".equals(finish);String finalAnswer=answer.toString(),finalThought=reasoning.toString();
+                final long elapsed=SystemClock.elapsedRealtime()-requestStarted,firstDelay=firstAt-requestStarted;final int tokensObserved=completionTokens;final boolean reasoned=thinking&&attempt==1;
+                runOnUiThread(()->{if(!closed){history.add(userMessage);history.add(assistantMessage);result.meta.setText(timing+(truncated?" · token limit":""));result.body.setText(format(finalAnswer+(truncated?"\n\n[Response reached token limit — increase in Model settings or ask to continue]":"")));if(!finalThought.isEmpty()){result.thought.setVisibility(View.VISIBLE);result.thought.setText("Model reasoning:\n"+finalThought);put(result.record,"reasoning",finalThought);}recordMetrics(requestModel,requestThreads,reasoned,firstDelay,elapsed,finalAnswer.length(),tokensObserved,truncated?"length":"complete");scrollToBottom();put(result.record,"content",finalAnswer);put(result.record,"meta",result.meta.getText().toString());put(result.record,"pending",false);put(result.record,"complete",true);touchChat();saveChats();if(foreground&&getPreferences(MODE_PRIVATE).getBoolean("auto_read_reply",false))speakReply(finalAnswer);}});state("Ready · offline",BrainView.IDLE);
             }catch(Exception e){
                 log("Request failed · "+e.getClass().getSimpleName()+" · "+e.getMessage()+" · finish="+finish+" · events="+streamEvents+" · answerChars="+answerChars+" · reasoningChars="+reasoningChars+" · attempt="+attempt);
-                String why=cancelRequested?cancellation:"Response failed: "+e.getMessage();String partial=answer.toString();String timing="Dory · "+result.started+" · "+seconds(SystemClock.elapsedRealtime()-requestStarted);
-                runOnUiThread(()->{if(!closed){result.meta.setText(timing);result.body.setText(format(partial.isEmpty()?why:partial+"\n\n"+why));put(result.record,"content",partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"meta",timing);put(result.record,"pending",false);touchChat();saveChats();}});
+                String why=cancelRequested?cancellation:"Response failed: "+e.getMessage();String partial=answer.toString();final long failureElapsed=SystemClock.elapsedRealtime()-requestStarted;final long failureFirst=firstAt==0?-1:firstAt-requestStarted;final String outcome=cancelRequested&&"Stopped".equals(cancellation)?"stopped":"failed";String timing=MODEL_NAMES[requestModel]+" · "+result.started+" · "+seconds(SystemClock.elapsedRealtime()-requestStarted);
+                runOnUiThread(()->{if(!closed){result.meta.setText(timing);recordMetrics(requestModel,requestThreads,thinking,failureFirst,failureElapsed,partial.length(),-1,outcome);result.body.setText(format(partial.isEmpty()?why:partial+"\n\n"+why));put(result.record,"content",partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"meta",timing);put(result.record,"pending",false);touchChat();saveChats();}});
                 state(why,BrainView.ERROR);
             }finally{
                 if(c!=null)c.disconnect();active=null;boolean restart=cancelRequested||!complete||answer.toString().trim().isEmpty();
                 if(restart){log("Restarting local engine");stopEngine();}else{Process p=engine;if(p==null||!p.isAlive())ready=false;}
-                runOnUiThread(()->{if(!closed){pending=null;generating=false;busy=false;controls();if(restart)boot();}});
+                runOnUiThread(()->{if(!closed){pending=null;generating=false;busy=false;controls();if(restart||!ready)boot();}});
             }
         });
     }
@@ -718,7 +737,7 @@ public final class MainActivity extends Activity {
     private void loadChats(){
         try{JSONObject data=new JSONObject(new String(chatFile().readFully(),java.nio.charset.StandardCharsets.UTF_8));JSONArray saved=data.optJSONArray("chats");if(saved!=null)chats=saved;
             String selected=data.optString("active");for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&c.optString("id").equals(selected)){openChat(c);return;}}
-        }catch(FileNotFoundException ignored){}catch(Exception e){log("Chat restore failed: "+e.getClass().getSimpleName());}
+        }catch(FileNotFoundException ignored){}catch(Exception e){log("Chat restore failed: "+e.getClass().getSimpleName());File corrupt=new File(getFilesDir(),"chats.json");if(corrupt.isFile()){File backup=new File(getFilesDir(),"chats.unreadable-"+System.currentTimeMillis()+".json");if(!corrupt.renameTo(backup)){try{java.nio.file.Files.copy(corrupt.toPath(),backup.toPath());}catch(IOException ignored){log("Unable to preserve unreadable history");}}Toast.makeText(this,"Chat history could not be restored. A local backup was preserved.",Toast.LENGTH_LONG).show();}}
         newChat();
     }
     private void newChat(){
@@ -738,20 +757,58 @@ public final class MainActivity extends Activity {
         TextView heading=text("Chats",23,TEXT);heading.setTypeface(null,Typeface.BOLD);left.addView(heading);Button add=button("+ New chat",ACCENT,BG);left.addView(add,new LinearLayout.LayoutParams(-1,dp(46)));add.setOnClickListener(v->{if(!busy){closeDrawer();newChat();}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});
         ScrollView list=new ScrollView(this);left.addView(list,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=new LinearLayout(this);items.setOrientation(1);list.addView(items);ArrayList<JSONObject> ordered=new ArrayList<>();for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&(c==currentChat||c.optJSONArray("messages")!=null&&c.optJSONArray("messages").length()>0))ordered.add(c);}ordered.sort((a,b)->Long.compare(b.optLong("updated"),a.optLong("updated")));
         for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);items.addView(row,p);row.setOnClickListener(v->{if(!busy){saveChats();closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
+        Button demos=button("Demo prompts",EDGE,TEXT);left.addView(demos,new LinearLayout.LayoutParams(-1,dp(48)));demos.setOnClickListener(v->{closeDrawer();showDemoPrompts();});
+        Button lab=button("Model Lab",EDGE,TEXT);left.addView(lab,new LinearLayout.LayoutParams(-1,dp(48)));lab.setOnClickListener(v->{closeDrawer();showModelLab();});
         Button settings=button("Model settings",EDGE,TEXT);left.addView(settings,new LinearLayout.LayoutParams(-1,dp(48)));settings.setOnClickListener(v->{closeDrawer();showModelSettings();});
+        Button voice=button("Voice settings",EDGE,TEXT);left.addView(voice,new LinearLayout.LayoutParams(-1,dp(48)));voice.setOnClickListener(v->{closeDrawer();showVoiceSettings();});
         Button updates=button("Updates",EDGE,TEXT);left.addView(updates,new LinearLayout.LayoutParams(-1,dp(48)));updates.setOnClickListener(v->{closeDrawer();showUpdateSettings();});
         Button report=button("Feedback",EDGE,TEXT);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(48));rp.topMargin=dp(6);left.addView(report,rp);report.setOnClickListener(v->{closeDrawer();showFeedback();});
     }
+    private static final String[] DEMO_NAMES={"Irish humour","Reasoning puzzle","Critical thinking","Creative writing","Python coding","Memory: remember a fact","Memory: recall a fact","Instruction following"};
+    private static final String[] DEMO_PROMPTS={
+        "Roast Dublin's public transport system like a sarcastic Irish comedian.",
+        "A bat and ball cost €1.10 together. The bat costs €1 more than the ball. How much does the ball cost?",
+        "Give me the strongest argument against your own previous answer.",
+        "Write a resignation letter from a deeply disgruntled toaster.",
+        "Write a Python function that finds duplicate files by content, not filename.",
+        "Remember that my imaginary dog is called Seamus. Acknowledge this in one sentence.",
+        "What is my imaginary dog's name?",
+        "Explain quantum computing in exactly three sentences, using pub analogies."
+    };
+    private void showDemoPrompts(){
+        if(busy){Toast.makeText(this,"Finish or stop the current operation before a demo.",Toast.LENGTH_SHORT).show();return;}
+        new AlertDialog.Builder(this).setTitle("Try a demo").setItems(DEMO_NAMES,(d,which)->{
+            String prompt=DEMO_PROMPTS[which];boolean followup=which==2||which==6;
+            AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(DEMO_NAMES[which]).setMessage(prompt);
+            dialog.setNegativeButton("Cancel",null).setPositiveButton(followup?"Run in this chat":"Run in new chat",(a,b)->{
+                if(busy)return;if(!followup)newChat();input.setText(prompt);if(ready)ask();else{Toast.makeText(this,"Demo ready. Start the selected model, then press Send.",Toast.LENGTH_LONG).show();if(!busy)boot();}
+            });
+            if(!followup)dialog.setNeutralButton("Use this chat",(a,b)->{if(busy)return;input.setText(prompt);if(ready)ask();else boot();});dialog.show();
+        }).setNegativeButton("Close",null).show();
+    }
+    private JSONArray metrics(){try{return new JSONArray(getPreferences(MODE_PRIVATE).getString("model_metrics","[]"));}catch(Exception e){return new JSONArray();}}
+    private void recordMetrics(int model,int threads,boolean reasoning,long first,long total,int chars,int tokens,String outcome){
+        JSONArray previous=metrics(),next=new JSONArray();for(int i=Math.max(0,previous.length()-99);i<previous.length();i++)next.put(previous.opt(i));
+        JSONObject row=new JSONObject();put(row,"model",MODEL_NAMES[model]);put(row,"threads",threads);put(row,"reasoning",reasoning);put(row,"firstMs",first);put(row,"totalMs",total);put(row,"chars",chars);put(row,"completionTokens",tokens);put(row,"outcome",outcome);put(row,"time",System.currentTimeMillis());next.put(row);getPreferences(MODE_PRIVATE).edit().putString("model_metrics",next.toString()).apply();
+    }
+    private void showModelLab(){
+        JSONArray data=metrics();StringBuilder report=new StringBuilder("Local measurements • last 100 requests\nNo prompts or answers stored in Model Lab.\n\n");
+        for(String name:MODEL_NAMES){int done=0,stopped=0,failed=0,truncated=0;long sumFirst=0,sumTotal=0;int validFirst=0;for(int i=0;i<data.length();i++){JSONObject row=data.optJSONObject(i);if(row==null||!name.equals(row.optString("model")))continue;String outcome=row.optString("outcome");if(outcome.equals("complete")||outcome.equals("length")){done++;if(outcome.equals("length"))truncated++;sumTotal+=row.optLong("totalMs");long first=row.optLong("firstMs",-1);if(first>=0){sumFirst+=first;validFirst++;}}else if(outcome.equals("stopped"))stopped++;else failed++;}
+            report.append(name).append("\n").append(done).append(" completed · ").append(truncated).append(" truncated · ").append(failed).append(" failed · ").append(stopped).append(" stopped\n");if(validFirst>0)report.append("Mean first answer: ").append(seconds(sumFirst/validFirst)).append(" · mean total: ").append(seconds(sumTotal/done)).append("\n");report.append("\n");}
+        report.append("Recent samples (latest first)\n");
+        for(int i=data.length()-1;i>=Math.max(0,data.length()-20);i--){JSONObject row=data.optJSONObject(i);if(row==null)continue;long first=row.optLong("firstMs",-1),total=row.optLong("totalMs");report.append(row.optString("model")).append(" · ").append(row.optInt("threads")).append(" threads · ").append(row.optBoolean("reasoning")?"reasoning":"fast").append(" · ").append(row.optString("outcome")).append("\nfirst ").append(first>=0?seconds(first):"—").append(" · total ").append(seconds(total));if(first>=0&&total>first)report.append(" · ").append(String.format(Locale.ROOT,"%.1f chars/s",InferencePolicy.charsPerSecond(row.optInt("chars"),total-first)));if(row.optInt("completionTokens",-1)>=0)report.append(" · ").append(row.optInt("completionTokens")).append(" engine completion tokens");report.append("\n\n");}
+        String value=report.toString();TextView view=text(value,14,TEXT);view.setTextIsSelectable(true);view.setPadding(dp(16),dp(10),dp(16),dp(10));ScrollView box=new ScrollView(this);box.addView(view);new AlertDialog.Builder(this).setTitle("Model Lab").setView(box).setNegativeButton("Close",null).setNeutralButton("Clear",(d,w)->new AlertDialog.Builder(this).setTitle("Clear local measurements?").setNegativeButton("Cancel",null).setPositiveButton("Clear",(a,b)->getPreferences(MODE_PRIVATE).edit().remove("model_metrics").apply()).show()).setPositiveButton("Copy",(d,w)->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo model measurements",value))).show();
+    }
     private void showModelSettings(){
         final int model=variant;android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
-        LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));form.addView(text("System prompt · "+MODEL_NAMES[model],14,TEXT));EditText prompt=new EditText(this);prompt.setText(prefs.getString("prompt_"+model,DEFAULT_PROMPTS[model]));prompt.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);prompt.setMinLines(3);form.addView(prompt);form.addView(text("Temperature (0–2) · NVIDIA default 1.0",14,TEXT));EditText temp=new EditText(this);temp.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);temp.setText(Float.toString(prefs.getFloat("temp_"+model,1f)));form.addView(temp);Switch think=new Switch(this);think.setText("Enable reasoning (slower)");think.setChecked(prefs.getBoolean("thinking_"+model,false));form.addView(think);form.addView(text("Maximum response tokens (256–3072)",14,TEXT));EditText tokens=new EditText(this);tokens.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);tokens.setText(Integer.toString(prefs.getInt("max_tokens_"+model,DEFAULT_OUTPUT_TOKENS)));form.addView(tokens);ScrollView settingsScroll=new ScrollView(this);settingsScroll.addView(form);
-        new AlertDialog.Builder(this).setTitle("Model settings").setView(settingsScroll).setNegativeButton("Cancel",null).setNeutralButton("Reset defaults",(d,w)->prefs.edit().remove("prompt_"+model).remove("temp_"+model).remove("thinking_"+model).remove("max_tokens_"+model).apply()).setPositiveButton("Save",(d,w)->{float t=1f;try{t=Math.max(0f,Math.min(2f,Float.parseFloat(temp.getText().toString())));}catch(Exception ignored){}int n=DEFAULT_OUTPUT_TOKENS;try{n=Math.max(256,Math.min(MAX_OUTPUT_TOKENS,Integer.parseInt(tokens.getText().toString())));}catch(Exception ignored){}prefs.edit().putString("prompt_"+model,prompt.getText().toString()).putFloat("temp_"+model,t).putBoolean("thinking_"+model,think.isChecked()).putInt("max_tokens_"+model,n).apply();}).show();
+        LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));form.addView(text("System prompt · "+MODEL_NAMES[model],14,TEXT));EditText prompt=new EditText(this);prompt.setText(prefs.getString("prompt_"+model,DEFAULT_PROMPTS[model]));prompt.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);prompt.setMinLines(3);form.addView(prompt);form.addView(text("Temperature (0–2) · NVIDIA default 1.0",14,TEXT));EditText temp=new EditText(this);temp.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);temp.setText(Float.toString(prefs.getFloat("temp_"+model,1f)));form.addView(temp);Switch think=new Switch(this);think.setText("Enable reasoning (slower)");think.setChecked(dory(model)&&prefs.getBoolean("thinking_"+model,false));think.setEnabled(dory(model));form.addView(think);form.addView(text("Maximum response tokens (256–3072)",14,TEXT));EditText tokens=new EditText(this);tokens.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);tokens.setText(Integer.toString(prefs.getInt("max_tokens_"+model,DEFAULT_OUTPUT_TOKENS)));form.addView(tokens);form.addView(text("CPU threads (1–8) · applies on reload",14,TEXT));EditText threads=new EditText(this);threads.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);threads.setText(Integer.toString(configuredThreads(model)));form.addView(threads);ScrollView settingsScroll=new ScrollView(this);settingsScroll.addView(form);
+        new AlertDialog.Builder(this).setTitle("Model settings").setView(settingsScroll).setNegativeButton("Cancel",null).setNeutralButton("Reset defaults",(d,w)->prefs.edit().remove("prompt_"+model).remove("temp_"+model).remove("thinking_"+model).remove("max_tokens_"+model).remove("threads_"+model).apply()).setPositiveButton("Save",(d,w)->{float t=1f;try{t=Math.max(0f,Math.min(2f,Float.parseFloat(temp.getText().toString())));}catch(Exception ignored){}int n=DEFAULT_OUTPUT_TOKENS;try{n=Math.max(256,Math.min(MAX_OUTPUT_TOKENS,Integer.parseInt(tokens.getText().toString())));}catch(Exception ignored){}int count=configuredThreads(model);try{count=InferencePolicy.threads(Integer.parseInt(threads.getText().toString()),Runtime.getRuntime().availableProcessors());}catch(Exception ignored){}prefs.edit().putString("prompt_"+model,prompt.getText().toString()).putFloat("temp_"+model,t).putBoolean("thinking_"+model,think.isChecked()).putInt("max_tokens_"+model,n).putInt("threads_"+model,count).apply();if(!busy&&ready&&model==variant&&activeThreads!=count){stopEngine();boot();}}).show();
     }
     @Override public void onBackPressed(){if(drawer!=null)closeDrawer();else super.onBackPressed();}
     private void hideComposerKeyboard(){if(input==null||shell==null)return;input.clearFocus();shell.requestFocus();InputMethodManager imm=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(imm!=null)imm.hideSoftInputFromWindow(input.getWindowToken(),0);WindowInsetsController insets=getWindow().getInsetsController();if(insets!=null)insets.hide(WindowInsets.Type.ime());}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused&&hideKeyboardOnReturn){hideKeyboardOnReturn=false;hideComposerKeyboard();}}
     @Override protected void onResume(){super.onResume();foreground=true;hideKeyboardOnReturn=true;if(shell!=null)shell.requestFocus();ui.postDelayed(()->{if(!closed&&foreground){if(directRetryOnResume&&!busy&&!ready&&directMode(variant)){directRetryOnResume=false;boot();}pollAppUpdate(false);checkAutomaticUpdates();maintainModels(false);}},1500);}
-    @Override protected void onPause(){foreground=false;hideComposerKeyboard();hideKeyboardOnReturn=true;saveChats();super.onPause();}
+    @Override protected void onPause(){foreground=false;stopSpeech();hideComposerKeyboard();hideKeyboardOnReturn=true;saveChats();super.onPause();}
     private Intent speechIntent(){
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-US");i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);return i;
@@ -769,8 +826,31 @@ public final class MainActivity extends Activity {
             });}else{speech.triggerModelDownload(speechIntent());voiceDownloading=false;controls();state("English voice download requested · try again shortly",BrainView.IDLE);}
         }catch(Exception e){voiceDownloading=false;controls();state("Voice download unavailable: "+e.getMessage(),BrainView.ERROR);}
     }
+    private void showVoiceSettings(){
+        SharedPreferences prefs=getPreferences(MODE_PRIVATE);LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(10),dp(18),dp(10));
+        CheckBox read=new CheckBox(this);read.setText("Read replies aloud automatically");read.setChecked(prefs.getBoolean("auto_read_reply",false));form.addView(read);
+        CheckBox sendVoice=new CheckBox(this);sendVoice.setText("Send dictated messages automatically");sendVoice.setChecked(prefs.getBoolean("auto_send_voice",false));form.addView(sendVoice);
+        form.addView(text("Uses Android's installed offline speech voice. If none is installed, replies remain text-only.",13,MUTED));
+        new AlertDialog.Builder(this).setTitle("Voice settings").setView(form).setNegativeButton("Cancel",null).setNeutralButton("Test voice",(d,w)->speakReply("Hello. This is Nemo's Baby." )).setPositiveButton("Save",(d,w)->prefs.edit().putBoolean("auto_read_reply",read.isChecked()).putBoolean("auto_send_voice",sendVoice.isChecked()).apply()).show();
+    }
+    private void stopSpeech(){pendingSpeech=null;if(tts!=null)tts.stop();}
+    private void speakReply(String answer){
+        if(answer==null||answer.trim().isEmpty()||closed||!foreground)return;
+        pendingSpeech=answer;if(ttsReady){playPendingSpeech();return;}if(ttsStarting)return;ttsStarting=true;
+        try{tts=new android.speech.tts.TextToSpeech(this,result->runOnUiThread(()->{
+            ttsStarting=false;if(closed||tts==null)return;if(result!=android.speech.tts.TextToSpeech.SUCCESS){pendingSpeech=null;tts.shutdown();tts=null;Toast.makeText(this,"Offline voice unavailable",Toast.LENGTH_SHORT).show();return;}
+            java.util.Set<android.speech.tts.Voice> voices=tts.getVoices();android.speech.tts.Voice selected=null;
+            if(voices!=null)for(android.speech.tts.Voice voice:voices){if(voice.isNetworkConnectionRequired()||voice.getFeatures()!=null&&voice.getFeatures().contains("notInstalled")||!"en".equals(voice.getLocale().getLanguage()))continue;if(selected==null||voice.getQuality()>selected.getQuality())selected=voice;}
+            if(selected==null||tts.setVoice(selected)!=android.speech.tts.TextToSpeech.SUCCESS){pendingSpeech=null;tts.shutdown();tts=null;Toast.makeText(this,"No installed offline English voice. Open Android text-to-speech settings.",Toast.LENGTH_LONG).show();return;}
+            ttsReady=true;playPendingSpeech();
+        }));}catch(Exception e){ttsStarting=false;pendingSpeech=null;log("Offline TTS unavailable");}
+    }
+    private void playPendingSpeech(){String value=pendingSpeech;pendingSpeech=null;if(value==null||!foreground||tts==null||!ttsReady)return;
+        android.speech.tts.Voice voice=tts.getVoice();if(voice==null||voice.isNetworkConnectionRequired()||voice.getFeatures()!=null&&voice.getFeatures().contains("notInstalled")){Toast.makeText(this,"Offline voice unavailable",Toast.LENGTH_SHORT).show();return;}
+        tts.stop();int max=Math.min(3000,android.speech.tts.TextToSpeech.getMaxSpeechInputLength());for(int start=0;start<value.length();){int end=Math.min(start+max,value.length());if(end<value.length()){int cut=value.lastIndexOf(' ',end);if(cut>start+max/2)end=cut;else if(Character.isHighSurrogate(value.charAt(end-1)))end--;}String part=value.substring(start,end);int result=tts.speak(part,start==0?android.speech.tts.TextToSpeech.QUEUE_FLUSH:android.speech.tts.TextToSpeech.QUEUE_ADD,null,UUID.randomUUID().toString());if(result==android.speech.tts.TextToSpeech.ERROR){Toast.makeText(this,"Offline playback failed",Toast.LENGTH_SHORT).show();break;}start=end;}
+    }
     private void dictate(){
-        if(busy||voiceDownloading)return;
+        if(busy||voiceDownloading)return;stopSpeech();
         if(!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){state("Offline speech recognition unavailable. Type instead.",BrainView.ERROR);return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},10);return;}
         if(speech!=null)speech.destroy();final int session=++speechSession;listening=true;log("Offline speech start · session="+session);try{speech=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
@@ -779,11 +859,11 @@ public final class MainActivity extends Activity {
             public void onBeginningOfSpeech(){}public void onRmsChanged(float v){brain.amplitude(v);heroBrain.amplitude(v);}public void onBufferReceived(byte[] b){}
             public void onEndOfSpeech(){state("Transcribing locally…",BrainView.THINK);}
             public void onError(int e){if(session!=speechSession||!listening)return;listening=false;log("Offline speech error="+e+" · session="+session);if(e==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE||e==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)downloadVoice();else if(e==SpeechRecognizer.ERROR_SERVER_DISCONNECTED){if(speech!=null){speech.destroy();speech=null;}state("Offline speech disconnected · tap mic to reconnect",BrainView.ERROR);}else state("Offline speech error "+e+" · tap mic to retry",BrainView.ERROR);}
-            public void onResults(Bundle b){if(session!=speechSession||!listening)return;listening=false;log("Offline speech result · session="+session);ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null&&!a.isEmpty())input.setText(a.get(0));state(ready?"Ready · press Send":"Start Dory to chat",BrainView.IDLE);}
+            public void onResults(Bundle b){if(session!=speechSession||!listening)return;listening=false;log("Offline speech result · session="+session);ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null&&!a.isEmpty()){input.setText(a.get(0));if(ready&&!busy&&getPreferences(MODE_PRIVATE).getBoolean("auto_send_voice",false)){ask();return;}}state(ready?"Ready · press Send":"Start model to chat",BrainView.IDLE);}
             public void onPartialResults(Bundle b){}public void onEvent(int a,Bundle b){}
         });speech.startListening(speechIntent());}catch(Exception e){listening=false;log("Offline speech setup failed: "+e.getClass().getSimpleName());state("Offline speech unavailable · tap mic to retry",BrainView.ERROR);}
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==10&&g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)dictate();}
     private void stopEngine(){Process p=engine;if(p!=null)p.destroyForcibly();engine=null;ready=false;}
-    @Override protected void onDestroy(){saveChats();closed=true;speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){saveChats();closed=true;speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();super.onDestroy();}
 }

@@ -52,3 +52,12 @@ Acceptance: install APK, download/verify weights, start in airplane mode, ask a 
 - Optional third-party abliterated Dory Q4_K_M (2.69 GB) with pinned SHA-256. Original model is default. Both model files are stored separately. See [modified model card](https://huggingface.co/javiermtinez/NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-GGUF).
 - Offline speech language download via Android's speech service; no cloud fallback.
 - Android share sheet and README share badge.
+
+## 0.4.0 reliability and Model Lab
+
+- Host regression checks: `bash scripts/test-policy.sh` (21 assertions; Java 17+). CI runs these before assembling the signed APK. These are policy tests, not Android device UI tests.
+- Approximate context budgeting preserves the latest complete exchanges; the full chat remains saved locally. Empty SSE events no longer reset the watchdog.
+- Model Lab retains up to 100 local operational samples (model, CPU threads, mode, first-answer latency, total latency, outcome, characters and engine completion tokens if returned). It never stores prompt or answer text in those metrics. Character throughput is explicitly labelled, not called tokens/sec.
+- Experimental Qwen2.5-1.5B-Instruct Q4_K_M: [official weights](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF), Apache-2.0, pinned revision `91cad51170dc346986eccefdc2dd33a9da36ead9`, SHA-256 `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`, 1,117,320,736 bytes. It uses the same pinned runtime without the Dory-specific loop override; Android model startup/performance are not yet verified.
+- Voice playback selects an installed English Android TTS voice marked as non-network-required; no cloud fallback. Optional auto-read and auto-send dictation are disabled by default.
+- Built-in demo prompts execute real inference. Memory recall and critical-thinking demos use the current chat; other demos default to a new chat.
