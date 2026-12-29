@@ -1,0 +1,35 @@
+name: Publish experimental APK
+on:
+  workflow_run:
+    workflows: ["Nemo's Baby Android"]
+    types: [completed]
+    branches: [main]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nemos-Baby-Android
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: release
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REV: ${{ github.event.workflow_run.head_sha }}
+          RUN: ${{ github.event.workflow_run.run_number }}
+        run: |
+          set -euo pipefail
+          test -f release/app-debug.apk
+          cp release/app-debug.apk release/nemos-baby.apk
+          (cd release && sha256sum nemos-baby.apk > nemos-baby.apk.sha256)
+          gh release create "android-build-$RUN" --repo "$REPO" --target "$REV" --prerelease \
+            --title "Nemo's Baby experimental Android build $RUN" \
+            --notes "Automated ARM64 debug APK. Compilation and native payload checked; physical-device inference and microphone not yet verified. Downloads 2.78 GB model weights on first use." \
+            release/nemos-baby.apk release/nemos-baby.apk.sha256
