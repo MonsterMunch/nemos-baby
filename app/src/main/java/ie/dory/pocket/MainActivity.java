@@ -41,7 +41,12 @@ public final class MainActivity extends Activity {
     private android.net.Uri feedbackScreenshot;
     private Button screenshotChoice;
     private static final int PICK_FEEDBACK_SCREENSHOT=302;
-    private long updatePollAt,shownUpdateId=-1,modelPollAt;
+    private long updatePollAt,shownUpdateId=-1,modelPollAt,lastAppCheckAt=-60000;
+    private static final long APP_CHECK_INTERVAL_MS=60000;
+    private Button updateButton;
+    private String updateState="Checking for updates…";
+    private String releaseETag,cachedReleaseUrl,cachedReleaseLabel;
+    private long cachedReleaseCode=-1;
     private static final int BG=0xff0a101d,PANEL=0xff151f30,EDGE=0xff29374b,TEXT=0xffe6edf7,MUTED=0xff91a3bd,ACCENT=0xff65e6cf;
     private static final long LIMIT_MS=600000;
     private static final int DEFAULT_OUTPUT_TOKENS=2048,MAX_OUTPUT_TOKENS=3072;
@@ -85,12 +90,12 @@ public final class MainActivity extends Activity {
     private boolean chatDirty, listening;
     private long chatSavedAt;
     private int speechSession;
-    private static final String[] DEFAULT_PROMPTS={"Answer accurately, clearly and directly. Explain uncertainty and correct false premises.","Be candid, direct and intellectually honest. Address the question without unnecessary preambles or moralising. Distinguish facts, opinions and uncertainty."};
+    private static final String[] DEFAULT_PROMPTS={"Answer accurately and directly. Follow the requested format, tone and length. Be concise for simple requests.","Answer accurately and directly. Follow the requested format, tone and length. Be concise for simple requests."};
     private boolean voiceDownloading;
     private final Runnable ticker=new Runnable(){public void run(){
         if(closed)return;
         if(chatDirty&&SystemClock.elapsedRealtime()-chatSavedAt>=1000)saveChats();
-        if(foreground&&SystemClock.elapsedRealtime()-updatePollAt>=5000){updatePollAt=SystemClock.elapsedRealtime();pollAppUpdate(false);checkAutomaticUpdates();}
+        if(foreground){if(SystemClock.elapsedRealtime()-updatePollAt>=5000){updatePollAt=SystemClock.elapsedRealtime();pollAppUpdate(false);}checkAutomaticUpdates();}
         if(foreground&&!busy&&SystemClock.elapsedRealtime()-modelPollAt>=15000){modelPollAt=SystemClock.elapsedRealtime();maintainModels(false);}
         if(generating){
             long elapsed=SystemClock.elapsedRealtime()-requestStarted;
@@ -158,7 +163,7 @@ public final class MainActivity extends Activity {
         status=text("Dory · on-device",12,ACCENT);status.setPadding(dp(4),dp(6),dp(4),dp(8));statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));status.setOnClickListener(v->{if(!busy&&!ready)boot();});
         Button report=button("Feedback",PANEL,TEXT);report.setContentDescription("Report a bug or suggest a feature");statusRow.addView(report,new LinearLayout.LayoutParams(-2,dp(36)));report.setOnClickListener(v->showFeedback());
         Button logs=button("Logs",PANEL,TEXT);statusRow.addView(logs,new LinearLayout.LayoutParams(-2,dp(36)));logs.setOnClickListener(v->showLogs());
-        Button update=button("Update",PANEL,TEXT);LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-2,dp(36));up.leftMargin=dp(5);statusRow.addView(update,up);update.setOnClickListener(v->showUpdateSettings());root.addView(statusRow);
+        updateButton=button("Update",PANEL,TEXT);LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-2,dp(36));up.leftMargin=dp(5);statusRow.addView(updateButton,up);updateButton.setOnClickListener(v->showUpdateSettings());root.addView(statusRow);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
         progress.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));progress.setMax(100);progress.setVisibility(View.GONE);
         root.addView(progress,new LinearLayout.LayoutParams(-1,dp(4)));resumeModel=button("Start model",ACCENT,BG);root.addView(resumeModel,new LinearLayout.LayoutParams(-1,dp(42)));resumeModel.setVisibility(View.GONE);resumeModel.setOnClickListener(v->boot());downloadOptions=button("Download options",EDGE,TEXT);root.addView(downloadOptions,new LinearLayout.LayoutParams(-1,dp(40)));downloadOptions.setVisibility(View.GONE);downloadOptions.setOnClickListener(v->showDownloadOptions());
@@ -308,32 +313,33 @@ public final class MainActivity extends Activity {
     }
     private void showUpdateSettings(){
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(10),dp(18),dp(10));
-        CheckBox app=new CheckBox(this);app.setText("Automatically check and download app updates");app.setChecked(prefs.getBoolean("auto_app_updates",false));form.addView(app);
+        form.addView(text("Installed: "+versionDisplay()+"\n"+updateState,14,TEXT));CheckBox app=new CheckBox(this);app.setText("Automatically download app updates");app.setChecked(prefs.getBoolean("auto_app_updates",true));form.addView(app);
         CheckBox models=new CheckBox(this);models.setText("Automatically update installed models");models.setChecked(prefs.getBoolean("auto_model_updates",false));form.addView(models);
-        form.addView(text("Automatic downloads use unmetered internet. Android asks before installing an APK. Only approved model revisions shipped in a signed app are downloaded; existing weights remain until verified.",13,MUTED));
-        app.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_app_updates",on).putLong("last_update_check",0).putLong("last_update_attempt",0).apply();if(on)checkAutomaticUpdates();else cancelAppUpdate();});
+        form.addView(text("Checks every 60 seconds while open, on Wi-Fi or mobile data. Android asks before installing a signed APK. Model updates can use several GB; existing weights remain until verified.",13,MUTED));
+        app.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_app_updates",on).apply();if(on){lastAppCheckAt=-APP_CHECK_INTERVAL_MS;checkAutomaticUpdates();}else cancelAppUpdate();});
         models.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_model_updates",on).apply();if(on)maintainModels(false);else cancelAutoModelJobs();});
         new AlertDialog.Builder(this).setTitle("Updates").setView(form).setNeutralButton("Check models",(d,w)->maintainModels(true)).setNegativeButton("Close",null).setPositiveButton("Check app",(d,w)->{if(!pollAppUpdate(true))checkUpdate(false);}).show();
     }
+    private void showUpdateState(String value,boolean available){updateState=value;if(updateButton!=null){updateButton.setText(available?"Update ↑":"Update");updateButton.setTextColor(available?ACCENT:TEXT);updateButton.setContentDescription(value);}}
     private void checkAutomaticUpdates(){
-        SharedPreferences p=getPreferences(MODE_PRIVATE);long now=System.currentTimeMillis();if(p.getBoolean("auto_app_updates",false)&&unmeteredNetwork()&&!updateChecking&&now-p.getLong("last_update_attempt",0)>30*60*1000L&&now-p.getLong("last_update_check",0)>12*60*60*1000L){p.edit().putLong("last_update_attempt",now).apply();checkUpdate(true);}
+        long now=SystemClock.elapsedRealtime();if(foreground&&!updateChecking&&now-lastAppCheckAt>=APP_CHECK_INTERVAL_MS)checkUpdate(true);
     }
     private void cancelAppUpdate(){SharedPreferences p=getPreferences(MODE_PRIVATE);long id=p.getLong("apk_job",-1);if(id>=0&&p.getBoolean("apk_auto",false)){((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).remove(id);p.edit().remove("apk_job").remove("apk_name").remove("apk_code").apply();}}
     private void queueAppUpdate(String url,String label,long code,boolean automatic){
         SharedPreferences p=getPreferences(MODE_PRIVATE);DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
         if(code<=installedCode()||dm==null)return;long old=p.getLong("apk_job",-1);if(old>=0){if(p.getLong("apk_code",-1)>=code){if(!automatic)pollAppUpdate(true);return;}dm.remove(old);}
         try{String name="nemo-update-code"+code+".apk";File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);if(dir==null)throw new IOException("Download storage unavailable");File file=new File(dir,name);if(file.exists()&&!file.delete())throw new IOException("Cannot reset APK");
-            DownloadManager.Request req=new DownloadManager.Request(android.net.Uri.parse(url)).setTitle("Nemo's Baby "+label).setDescription("Downloaded update — confirm installation").setMimeType("application/vnd.android.package-archive").setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,name).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setAllowedOverMetered(!automatic).setAllowedOverRoaming(!automatic);
-            long id=dm.enqueue(req);p.edit().putLong("apk_job",id).putLong("apk_code",code).putString("apk_name",name).putString("apk_label",label).putBoolean("apk_auto",automatic).apply();shownUpdateId=-1;if(!automatic)Toast.makeText(this,"Downloading update…",Toast.LENGTH_SHORT).show();
+            DownloadManager.Request req=new DownloadManager.Request(android.net.Uri.parse(url)).setTitle("Nemo's Baby "+label).setDescription("Downloaded update — confirm installation").setMimeType("application/vnd.android.package-archive").setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,name).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setAllowedOverMetered(true).setAllowedOverRoaming(true);
+            long id=dm.enqueue(req);p.edit().putLong("apk_job",id).putLong("apk_code",code).putString("apk_name",name).putString("apk_label",label).putBoolean("apk_auto",automatic).apply();shownUpdateId=-1;showUpdateState("Downloading "+label,true);log("App update download queued · code="+code);if(!automatic)Toast.makeText(this,"Downloading update…",Toast.LENGTH_SHORT).show();
         }catch(Exception e){log("APK download setup failed: "+e.getClass().getSimpleName());if(!automatic)Toast.makeText(this,"Could not start download",Toast.LENGTH_LONG).show();}
     }
     private boolean pollAppUpdate(boolean manual){
         SharedPreferences p=getPreferences(MODE_PRIVATE);long id=p.getLong("apk_job",-1);if(id<0)return false;DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);if(dm==null)return false;
         if(p.getLong("apk_code",0)<=installedCode()){dm.remove(id);p.edit().remove("apk_job").remove("apk_name").remove("apk_code").apply();return false;}
         try(android.database.Cursor c=dm.query(new DownloadManager.Query().setFilterById(id))){
-            if(c==null||!c.moveToFirst()||c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))==DownloadManager.STATUS_FAILED){dm.remove(id);p.edit().remove("apk_job").putLong("last_update_check",0).apply();return false;}
-            int state=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));if(state!=DownloadManager.STATUS_SUCCESSFUL){if(manual){long bytes=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));Toast.makeText(this,"Update downloading · "+bytes/1048576+" MiB",Toast.LENGTH_SHORT).show();}return true;}
-            if((manual||shownUpdateId!=id)&&foreground&&!busy){shownUpdateId=id;new AlertDialog.Builder(this).setTitle("Update ready").setMessage(p.getString("apk_label","New version")+" downloaded. Android will ask you to confirm installation.").setNegativeButton("Later",null).setPositiveButton("Install",(d,w)->installDownloadedUpdate(id)).show();}
+            if(c==null||!c.moveToFirst()||c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))==DownloadManager.STATUS_FAILED){dm.remove(id);p.edit().remove("apk_job").remove("apk_name").remove("apk_code").apply();showUpdateState("Update download failed · retry on next check",true);log("App update download failed");return false;}
+            int state=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));if(state!=DownloadManager.STATUS_SUCCESSFUL){long bytes=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));long total=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));String detail="Update "+(state==DownloadManager.STATUS_PAUSED?"waiting":"downloading")+" · "+bytes/1048576+" MiB"+(total>0?" / "+total/1048576+" MiB":"");showUpdateState(detail,true);if(manual)Toast.makeText(this,detail,Toast.LENGTH_SHORT).show();return true;}showUpdateState(p.getString("apk_label","New version")+" downloaded · installation pending",true);
+            if((manual||shownUpdateId!=id)&&foreground&&!busy){shownUpdateId=id;if(!manual&&p.getBoolean("apk_auto",false)&&getPackageManager().canRequestPackageInstalls()){installDownloadedUpdate(id);return true;}new AlertDialog.Builder(this).setTitle("Update ready").setMessage(p.getString("apk_label","New version")+" downloaded. Android will ask you to confirm installation.").setNegativeButton("Later",null).setPositiveButton("Install",(d,w)->installDownloadedUpdate(id)).show();}
             else if(manual&&busy)Toast.makeText(this,"Update ready — finish the current response first",Toast.LENGTH_SHORT).show();return true;
         }catch(Exception e){log("APK status failed: "+e.getClass().getSimpleName());return false;}
     }
@@ -365,16 +371,18 @@ public final class MainActivity extends Activity {
                         if(!incoming.renameTo(target))throw new IOException("Cannot commit verified model");rememberModel(which,target);dm.remove(id);saveJob(which,-1);log("Approved model update verified");runOnUiThread(()->{if(!closed)Toast.makeText(this,"Model update ready · active next time you load it",Toast.LENGTH_LONG).show();});continue;
                     }else continue;
                 }}
-                if(id<0&&(manual||automatic)&&unmeteredNetwork()&&getFilesDir().getUsableSpace()>2*MODEL_SIZES[which]+256*1024*1024L){if(stage.exists()&&!stage.delete())continue;DownloadManager.Request req=new DownloadManager.Request(android.net.Uri.parse(MODEL_URLS[which]+MODEL_FILES[which])).setTitle("Nemo model update · "+MODEL_NAMES[which]).setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,stageName).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setAllowedOverMetered(false).setAllowedOverRoaming(false);long job=dm.enqueue(req);saveJob(which,job);getPreferences(MODE_PRIVATE).edit().putBoolean("auto_model_job_"+modelStorageKey(which),true).apply();}
-            }}catch(Exception e){log("Model update: "+e.getClass().getSimpleName());}finally{boolean any=found;runOnUiThread(()->{modelMaintenance=false;if(manual&&!closed)Toast.makeText(this,any?"Model updates checked · unmetered internet required":"Installed models are current",Toast.LENGTH_LONG).show();});}
+                if(id<0&&(manual||automatic)&&getFilesDir().getUsableSpace()>2*MODEL_SIZES[which]+256*1024*1024L){if(stage.exists()&&!stage.delete())continue;DownloadManager.Request req=new DownloadManager.Request(android.net.Uri.parse(MODEL_URLS[which]+MODEL_FILES[which])).setTitle("Nemo model update · "+MODEL_NAMES[which]).setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,stageName).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setAllowedOverMetered(true).setAllowedOverRoaming(true);long job=dm.enqueue(req);saveJob(which,job);getPreferences(MODE_PRIVATE).edit().putBoolean("auto_model_job_"+modelStorageKey(which),true).apply();}
+            }}catch(Exception e){log("Model update: "+e.getClass().getSimpleName());}finally{boolean any=found;runOnUiThread(()->{modelMaintenance=false;if(manual&&!closed)Toast.makeText(this,any?"Model updates checked":"Installed models are current",Toast.LENGTH_LONG).show();});}
         },"model-update").start();
     }
     private void checkUpdate(boolean automatic){
-        if(updateChecking)return;updateChecking=true;if(!automatic)Toast.makeText(this,"Checking GitHub releases…",Toast.LENGTH_SHORT).show();
+        if(updateChecking)return;updateChecking=true;lastAppCheckAt=SystemClock.elapsedRealtime();if(!automatic)Toast.makeText(this,"Checking GitHub releases…",Toast.LENGTH_SHORT).show();
         new Thread(()->{
             String url=null,version=null;long newest=-1;HttpURLConnection c=null;
             try{
                 c=(HttpURLConnection)new URL("https://api.github.com/repos/MonsterMunch/nemos-baby/releases?per_page=20").openConnection();c.setConnectTimeout(8000);c.setReadTimeout(10000);c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("User-Agent","NemosBaby-Android");
+                if(releaseETag!=null&&cachedReleaseUrl!=null)c.setRequestProperty("If-None-Match",releaseETag);
+                int http=c.getResponseCode();if(http==304){url=cachedReleaseUrl;version=cachedReleaseLabel;newest=cachedReleaseCode;}else if(http==200){
                 Pattern p=Pattern.compile("nemos-baby-v([0-9]+[.][0-9]+[.][0-9]+)-code([0-9]+)-build([0-9]+)[.]apk");
                 try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),java.nio.charset.StandardCharsets.UTF_8))){
                     StringBuilder json=new StringBuilder();String line;while((line=r.readLine())!=null)json.append(line);
@@ -388,10 +396,11 @@ public final class MainActivity extends Activity {
                         }
                     }
                 }
+            if(url!=null){cachedReleaseUrl=url;cachedReleaseLabel=version;cachedReleaseCode=newest;releaseETag=c.getHeaderField("ETag");}}else throw new IOException("Release HTTP "+http);
             }catch(Exception e){log("Update check: "+e.getClass().getSimpleName());}finally{if(c!=null)c.disconnect();}
             String target=url,latest=version;long code=newest;
             runOnUiThread(()->{
-                updateChecking=false;if(closed)return;if(automatic){if(target!=null){getPreferences(MODE_PRIVATE).edit().putLong("last_update_check",System.currentTimeMillis()).apply();if(code>installedCode()&&getPreferences(MODE_PRIVATE).getBoolean("auto_app_updates",false))queueAppUpdate(target,latest,code,true);}return;}AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Nemo's Baby update").setNegativeButton("Close",null);
+                updateChecking=false;if(closed)return;if(target==null){if(!pollAppUpdate(false))showUpdateState("Could not check GitHub · retry in 60 seconds",cachedReleaseCode>installedCode());}else if(code>installedCode()){if(!pollAppUpdate(false))showUpdateState("Available: "+latest,true);}else if(!pollAppUpdate(false))showUpdateState("Up to date · last checked "+now(),false);if(automatic){if(target!=null&&code>installedCode()&&getPreferences(MODE_PRIVATE).getBoolean("auto_app_updates",true))queueAppUpdate(target,latest,code,true);return;}AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Nemo's Baby update").setNegativeButton("Close",null);
                 if(target==null){dialog.setMessage("Installed: "+versionDisplay()+"\nCould not check the latest release.").setPositiveButton("Releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/nemos-baby/releases"))));}
                 else if(code<=installedCode()){dialog.setMessage("Installed: "+versionDisplay()+"\nLatest: "+latest+"\nYou're up to date.");}
                 else{dialog.setMessage("Installed: "+versionDisplay()+"\nAvailable: "+latest).setPositiveButton("Download",(d,w)->queueAppUpdate(target,latest,code,false));}
@@ -632,7 +641,7 @@ public final class MainActivity extends Activity {
         String q=input.getText().toString().trim();if(q.isEmpty()||!ready||busy)return;
         final String prompt=getPreferences(MODE_PRIVATE).getString("prompt_"+variant,DEFAULT_PROMPTS[variant]);
         final float temperature=getPreferences(MODE_PRIVATE).getFloat("temp_"+variant,1.0f);
-        final boolean thinking=getPreferences(MODE_PRIVATE).getBoolean("thinking_"+variant,true);
+        final boolean thinking=getPreferences(MODE_PRIVATE).getBoolean("thinking_"+variant,false);
         final int maxTokens=Math.max(256,Math.min(MAX_OUTPUT_TOKENS,getPreferences(MODE_PRIVATE).getInt("max_tokens_"+variant,DEFAULT_OUTPUT_TOKENS)));
         busy=true;generating=true;firstText=false;cancelRequested=false;requestStarted=SystemClock.elapsedRealtime();lastActivity=requestStarted;streamEvents=answerChars=reasoningChars=0;phase="Preparing prompt";log("Request started · context messages="+history.size()+" · input chars="+q.length());controls();
         input.setText("");input.setEnabled(true);followOutput=true;userTouching=false;updateJump();hideComposerKeyboard();
@@ -648,7 +657,7 @@ public final class MainActivity extends Activity {
                     if(direct){phase="Retrying without reasoning";state("Retrying directly…",BrainView.THINK);runOnUiThread(()->{if(!closed)result.body.setText("Retrying for a direct answer…");});}
                     JSONObject body=new JSONObject().put("model","dory").put("messages",context).put("stream",true).put("max_tokens",maxTokens).put("temperature",temperature).put("top_p",0.95)
                         .put("reasoning_budget_tokens",direct||!thinking?0:128).put("chat_template_kwargs",new JSONObject().put("enable_thinking",!direct&&thinking));
-                    log("Inference attempt="+attempt+" · max_tokens="+maxTokens+" · reasoning_budget="+(direct?0:128));
+                    log("Inference attempt="+attempt+" · max_tokens="+maxTokens+" · reasoning_budget="+(direct||!thinking?0:128));
                     c=local("/v1/chat/completions");active=c;c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");
                     try{
                         try(OutputStream out=c.getOutputStream()){out.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));}
@@ -683,7 +692,7 @@ public final class MainActivity extends Activity {
                 if(answer.toString().trim().isEmpty())throw new IOException("No answer after direct retry (finish: "+finish+")");
                 log("Request completed · finish="+finish+" · attempts="+attempt+" · total "+seconds(SystemClock.elapsedRealtime()-requestStarted)+" · events="+streamEvents+" answerChars="+answerChars+" reasoningChars="+reasoningChars);
                 final JSONObject userMessage=message("user",q),assistantMessage=message("assistant",answer.toString());
-                String timing="Dory · "+result.started+" · first "+seconds(firstAt-requestStarted)+" · total "+seconds(SystemClock.elapsedRealtime()-requestStarted);
+                String timing="Dory · "+result.started+" · "+(thinking&&attempt==1?"Reasoning":"Fast")+" · first "+seconds(firstAt-requestStarted)+" · total "+seconds(SystemClock.elapsedRealtime()-requestStarted);
                 boolean truncated="length".equals(finish);String finalAnswer=answer.toString();
                 runOnUiThread(()->{if(!closed){history.add(userMessage);history.add(assistantMessage);result.meta.setText(timing+(truncated?" · token limit":""));if(truncated)result.body.setText(format(finalAnswer+"\n\n[Response reached token limit — increase in Model settings or ask to continue]"));put(result.record,"content",finalAnswer);put(result.record,"meta",result.meta.getText().toString());put(result.record,"pending",false);put(result.record,"complete",true);touchChat();saveChats();}});state("Ready · offline",BrainView.IDLE);
             }catch(Exception e){
@@ -735,7 +744,7 @@ public final class MainActivity extends Activity {
     }
     private void showModelSettings(){
         final int model=variant;android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
-        LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));form.addView(text("System prompt · "+MODEL_NAMES[model],14,TEXT));EditText prompt=new EditText(this);prompt.setText(prefs.getString("prompt_"+model,DEFAULT_PROMPTS[model]));prompt.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);prompt.setMinLines(3);form.addView(prompt);form.addView(text("Temperature (0–2) · NVIDIA default 1.0",14,TEXT));EditText temp=new EditText(this);temp.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);temp.setText(Float.toString(prefs.getFloat("temp_"+model,1f)));form.addView(temp);Switch think=new Switch(this);think.setText("Enable reasoning");think.setChecked(prefs.getBoolean("thinking_"+model,true));form.addView(think);form.addView(text("Maximum response tokens (256–3072)",14,TEXT));EditText tokens=new EditText(this);tokens.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);tokens.setText(Integer.toString(prefs.getInt("max_tokens_"+model,DEFAULT_OUTPUT_TOKENS)));form.addView(tokens);ScrollView settingsScroll=new ScrollView(this);settingsScroll.addView(form);
+        LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));form.addView(text("System prompt · "+MODEL_NAMES[model],14,TEXT));EditText prompt=new EditText(this);prompt.setText(prefs.getString("prompt_"+model,DEFAULT_PROMPTS[model]));prompt.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);prompt.setMinLines(3);form.addView(prompt);form.addView(text("Temperature (0–2) · NVIDIA default 1.0",14,TEXT));EditText temp=new EditText(this);temp.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);temp.setText(Float.toString(prefs.getFloat("temp_"+model,1f)));form.addView(temp);Switch think=new Switch(this);think.setText("Enable reasoning (slower)");think.setChecked(prefs.getBoolean("thinking_"+model,false));form.addView(think);form.addView(text("Maximum response tokens (256–3072)",14,TEXT));EditText tokens=new EditText(this);tokens.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);tokens.setText(Integer.toString(prefs.getInt("max_tokens_"+model,DEFAULT_OUTPUT_TOKENS)));form.addView(tokens);ScrollView settingsScroll=new ScrollView(this);settingsScroll.addView(form);
         new AlertDialog.Builder(this).setTitle("Model settings").setView(settingsScroll).setNegativeButton("Cancel",null).setNeutralButton("Reset defaults",(d,w)->prefs.edit().remove("prompt_"+model).remove("temp_"+model).remove("thinking_"+model).remove("max_tokens_"+model).apply()).setPositiveButton("Save",(d,w)->{float t=1f;try{t=Math.max(0f,Math.min(2f,Float.parseFloat(temp.getText().toString())));}catch(Exception ignored){}int n=DEFAULT_OUTPUT_TOKENS;try{n=Math.max(256,Math.min(MAX_OUTPUT_TOKENS,Integer.parseInt(tokens.getText().toString())));}catch(Exception ignored){}prefs.edit().putString("prompt_"+model,prompt.getText().toString()).putFloat("temp_"+model,t).putBoolean("thinking_"+model,think.isChecked()).putInt("max_tokens_"+model,n).apply();}).show();
     }
     @Override public void onBackPressed(){if(drawer!=null)closeDrawer();else super.onBackPressed();}
