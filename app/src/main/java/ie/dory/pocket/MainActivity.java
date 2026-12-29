@@ -54,7 +54,10 @@ public final class MainActivity extends Activity {
     private LinearLayout messages,hero;
     private ScrollView scroll;
     private EditText input;
-    private Button start,reset,resumeModel;
+    private Button start,reset,resumeModel,downloadOptions;
+    private volatile boolean watchingDownload;
+    private volatile int requestedVariant=-1,downloadCommand;
+    private volatile long downloadBytes;
     private IconButton send,mic,share;
     private BrainView brain,heroBrain;
     private ProgressBar progress;
@@ -140,7 +143,7 @@ public final class MainActivity extends Activity {
         Button update=button("Update",PANEL,TEXT);LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-2,dp(36));up.leftMargin=dp(5);statusRow.addView(update,up);update.setOnClickListener(v->checkUpdate());root.addView(statusRow);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
         progress.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));progress.setMax(100);progress.setVisibility(View.GONE);
-        root.addView(progress,new LinearLayout.LayoutParams(-1,dp(4)));resumeModel=button("Start model",ACCENT,BG);root.addView(resumeModel,new LinearLayout.LayoutParams(-1,dp(42)));resumeModel.setVisibility(View.GONE);resumeModel.setOnClickListener(v->boot());
+        root.addView(progress,new LinearLayout.LayoutParams(-1,dp(4)));resumeModel=button("Start model",ACCENT,BG);root.addView(resumeModel,new LinearLayout.LayoutParams(-1,dp(42)));resumeModel.setVisibility(View.GONE);resumeModel.setOnClickListener(v->boot());downloadOptions=button("Download options",EDGE,TEXT);root.addView(downloadOptions,new LinearLayout.LayoutParams(-1,dp(40)));downloadOptions.setVisibility(View.GONE);downloadOptions.setOnClickListener(v->showDownloadOptions());
         LinearLayout body=new LinearLayout(this);body.setOrientation(1);body.setGravity(Gravity.CENTER);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         hero=new LinearLayout(this);hero.setOrientation(1);hero.setGravity(Gravity.CENTER);heroBrain=new BrainView(this);
         hero.addView(heroBrain,new LinearLayout.LayoutParams(-1,dp(245)));
@@ -158,7 +161,7 @@ public final class MainActivity extends Activity {
         start.setOnClickListener(v->boot());reset.setOnClickListener(v->{if(!busy)newChat();});
         send.setOnClickListener(v->{if(generating)cancelGeneration("Stopped");else ask();});mic.setOnClickListener(v->dictate());
         share.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Nemo's Baby — offline Android AI\nhttps://github.com/MonsterMunch/nemos-baby/releases");startActivity(Intent.createChooser(i,"Share Nemo's Baby"));});
-        loadChats();input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;}public void afterTextChanged(Editable e){}});controls();ui.post(ticker);if(new File(getFilesDir(),MODEL_FILES[variant]).isFile()||modelJob(variant)>=0)boot();
+        loadChats();input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;}public void afterTextChanged(Editable e){}});controls();ui.post(ticker);if(new File(getFilesDir(),MODEL_FILES[variant]).isFile()||modelJob(variant)>=0||directMode(variant))boot();
     }
     private static void appendRolling(File dir,String name,String previous,long limit,byte[] bytes,int count){
         synchronized(logLock){try{
@@ -202,12 +205,13 @@ public final class MainActivity extends Activity {
             .append("RAM: ").append(mem.availMem/1048576).append(" MiB available / ").append(mem.totalMem/1048576).append(" MiB total\n")
             .append("Storage available: ").append(getFilesDir().getUsableSpace()/1048576).append(" MiB\n")
             .append("Engine ready: ").append(ready).append(" · busy: ").append(busy).append(" · generating: ").append(generating).append("\n")
+            .append("Download bytes observed: ").append(downloadBytes).append("\n")
             .append("Stream events: ").append(streamEvents).append(" · answer characters: ").append(answerChars).append(" · reasoning characters: ").append(reasoningChars).append("\n");
         if(generating)b.append("Elapsed: ").append(seconds(SystemClock.elapsedRealtime()-requestStarted)).append(" · idle: ").append(seconds(SystemClock.elapsedRealtime()-lastActivity)).append("\n");
         // Only reconstruct explicitly allowlisted operational events. Never copy raw exception messages, user input, native logs, or chat contents.
         ArrayDeque<String> events=new ArrayDeque<>();String data=tail("diagnostics.previous.log",24000)+"\n"+tail("diagnostics.log",48000);
         Pattern line=Pattern.compile("^(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2})\\.\\d{3} (.*)$");
-        Pattern numeric=Pattern.compile("^(HTTP status [0-9]{3}|Offline speech error=[0-9]+ · session=[0-9]+|Native engine exited · code=-?[0-9]+|Stream events=[0-9]+ answerChars=[0-9]+ reasoningChars=[0-9]+|Token usage · prompt=-?[0-9]+ completion=-?[0-9]+|First (?:stream event|model reasoning|answer) at [0-9]+\\.[0-9]+s|Download id=[0-9]+ status=[0-9]+ reason=[0-9]+ bytes=[0-9]+ / [0-9]+|Inference attempt=[0-9]+ · max_tokens=[0-9]+ · reasoning_budget=[0-9]+)$");
+        Pattern numeric=Pattern.compile("^(HTTP status [0-9]{3}|Direct download HTTP [0-9]{3}|Offline speech error=[0-9]+ · session=[0-9]+|Native engine exited · code=-?[0-9]+|Stream events=[0-9]+ answerChars=[0-9]+ reasoningChars=[0-9]+|Token usage · prompt=-?[0-9]+ completion=-?[0-9]+|First (?:stream event|model reasoning|answer) at [0-9]+\\.[0-9]+s|Download id=[0-9]+ status=[0-9]+ reason=[0-9]+ bytes=[0-9]+ / [0-9]+|Inference attempt=[0-9]+ · max_tokens=[0-9]+ · reasoning_budget=[0-9]+)$");
         for(String raw:data.split("\\r?\\n")){Matcher m=line.matcher(raw);if(!m.matches())continue;String value=m.group(2),event=null;
             if(numeric.matcher(value).matches())event=value;
             else if(value.startsWith("Request started"))event="Request started";
@@ -221,7 +225,7 @@ public final class MainActivity extends Activity {
             else if(value.startsWith("Offline speech result"))event="Offline speech result";
             else if(value.startsWith("Offline speech start"))event="Offline speech started";
             else if(value.startsWith("Cancel "))event="Generation cancelled";
-            else if(value.equals("Engine health ready")||value.equals("Native engine started")||value.equals("Restarting local engine")||value.equals("Background model verified and ready")||value.equals("SSE [DONE]"))event=value;
+            else if(value.equals("Switching to direct model download")||value.equals("Direct model verified and ready")||value.equals("Engine health ready")||value.equals("Native engine started")||value.equals("Restarting local engine")||value.equals("Background model verified and ready")||value.equals("SSE [DONE]"))event=value;
             if(event!=null){events.addLast(m.group(1)+" "+event);while(events.size()>18)events.removeFirst();}
         }
         b.append("\nRecent diagnostic events (sanitised):\n");for(String event:events)b.append(event).append("\n");return b.toString();
@@ -269,32 +273,47 @@ public final class MainActivity extends Activity {
             });
         },"check-update").start();
     }
+    private boolean installedModel(int which){return new File(getFilesDir(),MODEL_FILES[which]).length()==MODEL_SIZES[which];}
+    private boolean directMode(int which){return getPreferences(MODE_PRIVATE).getBoolean("direct_download_"+which,false);}
+    private void setDirectMode(int which,boolean direct){getPreferences(MODE_PRIVATE).edit().putBoolean("direct_download_"+which,direct).apply();}
+    private String modelLabel(int which){return MODEL_NAMES[which]+" · "+String.format(Locale.ROOT,"%.2f GB",MODEL_SIZES[which]/1e9)+" · "+(installedModel(which)?"Installed":modelJob(which)>=0?"Background download":directMode(which)?"Partial / resumable":"Not downloaded");}
     private void chooseModel(){
-        if(busy||voiceDownloading||listening)return;
-        new AlertDialog.Builder(this).setTitle("Choose local model").setSingleChoiceItems(new String[]{"Original NVIDIA Dory · 2.78 GB","Abliterated (third-party modified) · 2.69 GB"},variant,(d,which)->{
+        if((busy&&!watchingDownload)||voiceDownloading||listening)return;
+        new AlertDialog.Builder(this).setTitle("Choose local model").setSingleChoiceItems(new String[]{modelLabel(0),modelLabel(1)},variant,(d,which)->{
             d.dismiss();if(which==variant)return;
-            stopEngine();variant=which;getPreferences(MODE_PRIVATE).edit().putInt("variant",variant).apply();
-            modelPicker.setText(MODEL_NAMES[variant]+"  ▾");newChat();
-            state("Selected "+MODEL_NAMES[variant],BrainView.IDLE);controls();
-            if(new File(getFilesDir(),MODEL_FILES[variant]).isFile())boot();
+            if(watchingDownload){requestedVariant=which;state("Switching model · download retained",BrainView.LOAD);}else if(!busy)selectModel(which);
         }).setNegativeButton("Cancel",null).show();
+    }
+    private void selectModel(int which){
+        stopEngine();variant=which;getPreferences(MODE_PRIVATE).edit().putInt("variant",variant).apply();
+        modelPicker.setText(MODEL_NAMES[variant]+"  ▾");state("Selected "+MODEL_NAMES[variant]+" · tap to start",BrainView.IDLE);controls();
+        if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
+    }
+    private void showDownloadOptions(){
+        if(!watchingDownload)return;
+        String size=String.format(Locale.ROOT,"%.2f GB",MODEL_SIZES[variant]/1e9);
+        new AlertDialog.Builder(this).setTitle("Model download").setItems(new String[]{"Retry with direct resumable download","Stop waiting / return to chat","Switch model"},(d,which)->{
+            if(which==0&&directMode(variant)){Toast.makeText(this,"Direct download already active. Stop waiting to retry.",Toast.LENGTH_LONG).show();}else if(which==0)new AlertDialog.Builder(this).setTitle("Retry direct download?").setMessage("May use up to "+size+" of mobile data. Android's current transfer will be stopped; any downloaded bytes may need to be downloaded again. Direct partial data is saved for resume.").setNegativeButton("Cancel",null).setPositiveButton("Retry",(x,y)->{downloadCommand=1;state("Retrying download…",BrainView.LOAD);}).show();
+            else if(which==1){downloadCommand=2;state("Stopping wait · download retained",BrainView.LOAD);}
+            else chooseModel();
+        }).setNegativeButton("Close",null).show();
     }
     private void brainMode(int mode){brain.mode(mode);heroBrain.mode(mode);}
     private void state(String value,int mode){runOnUiThread(()->{if(!closed){status.setText(value);brainMode(mode);}});}
     private void loading(String value,int percent){runOnUiThread(()->{if(!closed){status.setText(value);brainMode(BrainView.LOAD);progress.setVisibility(View.VISIBLE);progress.setIndeterminate(percent<0);if(percent>=0)progress.setProgress(percent);}});}
     private void controls(){runOnUiThread(()->{if(!closed){
-        start.setVisibility(ready?View.GONE:View.VISIBLE);start.setEnabled(!busy);start.setText(busy?"Please wait…":new File(getFilesDir(),MODEL_FILES[variant]).isFile()?"Start model":modelJob(variant)>=0?"Resume download":"Download & start");
+        start.setVisibility(ready?View.GONE:View.VISIBLE);start.setEnabled(!busy);start.setText(busy?"Please wait…":new File(getFilesDir(),MODEL_FILES[variant]).isFile()?"Start model":(modelJob(variant)>=0||directMode(variant))?"Resume download":"Download & start");
         send.change(generating?"stop":"send",generating?"Stop generation":"Send message");send.setEnabled(generating?!cancelRequested:ready&&!busy);
-        reset.setEnabled(!busy);mic.setEnabled(!busy&&!voiceDownloading);modelPicker.setEnabled(!busy);
+        reset.setEnabled(!busy);mic.setEnabled(!busy&&!voiceDownloading);modelPicker.setEnabled(!busy||watchingDownload);downloadOptions.setVisibility(watchingDownload?View.VISIBLE:View.GONE);
         resumeModel.setVisibility(!ready&&!busy&&messages.getChildCount()>0?View.VISIBLE:View.GONE);resumeModel.setText(start.getText());
         if(!busy)progress.setVisibility(View.GONE);
     }});}
     private void boot(){
         if(busy||ready||closed)return;
-        busy=true;log("Boot model "+MODEL_NAMES[variant]);controls();loading("Preparing model…",-1); final int chosen=variant;
+        busy=true;downloadCommand=0;downloadBytes=0;watchingDownload=!installedModel(variant);log("Boot model "+MODEL_NAMES[variant]);controls();loading("Preparing model…",-1); final int chosen=variant;
         worker.execute(()->{
             try{
-                File file=model(chosen);if(closed)return;loading("Loading Dory into memory…",-1);
+                File file=model(chosen);if(closed||requestedVariant>=0||downloadCommand==2)throw new InterruptedIOException("Model selection changed");watchingDownload=false;controls();loading("Loading Dory into memory…",-1);
                 try(ServerSocket socket=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=socket.getLocalPort();}
                 File bin=new File(getApplicationInfo().nativeLibraryDir,"libdory.so");
                 if(!bin.canExecute())throw new IOException("Native inference engine missing");
@@ -308,8 +327,8 @@ public final class MainActivity extends Activity {
                 }
                 if(!ready)throw new IOException("Model startup timed out");
                 log("Engine health ready");state("Ready · offline · Q4 · 2 loops",BrainView.IDLE);
-            }catch(Exception e){log("Setup failed: "+e.getClass().getSimpleName()+" "+e.getMessage());stopEngine();state("Setup failed: "+e.getMessage()+" · tap to retry",BrainView.ERROR);}
-            finally{busy=false;controls();}
+            }catch(Exception e){stopEngine();if(requestedVariant<0){if(downloadCommand==2)state("Download stopped · tap to resume",BrainView.IDLE);else{log("Setup failed: "+e.getClass().getSimpleName()+" "+e.getMessage());state("Setup failed: "+e.getMessage()+" · tap to retry",BrainView.ERROR);}}}
+            finally{runOnUiThread(()->{if(!closed){int next=requestedVariant;requestedVariant=-1;watchingDownload=false;busy=false;downloadCommand=0;controls();if(next>=0)selectModel(next);}});}
         });
     }
     private String jobKey(int chosen){return "model_download_id_"+chosen;}
@@ -333,7 +352,8 @@ public final class MainActivity extends Activity {
         if(target.exists()&&!target.delete())throw new IOException("Cannot replace incomplete model");
         File oldPartial=new File(getFilesDir(),name+".part");
         // Finish a fully downloaded legacy transfer without another network download.
-        if(oldPartial.length()==size){verifyModel(oldPartial,chosen);if(!oldPartial.renameTo(target))throw new IOException("Cannot save model");return target;}
+        if(oldPartial.length()==size){verifyModel(oldPartial,chosen);if(!oldPartial.renameTo(target))throw new IOException("Cannot save model");setDirectMode(chosen,false);return target;}
+        if(directMode(chosen))return directModel(chosen,target,oldPartial);
         DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
         if(dm==null)throw new IOException("Android background download service unavailable");
         File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);if(dir==null)throw new IOException("Download storage unavailable");
@@ -351,19 +371,21 @@ public final class MainActivity extends Activity {
             req.setAllowedOverMetered(true);req.setAllowedOverRoaming(true);
             id=dm.enqueue(req);saveJob(chosen,id);log("Background download queued · id="+id+" · bytes="+size);
         }else log("Reattached to background download · id="+id);
-        int lastStatus=-1,lastPct=-1;
+        int lastStatus=-1,lastPct=-1;long started=SystemClock.elapsedRealtime(),lastProgress=started,previousBytes=-1;
         while(!closed){
+            if(requestedVariant>=0||downloadCommand==2)throw new InterruptedIOException("Stopped observing download");
+            if(downloadCommand==1){dm.remove(id);saveJob(chosen,-1);setDirectMode(chosen,true);downloadCommand=0;log("Switching to direct model download");return directModel(chosen,target,oldPartial);}
             try(android.database.Cursor c=dm.query(new DownloadManager.Query().setFilterById(id))){
                 if(c==null||!c.moveToFirst()){saveJob(chosen,-1);throw new IOException("Background download no longer exists; tap to restart");}
                 int state=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
                 int reason=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
-                long received=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+                long received=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));downloadBytes=received;if(previousBytes!=received){lastProgress=SystemClock.elapsedRealtime();previousBytes=received;}
                 int pct=(int)Math.max(0,Math.min(100,received*100/size));
                 if(state!=lastStatus||pct/10!=lastPct/10){log("Download id="+id+" status="+state+" reason="+reason+" bytes="+received+" / "+size);lastStatus=state;lastPct=pct;}
                 if(state==DownloadManager.STATUS_SUCCESSFUL)break;
                 if(state==DownloadManager.STATUS_FAILED){dm.remove(id);saveJob(chosen,-1);throw new IOException(downloadReason(reason)+"; tap to restart");}
                 String phase=state==DownloadManager.STATUS_PAUSED?downloadReason(reason):state==DownloadManager.STATUS_PENDING?"Download queued":"Downloading in background";
-                loading(phase+" · "+pct+"% · "+String.format(Locale.ROOT,"%.2f/%.2f GB",Math.max(0,received)/1e9,size/1e9),pct);
+                long elapsed=SystemClock.elapsedRealtime()-started,idle=SystemClock.elapsedRealtime()-lastProgress;loading(phase+" · "+pct+"% · "+String.format(Locale.ROOT,"%.2f/%.2f GB",Math.max(0,received)/1e9,size/1e9)+" · "+duration(elapsed)+(idle>=30000?" · stalled "+duration(idle)+" — use Download options":""),pct);
             }
             Thread.sleep(800);
         }
@@ -375,11 +397,31 @@ public final class MainActivity extends Activity {
         loading("Verifying and preparing model…",100);MessageDigest md=MessageDigest.getInstance("SHA-256");
         try(InputStream in=new FileInputStream(stage);OutputStream out=new FileOutputStream(incoming)){
             byte[] buf=new byte[262144];int n;long done=0,last=0;
-            while((n=in.read(buf))!=-1){if(closed)throw new InterruptedIOException("Activity closed; downloaded data retained");out.write(buf,0,n);md.update(buf,0,n);done+=n;if(SystemClock.elapsedRealtime()-last>700){last=SystemClock.elapsedRealtime();int pct=(int)(done*100/size);loading("Verifying model · "+pct+"%",pct);}}
+            while((n=in.read(buf))!=-1){if(closed||requestedVariant>=0||downloadCommand==2)throw new InterruptedIOException("Downloaded data retained");out.write(buf,0,n);md.update(buf,0,n);done+=n;if(SystemClock.elapsedRealtime()-last>700){last=SystemClock.elapsedRealtime();int pct=(int)(done*100/size);loading("Verifying model · "+pct+"%",pct);}}
         }
         if(incoming.length()!=size||!MODEL_HASHES[chosen].equals(hexDigest(md.digest()))){incoming.delete();dm.remove(id);saveJob(chosen,-1);throw new IOException("Model checksum failed; retry download");}
         if(!incoming.renameTo(target))throw new IOException("Cannot save verified model");
         dm.remove(id);saveJob(chosen,-1);oldPartial.delete();log("Background model verified and ready");return target;
+    }
+    private File directModel(int chosen,File target,File part)throws Exception{
+        long size=MODEL_SIZES[chosen];if(part.length()>size&&!part.delete())throw new IOException("Cannot reset partial download");
+        long offset=part.length();if(getFilesDir().getUsableSpace()<size-offset+128*1024*1024L)throw new IOException("Not enough storage for model");
+        downloadBytes=offset;HttpURLConnection c=null;long started=SystemClock.elapsedRealtime();
+        try{
+            loading("Connecting to model host · "+duration(0),-1);
+            c=(HttpURLConnection)new URL(MODEL_URLS[chosen]+MODEL_FILES[chosen]).openConnection();c.setConnectTimeout(15000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(true);c.setRequestProperty("Accept-Encoding","identity");if(offset>0)c.setRequestProperty("Range","bytes="+offset+"-");
+            int code=c.getResponseCode();log("Direct download HTTP "+code);
+            if(code==206){String range=c.getHeaderField("Content-Range");if(range==null||!range.startsWith("bytes "+offset+"-")||!range.endsWith("/"+size))throw new IOException("Server returned invalid download range");}
+            else if(code==200)offset=0;else throw new IOException("Model download HTTP "+code);
+            try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(part,offset>0)){
+                byte[] buf=new byte[262144];long done=offset,last=0;int n;
+                while((n=in.read(buf))!=-1){if(closed||requestedVariant>=0||downloadCommand==2)throw new InterruptedIOException("Partial model retained");if(done+n>size)throw new IOException("Model response exceeds expected size");out.write(buf,0,n);done+=n;downloadBytes=done;long now=SystemClock.elapsedRealtime();if(now-last>700){last=now;int pct=(int)(done*100/size);loading("Direct download · "+pct+"% · "+String.format(Locale.ROOT,"%.2f/%.2f GB",done/1e9,size/1e9)+" · "+duration(now-started),pct);}}
+                out.getFD().sync();
+            }
+        }finally{if(c!=null)c.disconnect();}
+        if(part.length()!=size)throw new IOException("Download incomplete; tap to resume");
+        if(requestedVariant>=0||downloadCommand==2||closed)throw new InterruptedIOException("Partial model retained");
+        verifyModel(part,chosen);if(!part.renameTo(target))throw new IOException("Cannot install verified model");setDirectMode(chosen,false);log("Direct model verified and ready");return target;
     }
     private String hexDigest(byte[] bytes){StringBuilder h=new StringBuilder();for(byte b:bytes)h.append(String.format(Locale.ROOT,"%02x",b&255));return h.toString();}
     private void verifyModel(File file,int chosen)throws Exception{
