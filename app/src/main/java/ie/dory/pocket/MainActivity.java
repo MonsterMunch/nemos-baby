@@ -202,9 +202,9 @@ public final class MainActivity extends Activity {
         body.addView(chatViewport,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout composer=new LinearLayout(this);composer.setGravity(Gravity.CENTER_VERTICAL);composer.setBackground(shape(PANEL,27,EDGE));composer.setPadding(dp(13),dp(6),dp(6),dp(6));
         input=new EditText(this);input.setHint("Ask anything");input.setTextColor(TEXT);input.setHintTextColor(MUTED);input.setMaxLines(5);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);input.setTextSize(16);input.setBackgroundColor(Color.TRANSPARENT);input.setPadding(0,dp(8),dp(4),dp(8));
-        Button attach=button("+",PANEL,TEXT);attach.setContentDescription("Paste or select screenshot");attach.setTextSize(23);composer.addView(attach,new LinearLayout.LayoutParams(dp(40),dp(44)),0);attach.setOnClickListener(v->showScreenshotMenu());
-        input.setOnReceiveContentListener(new String[]{"image/*"},(v,payload)->{
-            android.util.Pair<ContentInfo,ContentInfo> parts=payload.partition(item->item.getUri()!=null);
+        Button attach=button("+",PANEL,TEXT);attach.setContentDescription("Paste or select screenshot");attach.setTextSize(23);composer.addView(attach,0,new LinearLayout.LayoutParams(dp(40),dp(44)));attach.setOnClickListener(v->showScreenshotMenu());
+        androidx.core.view.ViewCompat.setOnReceiveContentListener(input,new String[]{"image/*"},(v,payload)->{
+            android.util.Pair<androidx.core.view.ContentInfoCompat,androidx.core.view.ContentInfoCompat> parts=payload.partition(item->item.getUri()!=null);
             if(parts.first!=null){attachScreenshot(parts.first.getClip().getItemAt(0).getUri(),parts.first);if(parts.first.getClip().getItemCount()>1)Toast.makeText(this,"One screenshot at a time",Toast.LENGTH_SHORT).show();}
             return parts.second;
         });
