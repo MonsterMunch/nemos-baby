@@ -2,9 +2,13 @@
 
 An experimental Android app for running NVIDIA Nemotron Labs Dory 2.0 4B locally, targeting ARM64 phones such as the POCO F7 Ultra.
 
-## Install
+## Download and install
 
-1. Download the APK from the **Nemos-Baby-Android** artifact of a successful GitHub Actions build and extract the APK from the ZIP if needed.
+**[Download Nemo's Baby for Android (APK)](https://github.com/MonsterMunch/nemos-baby/releases)**
+
+Choose the newest experimental release and tap `nemos-baby.apk`. If no release is listed yet, the first build has not successfully published. [Check current build status](https://github.com/MonsterMunch/nemos-baby/actions).
+
+1. Download `nemos-baby.apk` from the link above.
 2. Install the APK (Android may require permission to install from your browser).
 3. Open Nemo's Baby, tap **Download & start** (2.78 GB model download), and wait until it says Ready.
 4. Type a question or tap Mic to dictate, then tap Send. Microphone support requires Android's on-device speech recognizer and an installed supported language. No cloud speech fallback is built into the app.
