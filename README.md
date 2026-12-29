@@ -2,7 +2,7 @@
 
 Dory 2.0 4B AI on your Android phone. No cloud. No subscription.
 
-[![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-18/nemos-baby-v0.3.10-code13-build18.apk)
+[![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-19/nemos-baby-v0.3.11-code14-build19.apk)
 
 [![REPORT A BUG](https://img.shields.io/badge/REPORT-BUG-d94848?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/issues/new?template=bug_report.md)
 [![SUGGEST A FEATURE](https://img.shields.io/badge/SUGGEST-FEATURE-6c46c4?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/issues/new?template=feature_request.md)
@@ -33,7 +33,7 @@ These are suggested checks, not fabricated model outputs. Compare Original and c
 
 ## Installation and updates
 
-**v0.3.10 (build 18) is available.** The next release is being built.
+**v0.3.11 (build 19) is available.** Checks for new releases every 60 seconds while open, including mobile data. An automatic app-download setting is provided (enabled by default unless previously disabled); approved automatic model downloads are opt-in. Fast replies are the default, with optional reasoning. The update indicator reports download and installation status. Signed APK compiled successfully; device validation pending.
 
 Tap the download button, install the signed APK and select a model. Each model takes around 2.7–2.8 GB. Once installed, chat works offline.
 
