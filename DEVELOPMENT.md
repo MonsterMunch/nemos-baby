@@ -1,5 +1,22 @@
 # Developer notes
 
+## Reference device
+
+| Specification | Value |
+|---|---|
+| Phone | POCO F7 Ultra |
+| OS | Android 17 |
+| SoC | Qualcomm Snapdragon 8 Elite |
+| CPU | 64-bit ARM, octa-core (up to 4.32 GHz) |
+| GPU | Adreno 830 (not used by this CPU-only build) |
+| RAM | 12 GB or 16 GB LPDDR5X; exact handset configuration not confirmed |
+| Storage | 256 GB or 512 GB UFS 4.1; exact handset configuration not confirmed |
+| Model | NVIDIA Nemotron Labs Dory 2.0 4B, Q4_K_M GGUF (2.78 GB) |
+| APK | Android build 3, 56.2 MB |
+| Verification | APK compilation and native payload passed; physical-device inference result not yet recorded |
+
+[Manufacturer specifications](https://www.po.co/global/product/poco-f7-ultra/specs/)
+
 ## Technical design
 
 - CPU-only ARM64 build using Android NDK and NVIDIA's documented Dory-compatible llama.cpp fork, pinned to commit c7a2009584dce855eb7dece379010e89f1ceb521.
@@ -25,6 +42,6 @@ The APK is at `app/build/outputs/apk/debug/app-debug.apk`. Model weights are not
 
 ## Status
 
-Prototype, not a verified release. The Android SDK/NDK build and a physical-phone inference test are required before claiming that it works. CPU inference speed, battery impact, native process startup, and offline speech availability must be measured on actual Android hardware.
+Prototype. Android SDK/NDK compilation and APK packaging passed in build 3; physical-phone inference still needs verification. CPU inference speed, battery impact, native process startup, and offline speech availability must be measured on actual Android hardware.
 
 Acceptance: install APK, download/verify weights, start in airplane mode, ask a question, see a real streamed answer, dictate offline, and repeat after app restart. No simulated answers.
