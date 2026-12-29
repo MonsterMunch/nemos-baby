@@ -1,6 +1,6 @@
-# Nemo's Baby
+# Nemo's Baby — Offline AI for Android
 
-Local AI on your Android phone. No cloud inference. No subscription.
+Run **NVIDIA Nemotron-Labs Dory 2.0 4B** or **Qwen2.5 1.5B** locally on your Android phone using llama.cpp and GGUF models. Open-source AI chat with text, offline voice, screenshot OCR and encrypted chat history. No cloud inference. No subscription.
 
 [![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-30/nemos-baby-v0.4.7-code22-build30.apk)
 
