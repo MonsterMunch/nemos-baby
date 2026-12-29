@@ -1,0 +1,113 @@
+package ie.dory.pocket;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.AtomicFile;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.util.*;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/** One authenticated encrypted file and independent Keystore key per conversation. */
+final class ChatVault {
+    private static final String PREFIX = "nemo.chat.v1.";
+    private final File root, dir;
+    private final SharedPreferences prefs;
+    private final KeyStore keys;
+    ChatVault(Context context) throws Exception {
+        root=context.getFilesDir();dir=new File(root,"chat-vault");
+        if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Chat vault unavailable");
+        prefs=context.getSharedPreferences("chat-vault",Context.MODE_PRIVATE);
+        keys=KeyStore.getInstance("AndroidKeyStore");keys.load(null);
+    }
+    private static String validId(String id) throws IOException {
+        try { if(UUID.fromString(id).toString().equals(id))return id; }catch(Exception ignored){}
+        throw new IOException("Invalid chat identifier");
+    }
+    private AtomicFile file(String id) throws IOException { return new AtomicFile(new File(dir,validId(id)+".enc")); }
+    private SecretKey key(String id,boolean create)throws Exception {
+        String alias=PREFIX+validId(id);
+        SecretKey existing=(SecretKey)keys.getKey(alias,null);
+        if(existing!=null||!create)return existing;
+        KeyGenerator generator=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
+        generator.init(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
+        return generator.generateKey();
+    }
+    void save(JSONObject chat,boolean active)throws Exception {
+        String id=validId(chat.getString("id"));Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE,key(id,true));cipher.updateAAD(id.getBytes(StandardCharsets.UTF_8));
+        byte[] iv=cipher.getIV(), plain=chat.toString().getBytes(StandardCharsets.UTF_8), encrypted;
+        try{encrypted=cipher.doFinal(plain);}finally{Arrays.fill(plain,(byte)0);}
+        AtomicFile target=file(id);FileOutputStream out=null;
+        try{out=target.startWrite();out.write(iv.length);out.write(iv);out.write(encrypted);target.finishWrite(out);out=null;}
+        finally{if(out!=null)target.failWrite(out);}
+        if(active&&!id.equals(active())&&!prefs.edit().putString("active",id).commit())throw new IOException("Could not save active chat");
+    }
+    private JSONObject read(String id)throws Exception {
+        SecretKey secret=key(id,false);if(secret==null)return null; // Deleted key: never recreate it for restore.
+        byte[] all=file(id).readFully();if(all.length<29||(all[0]&255)!=12)throw new IOException("Invalid encrypted chat");
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE,secret,new GCMParameterSpec(128,Arrays.copyOfRange(all,1,13)));
+        cipher.updateAAD(id.getBytes(StandardCharsets.UTF_8));byte[] plain=cipher.doFinal(all,13,all.length-13);
+        try{JSONObject chat=new JSONObject(new String(plain,StandardCharsets.UTF_8));if(!id.equals(chat.getString("id")))throw new IOException("Chat identifier mismatch");return chat;}
+        finally{Arrays.fill(plain,(byte)0);}
+    }
+    String active(){return prefs.getString("active","");}
+    boolean migrated(){return prefs.getBoolean("migrated",false);}
+    private void migrate()throws Exception {
+        if(migrated())return;
+        AtomicFile legacy=new AtomicFile(new File(root,"chats.json"));JSONObject data=null;
+        try{data=new JSONObject(new String(legacy.readFully(),StandardCharsets.UTF_8));}catch(FileNotFoundException ignored){}
+        if(data!=null){
+            JSONArray chats=data.getJSONArray("chats");String selected=data.optString("active","");
+            for(int i=0;i<chats.length();i++){JSONObject chat=chats.getJSONObject(i);save(chat,selected.equals(chat.getString("id")));}
+        }
+        // Never re-import an old plaintext file after deletion, even if cleanup was interrupted.
+        if(!prefs.edit().putBoolean("migrated",true).commit())throw new IOException("Could not finish legacy migration");
+    }
+    JSONArray load()throws Exception {
+        migrate();JSONArray chats=new JSONArray();Set<String> ids=new TreeSet<>();
+        File[] paths=dir.listFiles();if(paths==null)throw new IOException("Vault listing unavailable");
+        for(File path:paths){String n=path.getName();int end=n.indexOf(".enc");if(end>0){try{ids.add(validId(n.substring(0,end)));}catch(IOException ignored){}}}
+        for(String id:ids){File base=new File(dir,id+".enc");if(!base.exists()&&!new File(dir,id+".enc.bak").exists())continue;JSONObject chat=read(id);if(chat!=null)chats.put(chat);}
+        // Wipe known redundant plaintext sidecars only after encrypted migration and restore succeed.
+        cleanLegacy(false);return chats;
+    }
+    private boolean overwriteAndRemove(File path){
+        if(!path.exists())return true;if(!path.isFile())return false;
+        try(RandomAccessFile f=new RandomAccessFile(path,"rw")){long length=f.length();byte[] overwrite=new byte[65536];java.security.SecureRandom rng=new java.security.SecureRandom();
+            f.seek(0);while(length>0){rng.nextBytes(overwrite);int n=(int)Math.min(length,overwrite.length);f.write(overwrite,0,n);length-=n;}f.getFD().sync();
+        }catch(Exception e){return false;}return path.delete()||!path.exists();
+    }
+    boolean cleanLegacy(boolean includeUnreadable){
+        boolean ok=true;File[] paths=root.listFiles();if(paths==null)return false;
+        for(File f:paths){String n=f.getName();if(n.equals("chats.json")||n.equals("chats.json.bak")||n.equals("chats.json.new")||(includeUnreadable&&n.startsWith("chats.unreadable-")&&n.endsWith(".json")))ok=overwriteAndRemove(f)&&ok;}
+        return ok;
+    }
+    boolean legacyCopiesRemain(){
+        File[] files=root.listFiles();if(files==null)return true;
+        for(File f:files){String n=f.getName();if(n.equals("chats.json")||n.equals("chats.json.bak")||n.equals("chats.json.new")||(n.startsWith("chats.unreadable-")&&n.endsWith(".json")))return true;}return false;
+    }
+    boolean delete(String id)throws Exception {
+        if(!migrated())throw new IOException("Legacy migration unfinished");
+        keys.deleteEntry(PREFIX+validId(id));file(id).delete(); // Key first; any stranded ciphertext is unreadable to the app.
+        cleanLegacy(false);return !legacyCopiesRemain();
+    }
+    boolean deleteAll()throws Exception {
+        // Commit the migration barrier first so old data cannot be restored after an interruption.
+        if(!prefs.edit().putBoolean("migrated",true).remove("active").commit())throw new IOException("Could not commit deletion barrier");
+        ArrayList<String> aliases=Collections.list(keys.aliases());
+        for(String alias:aliases)if(alias.startsWith(PREFIX))keys.deleteEntry(alias);
+        File[] paths=dir.listFiles();if(paths!=null)for(File path:paths){String n=path.getName();if(n.endsWith(".enc")||n.endsWith(".enc.bak")||n.endsWith(".enc.new"))path.delete();}
+        return cleanLegacy(true)&&!legacyCopiesRemain();
+    }
+}

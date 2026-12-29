@@ -80,6 +80,10 @@ public final class MainActivity extends Activity {
     private boolean followOutput=true,userTouching,programmaticScroll,scrollQueued,hideKeyboardOnReturn=true;
     private float lastScrollTouchY;
     private EditText input;
+    private ChatVault vault;private boolean vaultReady,saveWarning;
+    private LinearLayout screenshotStrip;private ImageView screenshotPreview;private TextView screenshotStatus;private Button screenshotRead;
+    private boolean imageImporting,ocrRunning;private int screenshotEpoch;
+    private final ExecutorService imageWorker=Executors.newSingleThreadExecutor();private static final int PICK_CHAT_SCREENSHOT=303;
     private Button start,reset,resumeModel,downloadOptions;
     private volatile boolean watchingDownload;
     private volatile int requestedVariant=-1,downloadCommand;
@@ -198,14 +202,93 @@ public final class MainActivity extends Activity {
         body.addView(chatViewport,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout composer=new LinearLayout(this);composer.setGravity(Gravity.CENTER_VERTICAL);composer.setBackground(shape(PANEL,27,EDGE));composer.setPadding(dp(13),dp(6),dp(6),dp(6));
         input=new EditText(this);input.setHint("Ask anything");input.setTextColor(TEXT);input.setHintTextColor(MUTED);input.setMaxLines(5);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);input.setTextSize(16);input.setBackgroundColor(Color.TRANSPARENT);input.setPadding(0,dp(8),dp(4),dp(8));
+        Button attach=button("+",PANEL,TEXT);attach.setContentDescription("Paste or select screenshot");attach.setTextSize(23);composer.addView(attach,new LinearLayout.LayoutParams(dp(40),dp(44)),0);attach.setOnClickListener(v->showScreenshotMenu());
+        input.setOnReceiveContentListener(new String[]{"image/*"},(v,payload)->{
+            android.util.Pair<ContentInfo,ContentInfo> parts=payload.partition(item->item.getUri()!=null);
+            if(parts.first!=null){attachScreenshot(parts.first.getClip().getItemAt(0).getUri(),parts.first);if(parts.first.getClip().getItemCount()>1)Toast.makeText(this,"One screenshot at a time",Toast.LENGTH_SHORT).show();}
+            return parts.second;
+        });
         composer.addView(input,new LinearLayout.LayoutParams(0,-2,1));
         mic=new IconButton("mic","Dictate offline",false);composer.addView(mic,new LinearLayout.LayoutParams(dp(44),dp(44)));
-        send=new IconButton("send","Send message",true);LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(44),dp(44));sp.leftMargin=dp(5);composer.addView(send,sp);root.addView(composer);
+        send=new IconButton("send","Send message",true);LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(44),dp(44));sp.leftMargin=dp(5);composer.addView(send,sp);buildScreenshotStrip(root);root.addView(composer);
         shell=new FrameLayout(this);shell.setFocusableInTouchMode(true);shell.addView(root,new FrameLayout.LayoutParams(-1,-1));setContentView(shell);shell.requestFocus();
         start.setOnClickListener(v->boot());reset.setOnClickListener(v->{if(!busy)newChat();});
         send.setOnClickListener(v->{if(generating)cancelGeneration("Stopped");else ask();});mic.setOnClickListener(v->dictate());
         share.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Nemo's Baby — offline Android AI\nhttps://github.com/MonsterMunch/nemos-baby/releases");startActivity(Intent.createChooser(i,"Share Nemo's Baby"));});
-        loadChats();input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;}public void afterTextChanged(Editable e){}});controls();ui.post(ticker);if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
+        loadChats();if(state==null)receiveSharedScreenshot(getIntent());input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;}public void afterTextChanged(Editable e){}});controls();ui.post(ticker);if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
+    }
+    private void buildScreenshotStrip(LinearLayout root){
+        screenshotStrip=new LinearLayout(this);screenshotStrip.setGravity(Gravity.CENTER_VERTICAL);screenshotStrip.setPadding(dp(6),dp(5),dp(6),dp(5));screenshotStrip.setBackground(shape(PANEL,18,EDGE));
+        screenshotPreview=new ImageView(this);screenshotPreview.setScaleType(ImageView.ScaleType.CENTER_CROP);screenshotStrip.addView(screenshotPreview,new LinearLayout.LayoutParams(dp(54),dp(64)));
+        screenshotStatus=text("Screenshot",12,TEXT);screenshotStatus.setPadding(dp(8),0,dp(4),0);screenshotStrip.addView(screenshotStatus,new LinearLayout.LayoutParams(0,-2,1));
+        screenshotRead=button("Extract text",PANEL,ACCENT);screenshotStrip.addView(screenshotRead,new LinearLayout.LayoutParams(-2,dp(38)));screenshotRead.setOnClickListener(v->extractScreenshotText());
+        Button remove=button("×",PANEL,TEXT);remove.setContentDescription("Remove screenshot");screenshotStrip.addView(remove,new LinearLayout.LayoutParams(dp(38),dp(38)));remove.setOnClickListener(v->{if(currentChat==null)return;screenshotEpoch++;imageImporting=false;ocrRunning=false;currentChat.remove("draftScreenshot");currentChat.remove("screenshotTextInserted");touchChat();saveChats();refreshScreenshotStrip();});
+        root.addView(screenshotStrip,new LinearLayout.LayoutParams(-1,-2));screenshotStrip.setVisibility(View.GONE);
+    }
+    private void showScreenshotMenu(){
+        new AlertDialog.Builder(this).setTitle("Screenshot").setItems(new String[]{"Paste screenshot","Choose screenshot"},(d,w)->{
+            if(w==0){android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);ClipData clip=cm==null?null:cm.getPrimaryClip();
+                if(clip!=null)for(int i=0;i<clip.getItemCount();i++){android.net.Uri uri=clip.getItemAt(i).getUri();if(uri!=null&&clip.getDescription().hasMimeType("image/*")){attachScreenshot(uri,clip);return;}}
+                Toast.makeText(this,"No screenshot in clipboard. Tap the keyboard screenshot chip or choose a screenshot.",Toast.LENGTH_LONG).show();
+            }else{try{Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(pick,PICK_CHAT_SCREENSHOT);}catch(Exception e){Toast.makeText(this,"Screenshot picker unavailable",Toast.LENGTH_SHORT).show();}}
+        }).setNegativeButton("Cancel",null).show();
+    }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);receiveSharedScreenshot(intent);}
+    private void receiveSharedScreenshot(Intent intent){
+        if(intent==null||!Intent.ACTION_SEND.equals(intent.getAction())||intent.getType()==null||!intent.getType().startsWith("image/"))return;
+        android.net.Uri uri=intent.getParcelableExtra(Intent.EXTRA_STREAM);if(uri==null&&intent.getClipData()!=null&&intent.getClipData().getItemCount()>0)uri=intent.getClipData().getItemAt(0).getUri();
+        if(uri!=null)attachScreenshot(uri,intent);setIntent(new Intent(this,MainActivity.class));
+    }
+    private static Bitmap screenshotBitmap(String encoded){
+        if(encoded==null||encoded.isEmpty()||encoded.length()>3000000)return null;
+        try{byte[] bytes=android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP);return BitmapFactory.decodeByteArray(bytes,0,bytes.length);}catch(Exception e){return null;}
+    }
+    private void showBubbleScreenshot(Bubble b,String encoded){
+        if(b==null||b.screenshot==null)return;Bitmap bitmap=null;try{if(encoded!=null&&!encoded.isEmpty()&&encoded.length()<=3000000){byte[] bytes=android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP);BitmapFactory.Options opts=new BitmapFactory.Options();opts.inSampleSize=3;bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);}}catch(Exception ignored){}
+        if(bitmap!=null){b.screenshot.setImageBitmap(bitmap);b.screenshot.setVisibility(View.VISIBLE);b.screenshot.setContentDescription("Locally attached screenshot; image pixels not sent to model");}
+    }
+    private void refreshScreenshotStrip(){
+        if(screenshotStrip==null||currentChat==null)return;String encoded=currentChat.optString("draftScreenshot","");
+        screenshotStrip.setVisibility(imageImporting||!encoded.isEmpty()?View.VISIBLE:View.GONE);
+        screenshotPreview.setImageBitmap(screenshotBitmap(encoded));
+        screenshotStatus.setText(imageImporting?"Loading screenshot…":ocrRunning?"Reading screenshot…":currentChat.optBoolean("screenshotTextInserted")?"Screenshot text added":"Screenshot · local only");
+        screenshotRead.setEnabled(!imageImporting&&!ocrRunning&&!encoded.isEmpty());
+    }
+    private void attachScreenshot(android.net.Uri uri,Object permissionOwner){
+        if(uri==null||!"content".equals(uri.getScheme())||currentChat==null||closed){Toast.makeText(this,"Unsupported screenshot source",Toast.LENGTH_SHORT).show();return;}
+        if(!vaultReady){Toast.makeText(this,"Secure chat storage unavailable",Toast.LENGTH_SHORT).show();return;}
+        final JSONObject target=currentChat;final int epoch=++screenshotEpoch;imageImporting=true;ocrRunning=false;refreshScreenshotStrip();
+        imageWorker.execute(()->{
+            String encoded=null;Bitmap bitmap=null;try{
+                ImageDecoder.Source source=ImageDecoder.createSource(getContentResolver(),uri);
+                bitmap=ImageDecoder.decodeBitmap(source,(decoder,info,src)->{int width=info.getSize().getWidth(),height=info.getSize().getHeight();if(width<=0||height<=0||(long)width*height>100000000L)throw new IllegalArgumentException("Invalid image size");float scale=Math.min(1f,1920f/Math.max(width,height));decoder.setTargetSize(Math.max(1,Math.round(width*scale)),Math.max(1,Math.round(height*scale)));decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);});
+                ByteArrayOutputStream out=new ByteArrayOutputStream();bitmap.compress(Bitmap.CompressFormat.PNG,100,out);if(out.size()>1800000){out.reset();bitmap.compress(Bitmap.CompressFormat.JPEG,90,out);}if(out.size()>1800000)throw new IOException("Image too large");
+                encoded=android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP);
+            }catch(Exception e){log("Screenshot import failed: "+e.getClass().getSimpleName());}finally{if(bitmap!=null)bitmap.recycle();java.lang.ref.Reference.reachabilityFence(permissionOwner);}
+            final String image=encoded;runOnUiThread(()->{
+                if(closed||epoch!=screenshotEpoch)return;imageImporting=false;if(target!=currentChat){refreshScreenshotStrip();Toast.makeText(this,"Chat changed; paste screenshot again",Toast.LENGTH_SHORT).show();return;}
+                if(image==null){refreshScreenshotStrip();Toast.makeText(this,"Could not read screenshot. Paste or select it again.",Toast.LENGTH_LONG).show();return;}
+                put(target,"draftScreenshot",image);put(target,"screenshotTextInserted",false);touchChat();saveChats();refreshScreenshotStrip();
+            });
+        });
+    }
+    private void extractScreenshotText(){
+        if(currentChat==null||imageImporting||ocrRunning)return;final JSONObject target=currentChat;String encoded=target.optString("draftScreenshot","");if(encoded.isEmpty())return;final int epoch=screenshotEpoch;
+        Bitmap bitmap=screenshotBitmap(encoded);if(bitmap==null){Toast.makeText(this,"Screenshot could not be decoded",Toast.LENGTH_SHORT).show();return;}
+        ocrRunning=true;refreshScreenshotStrip();
+        try{
+            com.google.mlkit.vision.text.TextRecognizer recognizer=com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS);
+            recognizer.process(com.google.mlkit.vision.common.InputImage.fromBitmap(bitmap,0)).addOnCompleteListener(task->{
+                String extracted=task.isSuccessful()&&task.getResult()!=null?task.getResult().getText():"";recognizer.close();bitmap.recycle();
+                if(closed||epoch!=screenshotEpoch)return;ocrRunning=false;refreshScreenshotStrip();if(target!=currentChat)return;
+                if(extracted.trim().isEmpty()){Toast.makeText(this,"No readable text found",Toast.LENGTH_LONG).show();return;}
+                EditText preview=new EditText(this);preview.setText(extracted);preview.setMinLines(4);preview.setMaxLines(12);preview.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);preview.setSelectAllOnFocus(false);
+                new AlertDialog.Builder(this).setTitle("Screenshot text · review before inserting").setView(preview).setNegativeButton("Cancel",null).setPositiveButton("Insert text",(d,w)->{
+                    if(target!=currentChat||epoch!=screenshotEpoch)return;String value=preview.getText().toString().trim();if(value.isEmpty())return;
+                    String draft=input.getText().toString();input.setText(draft.isEmpty()?value:draft+"\n\n"+value);input.setSelection(input.length());put(target,"screenshotTextInserted",true);touchChat();saveChats();refreshScreenshotStrip();
+                }).show();
+            });
+        }catch(Exception e){bitmap.recycle();ocrRunning=false;refreshScreenshotStrip();log("OCR setup failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Offline text recognition unavailable",Toast.LENGTH_LONG).show();}
     }
     private static void appendRolling(File dir,String name,String previous,long limit,byte[] bytes,int count){
         synchronized(logLock){try{
@@ -316,7 +399,7 @@ public final class MainActivity extends Activity {
         dialog.setOnDismissListener(d->{screenshotChoice=null;feedbackScreenshot=null;});dialog.show();
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
-        super.onActivityResult(requestCode,resultCode,data);if(requestCode==PICK_FEEDBACK_SCREENSHOT&&resultCode==RESULT_OK&&data!=null&&screenshotChoice!=null){feedbackScreenshot=data.getData();screenshotChoice.setText(feedbackScreenshot!=null?"Screenshot selected · tap to change":"Choose optional screenshot");}
+        super.onActivityResult(requestCode,resultCode,data);if(requestCode==PICK_CHAT_SCREENSHOT&&resultCode==RESULT_OK&&data!=null){attachScreenshot(data.getData(),data);return;}if(requestCode==PICK_FEEDBACK_SCREENSHOT&&resultCode==RESULT_OK&&data!=null&&screenshotChoice!=null){feedbackScreenshot=data.getData();screenshotChoice.setText(feedbackScreenshot!=null?"Screenshot selected · tap to change":"Choose optional screenshot");}
     }
     private long installedCode(){try{return getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode();}catch(Exception e){return 0;}}
     private String installedVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "unknown";}}
@@ -619,7 +702,7 @@ public final class MainActivity extends Activity {
         c.setRequestProperty("Authorization","Bearer "+key);c.setConnectTimeout(5000);c.setReadTimeout(95000);return c;
     }
     private static final class Bubble{
-        TextView body,meta,thought;Button retry;String started;JSONObject record;
+        ImageView screenshot;TextView body,meta,thought;Button retry;String started;JSONObject record;
         Bubble(TextView body,TextView meta,TextView thought,String started){this.body=body;this.meta=meta;this.thought=thought;this.started=started;}
     }
     private Bubble retryBubble;
@@ -634,13 +717,14 @@ public final class MainActivity extends Activity {
         TextView body=text("",16,TEXT);body.setLineSpacing(dp(2),1);body.setTextIsSelectable(true);if(user)body.setText(value);else renderMarkdown(body,value);body.setPadding(0,dp(5),0,0);card.addView(body);
         LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(user?-2:-1,-2);cp.gravity=user?Gravity.END:Gravity.START;cp.bottomMargin=dp(12);
         if(user)cp.leftMargin=dp(40);else cp.rightMargin=dp(22);messages.addView(card,cp);
-        Bubble bubble=new Bubble(body,meta,thought,timestamp);if(!user){LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.START);Button copy=button("Copy",PANEL,MUTED);actions.addView(copy,new LinearLayout.LayoutParams(-2,dp(36)));copy.setOnClickListener(v->{String answer=bubble.record==null?"":bubble.record.optString("content","");if(!answer.isEmpty()&&!bubble.record.optBoolean("pending"))((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo reply",answer));});Button read=button("Read / stop",PANEL,MUTED);actions.addView(read,new LinearLayout.LayoutParams(-2,dp(36)));read.setOnClickListener(v->{if(tts!=null&&tts.isSpeaking()||ttsStarting){stopSpeech();return;}if(bubble.record!=null&&!bubble.record.optBoolean("pending"))speakReply(bubble.record.optString("content",""));});Button retry=button("Retry",PANEL,ACCENT);retry.setVisibility(View.GONE);bubble.retry=retry;actions.addView(retry,new LinearLayout.LayoutParams(-2,dp(36)));retry.setOnClickListener(v->retryLatest(bubble));card.addView(actions);}
+        Bubble bubble=new Bubble(body,meta,thought,timestamp);if(user){bubble.screenshot=new ImageView(this);bubble.screenshot.setAdjustViewBounds(true);bubble.screenshot.setMaxHeight(dp(190));bubble.screenshot.setVisibility(View.GONE);card.addView(bubble.screenshot,new LinearLayout.LayoutParams(-1,-2));}if(!user){LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.START);Button copy=button("Copy",PANEL,MUTED);actions.addView(copy,new LinearLayout.LayoutParams(-2,dp(36)));copy.setOnClickListener(v->{String answer=bubble.record==null?"":bubble.record.optString("content","");if(!answer.isEmpty()&&!bubble.record.optBoolean("pending"))((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo reply",answer));});Button read=button("Read / stop",PANEL,MUTED);actions.addView(read,new LinearLayout.LayoutParams(-2,dp(36)));read.setOnClickListener(v->{if(tts!=null&&tts.isSpeaking()||ttsStarting){stopSpeech();return;}if(bubble.record!=null&&!bubble.record.optBoolean("pending"))speakReply(bubble.record.optString("content",""));});Button retry=button("Retry",PANEL,ACCENT);retry.setVisibility(View.GONE);bubble.retry=retry;actions.addView(retry,new LinearLayout.LayoutParams(-2,dp(36)));retry.setOnClickListener(v->retryLatest(bubble));card.addView(actions);}
         scrollToBottom();return bubble;
     }
     private Bubble bubble(boolean user,String value){
         if(currentChat==null)newChat();
         Bubble b=renderBubble(user,value,now());
         JSONObject r=new JSONObject();put(r,"role",user?"user":"assistant");if(!user)put(r,"model",MODEL_NAMES[variant]);put(r,"content",value);put(r,"time",b.started);put(r,"meta",b.meta.getText().toString());put(r,"pending",!user);b.record=r;
+        if(user){String image=currentChat.optString("draftScreenshot","");if(!image.isEmpty()){put(r,"screenshot",image);showBubbleScreenshot(b,image);currentChat.remove("draftScreenshot");currentChat.remove("screenshotTextInserted");refreshScreenshotStrip();}}
         currentChat.optJSONArray("messages").put(r);if(user&&currentChat.optString("title").equals("New chat"))put(currentChat,"title",value.replaceAll("\\s+"," ").substring(0,Math.min(value.replaceAll("\\s+"," ").length(),80)));
         touchChat();if(!user)saveChats();return b;
     }
@@ -668,7 +752,13 @@ public final class MainActivity extends Activity {
         HttpURLConnection c=active;if(c!=null)new Thread(c::disconnect,"cancel-http").start();
     }
     private void ask(){
-        startRequest(input.getText().toString().trim(),null);
+        if(imageImporting){Toast.makeText(this,"Wait for the screenshot to load",Toast.LENGTH_SHORT).show();return;}
+        String q=input.getText().toString().trim();
+        if(currentChat!=null&&!currentChat.optString("draftScreenshot","").isEmpty()&&!currentChat.optBoolean("screenshotTextInserted")){
+            AlertDialog.Builder d=new AlertDialog.Builder(this).setTitle("Screenshot attached").setMessage("Dory receives text, not image pixels. Extract the screenshot text before sending, or send only your typed text and keep the screenshot as a local reference.").setNegativeButton("Cancel",null).setPositiveButton("Extract text",(a,b)->extractScreenshotText());
+            if(!q.isEmpty())d.setNeutralButton("Send text only",(a,b)->startRequest(input.getText().toString().trim(),null));d.show();return;
+        }
+        startRequest(q,null);
     }
     private void startRequest(String q,Bubble retry){
         if(q.trim().isEmpty()||!ready||busy)return;
@@ -738,7 +828,7 @@ public final class MainActivity extends Activity {
                 final long elapsed=SystemClock.elapsedRealtime()-requestStarted,firstDelay=firstAt-requestStarted;final int tokensObserved=completionTokens;final boolean reasoned=thinking&&attempt==1;
                 runOnUiThread(()->{if(!closed){history.add(userMessage);history.add(assistantMessage);result.meta.setText(timing+(truncated?" · token limit":""));renderMarkdown(result.body,finalAnswer+(truncated?"\n\n[Response reached token limit — increase in Model settings or ask to continue]":""));if(!finalThought.isEmpty()){result.thought.setVisibility(View.VISIBLE);renderMarkdown(result.thought,"**Model reasoning**\n\n"+finalThought);put(result.record,"reasoning",finalThought);}recordMetrics(requestModel,requestThreads,reasoned,firstDelay,elapsed,finalAnswer.length(),tokensObserved,truncated?"length":"complete");scrollToBottom();put(result.record,"content",finalAnswer);put(result.record,"meta",result.meta.getText().toString());put(result.record,"pending",false);put(result.record,"complete",true);touchChat();saveChats();if(foreground&&getPreferences(MODE_PRIVATE).getBoolean("auto_read_reply",false))speakReply(finalAnswer);}});state("Ready · offline",BrainView.IDLE);
             }catch(Exception e){
-                log("Request failed · "+e.getClass().getSimpleName()+" · "+e.getMessage()+" · finish="+finish+" · events="+streamEvents+" · answerChars="+answerChars+" · reasoningChars="+reasoningChars+" · attempt="+attempt);
+                log("Request failed · "+e.getClass().getSimpleName()+" · finish="+finish+" · events="+streamEvents+" · answerChars="+answerChars+" · reasoningChars="+reasoningChars+" · attempt="+attempt);
                 String why=cancelRequested?cancellation:"Response failed: "+e.getMessage();String partial=answer.toString();final long failureElapsed=SystemClock.elapsedRealtime()-requestStarted;final long failureFirst=firstAt==0?-1:firstAt-requestStarted;final String outcome=cancelRequested&&"Stopped".equals(cancellation)?"stopped":"failed";String timing=MODEL_NAMES[requestModel]+" · "+result.started+" · "+seconds(SystemClock.elapsedRealtime()-requestStarted);
                 runOnUiThread(()->{if(!closed){result.meta.setText(timing);recordMetrics(requestModel,requestThreads,thinking,failureFirst,failureElapsed,partial.length(),-1,outcome);renderMarkdown(result.body,partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"content",partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"meta",timing);put(result.record,"pending",false);touchChat();saveChats();offerRetry(result);}});
                 state(why,BrainView.ERROR);
@@ -751,26 +841,43 @@ public final class MainActivity extends Activity {
     }
     private static void put(JSONObject obj,String key,Object value){try{obj.put(key,value);}catch(JSONException e){throw new IllegalStateException(e);}}
     private void touchChat(){if(currentChat!=null)put(currentChat,"updated",System.currentTimeMillis());chatDirty=true;}
-    private android.util.AtomicFile chatFile(){return new android.util.AtomicFile(new File(getFilesDir(),"chats.json"));}
     private void saveChats(){
-        if(currentChat==null)return;FileOutputStream out=null;android.util.AtomicFile f=chatFile();
-        try{JSONObject data=new JSONObject();put(data,"chats",chats);put(data,"active",currentChat.optString("id"));put(currentChat,"draft",input.getText().toString());out=f.startWrite();out.write(data.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));f.finishWrite(out);chatDirty=false;chatSavedAt=SystemClock.elapsedRealtime();}
-        catch(Exception e){if(out!=null)f.failWrite(out);log("Chat save failed: "+e.getClass().getSimpleName());}
+        if(currentChat==null||!vaultReady)return;
+        try{put(currentChat,"draft",input.getText().toString());vault.save(currentChat,true);chatDirty=false;chatSavedAt=SystemClock.elapsedRealtime();saveWarning=false;}
+        catch(Exception e){log("Encrypted chat save failed: "+e.getClass().getSimpleName());chatSavedAt=SystemClock.elapsedRealtime();if(!saveWarning){saveWarning=true;Toast.makeText(this,"Chat could not be saved securely. Keep the app open.",Toast.LENGTH_LONG).show();}}
     }
     private void loadChats(){
-        try{JSONObject data=new JSONObject(new String(chatFile().readFully(),java.nio.charset.StandardCharsets.UTF_8));JSONArray saved=data.optJSONArray("chats");if(saved!=null)chats=saved;
-            String selected=data.optString("active");for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&c.optString("id").equals(selected)){openChat(c);return;}}
-        }catch(FileNotFoundException ignored){}catch(Exception e){log("Chat restore failed: "+e.getClass().getSimpleName());File corrupt=new File(getFilesDir(),"chats.json");if(corrupt.isFile()){File backup=new File(getFilesDir(),"chats.unreadable-"+System.currentTimeMillis()+".json");if(!corrupt.renameTo(backup)){try{java.nio.file.Files.copy(corrupt.toPath(),backup.toPath());}catch(IOException ignored){log("Unable to preserve unreadable history");}}Toast.makeText(this,"Chat history could not be restored. A local backup was preserved.",Toast.LENGTH_LONG).show();}}
+        vaultReady=false;
+        try{if(vault==null)vault=new ChatVault(this);chats=vault.load();vaultReady=true;String selected=vault.active();JSONObject latest=null;for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c==null)continue;if(c.optString("id").equals(selected)){openChat(c);return;}if(latest==null||c.optLong("updated")>latest.optLong("updated"))latest=c;}if(latest!=null){openChat(latest);return;}}
+        catch(Exception e){log("Encrypted chat restore failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Chat storage unavailable. Existing files were kept; this session cannot be saved.",Toast.LENGTH_LONG).show();}
         newChat();
+    }
+    private void deleteChat(JSONObject target){
+        if(busy||imageImporting||ocrRunning){Toast.makeText(this,"Finish the current operation first",Toast.LENGTH_SHORT).show();return;}
+        new AlertDialog.Builder(this).setTitle("Permanently delete chat?").setMessage("This removes the conversation, drafts, attached screenshots and its encryption key. Saved exports and older flash blocks may remain.").setNegativeButton("Cancel",null).setPositiveButton("Delete permanently",(d,w)->{
+            if(busy||!vaultReady||imageImporting||ocrRunning){Toast.makeText(this,"Chat storage unavailable or busy",Toast.LENGTH_SHORT).show();return;}
+            try{boolean clean=vault.delete(target.optString("id"));for(int i=chats.length()-1;i>=0;i--)if(chats.optJSONObject(i)==target)chats.remove(i);
+                if(currentChat==target){currentChat=null;input.setText("");if(chats.length()>0)openChat(chats.optJSONObject(chats.length()-1));else newChat();}
+                closeDrawer();showDrawer();Toast.makeText(this,clean?"Chat deleted":"Chat key deleted; older unreadable recovery files remain. Delete all chats to remove those.",Toast.LENGTH_LONG).show();log("Chat deletion requested · legacy cleanup complete="+clean);
+            }catch(Exception e){log("Chat delete failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Could not complete secure deletion",Toast.LENGTH_LONG).show();}
+        }).show();
+    }
+    private void deleteAllChats(){
+        if(busy||imageImporting||ocrRunning){Toast.makeText(this,"Finish the current operation first",Toast.LENGTH_SHORT).show();return;}
+        new AlertDialog.Builder(this).setTitle("Permanently delete all chats?").setMessage("All conversation keys, chats, drafts, screenshots and old app-owned recovery files will be removed. Downloaded models stay. This cannot be undone.").setNegativeButton("Cancel",null).setPositiveButton("Delete all permanently",(d,w)->{
+            if(busy||imageImporting||ocrRunning)return;
+            try{if(vault==null)vault=new ChatVault(this);boolean clean=vault.deleteAll();currentChat=null;chats=new JSONArray();vaultReady=true;input.setText("");newChat();closeDrawer();Toast.makeText(this,clean?"All chats deleted":"Chat keys deleted, but old plaintext cleanup failed",Toast.LENGTH_LONG).show();log("All chats deletion · legacy cleanup complete="+clean);
+            }catch(Exception e){log("Delete all failed: "+e.getClass().getSimpleName());currentChat=null;chats=new JSONArray();loadChats();Toast.makeText(this,"Deletion did not fully complete",Toast.LENGTH_LONG).show();}
+        }).show();
     }
     private void newChat(){
         if(currentChat!=null)saveChats();JSONObject c=new JSONObject();put(c,"id",UUID.randomUUID().toString());put(c,"title","New chat");put(c,"messages",new JSONArray());put(c,"updated",System.currentTimeMillis());chats.put(c);openChat(c);
     }
     private void openChat(JSONObject c){
-        offerRetry(null);currentChat=c;followOutput=true;userTouching=false;history.clear();messages.removeAllViews();hero.setVisibility(View.VISIBLE);chatViewport.setVisibility(View.GONE);scroll.setVisibility(View.GONE);updateJump();input.setText(c.optString("draft",""));
+        offerRetry(null);currentChat=c;followOutput=true;userTouching=false;history.clear();messages.removeAllViews();hero.setVisibility(View.VISIBLE);chatViewport.setVisibility(View.GONE);scroll.setVisibility(View.GONE);updateJump();input.setText(c.optString("draft",""));refreshScreenshotStrip();
         JSONArray rows=c.optJSONArray("messages");String previous=null;Bubble lastAssistant=null;if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject r=rows.optJSONObject(i);if(r==null)continue;boolean user=r.optString("role").equals("user");String content=r.optString("content","");
             if(r.optBoolean("pending")){content=(content.equals("Processing prompt…")||content.isEmpty()?"":content+"\n\n")+"[Interrupted when app closed]";put(r,"content",content);put(r,"pending",false);put(r,"complete",false);log("Recovered unfinished response");}
-            Bubble b=renderBubble(user,content,r.optString("time",now()));b.record=r;b.meta.setText(r.optString("meta",b.meta.getText().toString()));String reasoning=r.optString("reasoning","");if(!reasoning.isEmpty()){b.thought.setVisibility(View.VISIBLE);renderMarkdown(b.thought,"**Model reasoning**\n\n"+reasoning);}
+            Bubble b=renderBubble(user,content,r.optString("time",now()));b.record=r;if(user)showBubbleScreenshot(b,r.optString("screenshot",""));b.meta.setText(r.optString("meta",b.meta.getText().toString()));String reasoning=r.optString("reasoning","");if(!reasoning.isEmpty()){b.thought.setVisibility(View.VISIBLE);renderMarkdown(b.thought,"**Model reasoning**\n\n"+reasoning);}
             if(user){previous=content;lastAssistant=null;}else{lastAssistant=b;if(previous!=null&&r.optBoolean("complete"))try{history.add(message("user",previous));history.add(message("assistant",content));}catch(JSONException ignored){}previous=null;}
         }if(previous!=null){lastAssistant=bubble(false,"[Interrupted before response started]");put(lastAssistant.record,"pending",false);put(lastAssistant.record,"complete",false);log("Recovered saved question without response");}
         offerRetry(lastAssistant);saveChats();controls();
@@ -779,8 +886,9 @@ public final class MainActivity extends Activity {
     private void showDrawer(){
         closeDrawer();drawer=new FrameLayout(this);drawer.setBackgroundColor(0x99000000);drawer.setOnClickListener(v->closeDrawer());shell.addView(drawer,new FrameLayout.LayoutParams(-1,-1));LinearLayout left=new LinearLayout(this);left.setOrientation(1);left.setBackgroundColor(PANEL);left.setPadding(dp(16),dp(42),dp(16),dp(20));left.setClickable(true);drawer.addView(left,new FrameLayout.LayoutParams(Math.min(dp(330),(int)(getResources().getDisplayMetrics().widthPixels*.84)), -1,Gravity.START));
         TextView heading=text("Chats",23,TEXT);heading.setTypeface(null,Typeface.BOLD);left.addView(heading);Button add=button("+ New chat",ACCENT,BG);left.addView(add,new LinearLayout.LayoutParams(-1,dp(46)));add.setOnClickListener(v->{if(!busy){closeDrawer();newChat();}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});
-        ScrollView list=new ScrollView(this);left.addView(list,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=new LinearLayout(this);items.setOrientation(1);list.addView(items);ArrayList<JSONObject> ordered=new ArrayList<>();for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&(c==currentChat||c.optJSONArray("messages")!=null&&c.optJSONArray("messages").length()>0))ordered.add(c);}ordered.sort((a,b)->Long.compare(b.optLong("updated"),a.optLong("updated")));
-        for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);items.addView(row,p);row.setOnClickListener(v->{if(!busy){saveChats();closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
+        ScrollView list=new ScrollView(this);left.addView(list,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=new LinearLayout(this);items.setOrientation(1);list.addView(items);ArrayList<JSONObject> ordered=new ArrayList<>();for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&(c==currentChat||c.optJSONArray("messages")!=null&&c.optJSONArray("messages").length()>0||!c.optString("draft","").isEmpty()||!c.optString("draftScreenshot","").isEmpty()))ordered.add(c);}ordered.sort((a,b)->Long.compare(b.optLong("updated"),a.optLong("updated")));
+        for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);LinearLayout entry=new LinearLayout(this);entry.setGravity(Gravity.CENTER_VERTICAL);entry.addView(row,new LinearLayout.LayoutParams(0,dp(66),1));Button trash=button("Delete",PANEL,0xffff8a8a);trash.setContentDescription("Delete chat");entry.addView(trash,new LinearLayout.LayoutParams(-2,dp(44)));trash.setOnClickListener(v->deleteChat(c));items.addView(entry,p);row.setOnClickListener(v->{if(!busy){saveChats();closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
+        Button erase=button("Delete all chats",PANEL,0xffff8a8a);left.addView(erase,new LinearLayout.LayoutParams(-1,dp(44)));erase.setOnClickListener(v->deleteAllChats());
         Button demos=button("Demo prompts",EDGE,TEXT);left.addView(demos,new LinearLayout.LayoutParams(-1,dp(48)));demos.setOnClickListener(v->{closeDrawer();showDemoPrompts();});
         Button lab=button("Model Lab",EDGE,TEXT);left.addView(lab,new LinearLayout.LayoutParams(-1,dp(48)));lab.setOnClickListener(v->{closeDrawer();showModelLab();});
         Button settings=button("Model settings",EDGE,TEXT);left.addView(settings,new LinearLayout.LayoutParams(-1,dp(48)));settings.setOnClickListener(v->{closeDrawer();showModelSettings();});
@@ -898,5 +1006,5 @@ public final class MainActivity extends Activity {
     private void startGenerationProtection(){if(!foreground)return;try{startForegroundService(new Intent(this,GenerationService.class));log("Generation foreground service requested");}catch(Exception e){log("Foreground generation protection unavailable: "+e.getClass().getSimpleName());}}
     private void stopGenerationProtection(){try{stopService(new Intent(this,GenerationService.class));}catch(Exception ignored){}}
     private void stopEngine(){Process p=engine;if(p!=null)p.destroyForcibly();engine=null;ready=false;}
-    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();closed=true;stopGenerationProtection();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();closed=true;stopGenerationProtection();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();imageWorker.shutdownNow();super.onDestroy();}
 }
