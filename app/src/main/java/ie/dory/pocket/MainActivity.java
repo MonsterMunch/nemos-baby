@@ -43,7 +43,8 @@ public final class MainActivity extends Activity {
     private static final int PICK_FEEDBACK_SCREENSHOT=302;
     private long updatePollAt,shownUpdateId=-1,modelPollAt;
     private static final int BG=0xff0a101d,PANEL=0xff151f30,EDGE=0xff29374b,TEXT=0xffe6edf7,MUTED=0xff91a3bd,ACCENT=0xff65e6cf;
-    private static final long LIMIT_MS=150000;
+    private static final long LIMIT_MS=600000;
+    private static final int DEFAULT_OUTPUT_TOKENS=2048,MAX_OUTPUT_TOKENS=3072;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final List<JSONObject> history=new ArrayList<>();
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -63,6 +64,10 @@ public final class MainActivity extends Activity {
     private TextView status,modelPicker,heroTitle;
     private LinearLayout messages,hero;
     private ScrollView scroll;
+    private FrameLayout chatViewport;
+    private Button jumpLatest;
+    private boolean followOutput=true,userTouching,programmaticScroll,scrollQueued,hideKeyboardOnReturn=true;
+    private float lastScrollTouchY;
     private EditText input;
     private Button start,reset,resumeModel,downloadOptions;
     private volatile boolean watchingDownload;
@@ -93,7 +98,7 @@ public final class MainActivity extends Activity {
                 long quiet=SystemClock.elapsedRealtime()-lastActivity;
                 status.setText(phase+" · "+duration(elapsed)+" · idle "+duration(quiet));
                 if(pending!=null)pending.meta.setText(pending.started+" · "+phase+" "+duration(elapsed)+" · "+streamEvents+" events");
-                if(elapsed>=LIMIT_MS)cancelGeneration("Timed out after 150s");
+                if(elapsed>=LIMIT_MS)cancelGeneration("Timed out after 10 minutes");
                 else if(quiet>=STALL_MS)cancelGeneration("Stalled: no engine response for 45s");
             }
         }
@@ -164,13 +169,27 @@ public final class MainActivity extends Activity {
         TextView subtitle=text("Your conversations stay on this phone.",13,MUTED);subtitle.setGravity(Gravity.CENTER);subtitle.setPadding(0,dp(8),0,dp(14));hero.addView(subtitle);
         start=button("Download & start",ACCENT,BG);hero.addView(start,new LinearLayout.LayoutParams(dp(220),dp(48)));
         body.addView(hero,new LinearLayout.LayoutParams(-1,-2));
-        scroll=new ScrollView(this);scroll.setVisibility(View.GONE);scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setPadding(0,dp(8),0,dp(8));messages=new LinearLayout(this);messages.setOrientation(1);scroll.addView(messages);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        chatViewport=new FrameLayout(this);chatViewport.setVisibility(View.GONE);
+        scroll=new ScrollView(this){
+            @Override public boolean dispatchTouchEvent(MotionEvent event){
+                int action=event.getActionMasked();
+                if(action==MotionEvent.ACTION_DOWN){userTouching=true;lastScrollTouchY=event.getY();}
+                if(action==MotionEvent.ACTION_MOVE){float y=event.getY();if(y-lastScrollTouchY>dp(2)){followOutput=false;updateJump();}lastScrollTouchY=y;}
+                boolean handled=super.dispatchTouchEvent(event);
+                if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){userTouching=false;if(followOutput)scrollToBottom();updateJump();}
+                return handled;
+            }
+        };
+        scroll.setVisibility(View.GONE);scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setPadding(0,dp(8),0,dp(8));messages=new LinearLayout(this);messages.setOrientation(1);scroll.addView(messages);chatViewport.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
+        jumpLatest=button("↓ Latest",EDGE,TEXT);jumpLatest.setVisibility(View.GONE);FrameLayout.LayoutParams jumpParams=new FrameLayout.LayoutParams(-2,dp(42),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);jumpParams.bottomMargin=dp(8);chatViewport.addView(jumpLatest,jumpParams);jumpLatest.setOnClickListener(v->{followOutput=true;userTouching=false;scrollToBottom();updateJump();});
+        scroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->{if(!programmaticScroll){if(y<oldY&&scroll.canScrollVertically(1))followOutput=false;else if(y>oldY&&!scroll.canScrollVertically(1))followOutput=true;}updateJump();});
+        body.addView(chatViewport,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout composer=new LinearLayout(this);composer.setGravity(Gravity.CENTER_VERTICAL);composer.setBackground(shape(PANEL,27,EDGE));composer.setPadding(dp(13),dp(6),dp(6),dp(6));
         input=new EditText(this);input.setHint("Ask Dory anything");input.setTextColor(TEXT);input.setHintTextColor(MUTED);input.setMaxLines(5);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);input.setTextSize(16);input.setBackgroundColor(Color.TRANSPARENT);input.setPadding(0,dp(8),dp(4),dp(8));
         composer.addView(input,new LinearLayout.LayoutParams(0,-2,1));
         mic=new IconButton("mic","Dictate offline",false);composer.addView(mic,new LinearLayout.LayoutParams(dp(44),dp(44)));
         send=new IconButton("send","Send message",true);LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(44),dp(44));sp.leftMargin=dp(5);composer.addView(send,sp);root.addView(composer);
-        shell=new FrameLayout(this);shell.addView(root,new FrameLayout.LayoutParams(-1,-1));setContentView(shell);root.requestFocus();
+        shell=new FrameLayout(this);shell.setFocusableInTouchMode(true);shell.addView(root,new FrameLayout.LayoutParams(-1,-1));setContentView(shell);shell.requestFocus();
         start.setOnClickListener(v->boot());reset.setOnClickListener(v->{if(!busy)newChat();});
         send.setOnClickListener(v->{if(generating)cancelGeneration("Stopped");else ask();});mic.setOnClickListener(v->dictate());
         share.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Nemo's Baby — offline Android AI\nhttps://github.com/MonsterMunch/nemos-baby/releases");startActivity(Intent.createChooser(i,"Share Nemo's Baby"));});
@@ -583,7 +602,7 @@ public final class MainActivity extends Activity {
         out.append(raw.substring(from));return out;
     }
     private Bubble renderBubble(boolean user,String value,String timestamp){
-        hero.setVisibility(View.GONE);scroll.setVisibility(View.VISIBLE);
+        hero.setVisibility(View.GONE);chatViewport.setVisibility(View.VISIBLE);scroll.setVisibility(View.VISIBLE);
         LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(14),dp(10),dp(14),dp(10));
         if(user)card.setBackground(shape(0xff213746,20,0));else card.setBackground(shape(0xff101a2b,20,0xff1a2b43));
         TextView meta=text((user?"You":"Dory")+" · "+timestamp,11,MUTED);card.addView(meta);
@@ -600,7 +619,8 @@ public final class MainActivity extends Activity {
         currentChat.optJSONArray("messages").put(r);if(user&&currentChat.optString("title").equals("New chat"))put(currentChat,"title",value.replaceAll("\\s+"," ").substring(0,Math.min(value.replaceAll("\\s+"," ").length(),80)));
         touchChat();saveChats();return b;
     }
-    private void scrollToBottom(){scroll.post(()->scroll.scrollTo(0,Math.max(0,messages.getHeight()-scroll.getHeight())));}
+    private void updateJump(){if(jumpLatest!=null)jumpLatest.setVisibility(!followOutput&&chatViewport.getVisibility()==View.VISIBLE?View.VISIBLE:View.GONE);}
+    private void scrollToBottom(){if(!followOutput||userTouching||scrollQueued)return;scrollQueued=true;scroll.post(()->{scrollQueued=false;if(!followOutput||userTouching||closed)return;programmaticScroll=true;try{scroll.scrollTo(0,Math.max(0,messages.getHeight()+scroll.getPaddingTop()+scroll.getPaddingBottom()-scroll.getHeight()));}finally{programmaticScroll=false;}updateJump();});}
     private JSONObject message(String role,String value)throws JSONException{return new JSONObject().put("role",role).put("content",value);}
     private void cancelGeneration(String why){
         if(!generating||cancelRequested)return;cancelRequested=true;cancellation=why;log("Cancel "+why+" events="+streamEvents+" replyChars="+answerChars+" reasoningChars="+reasoningChars);state(why+" · reconnecting…",BrainView.LOAD);controls();
@@ -613,8 +633,9 @@ public final class MainActivity extends Activity {
         final String prompt=getPreferences(MODE_PRIVATE).getString("prompt_"+variant,DEFAULT_PROMPTS[variant]);
         final float temperature=getPreferences(MODE_PRIVATE).getFloat("temp_"+variant,1.0f);
         final boolean thinking=getPreferences(MODE_PRIVATE).getBoolean("thinking_"+variant,true);
+        final int maxTokens=Math.max(256,Math.min(MAX_OUTPUT_TOKENS,getPreferences(MODE_PRIVATE).getInt("max_tokens_"+variant,DEFAULT_OUTPUT_TOKENS)));
         busy=true;generating=true;firstText=false;cancelRequested=false;requestStarted=SystemClock.elapsedRealtime();lastActivity=requestStarted;streamEvents=answerChars=reasoningChars=0;phase="Preparing prompt";log("Request started · context messages="+history.size()+" · input chars="+q.length());controls();
-        input.setText("");input.setEnabled(true);input.requestFocus();
+        input.setText("");input.setEnabled(true);followOutput=true;userTouching=false;updateJump();hideComposerKeyboard();
         bubble(true,q);Bubble result=bubble(false,"Processing prompt…");pending=result;state("Thinking · 00:00",BrainView.THINK);
         worker.execute(()->{
             StringBuilder answer=new StringBuilder(),reasoning=new StringBuilder();HttpURLConnection c=null;long firstAt=0;boolean complete=false;String finish="none";int attempt=0;
@@ -625,9 +646,9 @@ public final class MainActivity extends Activity {
                     if(cancelRequested||closed)throw new InterruptedIOException(cancellation);
                     boolean direct=attempt==2;complete=false;finish="none";lastActivity=SystemClock.elapsedRealtime();
                     if(direct){phase="Retrying without reasoning";state("Retrying directly…",BrainView.THINK);runOnUiThread(()->{if(!closed)result.body.setText("Retrying for a direct answer…");});}
-                    JSONObject body=new JSONObject().put("model","dory").put("messages",context).put("stream",true).put("max_tokens",direct?256:512).put("temperature",temperature).put("top_p",0.95)
+                    JSONObject body=new JSONObject().put("model","dory").put("messages",context).put("stream",true).put("max_tokens",maxTokens).put("temperature",temperature).put("top_p",0.95)
                         .put("reasoning_budget_tokens",direct||!thinking?0:128).put("chat_template_kwargs",new JSONObject().put("enable_thinking",!direct&&thinking));
-                    log("Inference attempt="+attempt+" · max_tokens="+(direct?256:512)+" · reasoning_budget="+(direct?0:128));
+                    log("Inference attempt="+attempt+" · max_tokens="+maxTokens+" · reasoning_budget="+(direct?0:128));
                     c=local("/v1/chat/completions");active=c;c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");
                     try{
                         try(OutputStream out=c.getOutputStream()){out.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));}
@@ -664,7 +685,7 @@ public final class MainActivity extends Activity {
                 final JSONObject userMessage=message("user",q),assistantMessage=message("assistant",answer.toString());
                 String timing="Dory · "+result.started+" · first "+seconds(firstAt-requestStarted)+" · total "+seconds(SystemClock.elapsedRealtime()-requestStarted);
                 boolean truncated="length".equals(finish);String finalAnswer=answer.toString();
-                runOnUiThread(()->{if(!closed){history.add(userMessage);history.add(assistantMessage);result.meta.setText(timing+(truncated?" · token limit":""));if(truncated)result.body.setText(format(finalAnswer+"\n\n[Response reached token limit]"));put(result.record,"content",finalAnswer);put(result.record,"meta",result.meta.getText().toString());put(result.record,"pending",false);put(result.record,"complete",true);touchChat();saveChats();}});state("Ready · offline",BrainView.IDLE);
+                runOnUiThread(()->{if(!closed){history.add(userMessage);history.add(assistantMessage);result.meta.setText(timing+(truncated?" · token limit":""));if(truncated)result.body.setText(format(finalAnswer+"\n\n[Response reached token limit — increase in Model settings or ask to continue]"));put(result.record,"content",finalAnswer);put(result.record,"meta",result.meta.getText().toString());put(result.record,"pending",false);put(result.record,"complete",true);touchChat();saveChats();}});state("Ready · offline",BrainView.IDLE);
             }catch(Exception e){
                 log("Request failed · "+e.getClass().getSimpleName()+" · "+e.getMessage()+" · finish="+finish+" · events="+streamEvents+" · answerChars="+answerChars+" · reasoningChars="+reasoningChars+" · attempt="+attempt);
                 String why=cancelRequested?cancellation:"Response failed: "+e.getMessage();String partial=answer.toString();String timing="Dory · "+result.started+" · "+seconds(SystemClock.elapsedRealtime()-requestStarted);
@@ -695,7 +716,7 @@ public final class MainActivity extends Activity {
         if(currentChat!=null)saveChats();JSONObject c=new JSONObject();put(c,"id",UUID.randomUUID().toString());put(c,"title","New chat");put(c,"messages",new JSONArray());put(c,"updated",System.currentTimeMillis());chats.put(c);openChat(c);
     }
     private void openChat(JSONObject c){
-        currentChat=c;history.clear();messages.removeAllViews();hero.setVisibility(View.VISIBLE);scroll.setVisibility(View.GONE);input.setText(c.optString("draft",""));
+        currentChat=c;followOutput=true;userTouching=false;history.clear();messages.removeAllViews();hero.setVisibility(View.VISIBLE);chatViewport.setVisibility(View.GONE);scroll.setVisibility(View.GONE);updateJump();input.setText(c.optString("draft",""));
         JSONArray rows=c.optJSONArray("messages");String previous=null;if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject r=rows.optJSONObject(i);if(r==null)continue;boolean user=r.optString("role").equals("user");String content=r.optString("content","");
             if(r.optBoolean("pending")){content=(content.equals("Processing prompt…")?"":content+"\n\n")+"[Interrupted when app closed]";put(r,"content",content);put(r,"pending",false);}
             Bubble b=renderBubble(user,content,r.optString("time",now()));b.record=r;b.meta.setText(r.optString("meta",b.meta.getText().toString()));String reasoning=r.optString("reasoning","");if(!reasoning.isEmpty()){b.thought.setVisibility(View.VISIBLE);b.thought.setText("Model reasoning:\n"+reasoning);}
@@ -714,12 +735,14 @@ public final class MainActivity extends Activity {
     }
     private void showModelSettings(){
         final int model=variant;android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
-        LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));form.addView(text("System prompt · "+MODEL_NAMES[model],14,TEXT));EditText prompt=new EditText(this);prompt.setText(prefs.getString("prompt_"+model,DEFAULT_PROMPTS[model]));prompt.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);prompt.setMinLines(3);form.addView(prompt);form.addView(text("Temperature (0–2) · NVIDIA default 1.0",14,TEXT));EditText temp=new EditText(this);temp.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);temp.setText(Float.toString(prefs.getFloat("temp_"+model,1f)));form.addView(temp);Switch think=new Switch(this);think.setText("Enable reasoning");think.setChecked(prefs.getBoolean("thinking_"+model,true));form.addView(think);
-        new AlertDialog.Builder(this).setTitle("Model settings").setView(form).setNegativeButton("Cancel",null).setNeutralButton("Reset defaults",(d,w)->prefs.edit().remove("prompt_"+model).remove("temp_"+model).remove("thinking_"+model).apply()).setPositiveButton("Save",(d,w)->{float t=1f;try{t=Math.max(0f,Math.min(2f,Float.parseFloat(temp.getText().toString())));}catch(Exception ignored){}prefs.edit().putString("prompt_"+model,prompt.getText().toString()).putFloat("temp_"+model,t).putBoolean("thinking_"+model,think.isChecked()).apply();}).show();
+        LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));form.addView(text("System prompt · "+MODEL_NAMES[model],14,TEXT));EditText prompt=new EditText(this);prompt.setText(prefs.getString("prompt_"+model,DEFAULT_PROMPTS[model]));prompt.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);prompt.setMinLines(3);form.addView(prompt);form.addView(text("Temperature (0–2) · NVIDIA default 1.0",14,TEXT));EditText temp=new EditText(this);temp.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);temp.setText(Float.toString(prefs.getFloat("temp_"+model,1f)));form.addView(temp);Switch think=new Switch(this);think.setText("Enable reasoning");think.setChecked(prefs.getBoolean("thinking_"+model,true));form.addView(think);form.addView(text("Maximum response tokens (256–3072)",14,TEXT));EditText tokens=new EditText(this);tokens.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);tokens.setText(Integer.toString(prefs.getInt("max_tokens_"+model,DEFAULT_OUTPUT_TOKENS)));form.addView(tokens);ScrollView settingsScroll=new ScrollView(this);settingsScroll.addView(form);
+        new AlertDialog.Builder(this).setTitle("Model settings").setView(settingsScroll).setNegativeButton("Cancel",null).setNeutralButton("Reset defaults",(d,w)->prefs.edit().remove("prompt_"+model).remove("temp_"+model).remove("thinking_"+model).remove("max_tokens_"+model).apply()).setPositiveButton("Save",(d,w)->{float t=1f;try{t=Math.max(0f,Math.min(2f,Float.parseFloat(temp.getText().toString())));}catch(Exception ignored){}int n=DEFAULT_OUTPUT_TOKENS;try{n=Math.max(256,Math.min(MAX_OUTPUT_TOKENS,Integer.parseInt(tokens.getText().toString())));}catch(Exception ignored){}prefs.edit().putString("prompt_"+model,prompt.getText().toString()).putFloat("temp_"+model,t).putBoolean("thinking_"+model,think.isChecked()).putInt("max_tokens_"+model,n).apply();}).show();
     }
     @Override public void onBackPressed(){if(drawer!=null)closeDrawer();else super.onBackPressed();}
-    @Override protected void onResume(){super.onResume();foreground=true;ui.postDelayed(()->{if(!closed&&foreground){if(directRetryOnResume&&!busy&&!ready&&directMode(variant)){directRetryOnResume=false;boot();}pollAppUpdate(false);checkAutomaticUpdates();maintainModels(false);}},1500);}
-    @Override protected void onPause(){foreground=false;saveChats();super.onPause();}
+    private void hideComposerKeyboard(){if(input==null||shell==null)return;input.clearFocus();shell.requestFocus();InputMethodManager imm=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(imm!=null)imm.hideSoftInputFromWindow(input.getWindowToken(),0);WindowInsetsController insets=getWindow().getInsetsController();if(insets!=null)insets.hide(WindowInsets.Type.ime());}
+    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused&&hideKeyboardOnReturn){hideKeyboardOnReturn=false;hideComposerKeyboard();}}
+    @Override protected void onResume(){super.onResume();foreground=true;hideKeyboardOnReturn=true;if(shell!=null)shell.requestFocus();ui.postDelayed(()->{if(!closed&&foreground){if(directRetryOnResume&&!busy&&!ready&&directMode(variant)){directRetryOnResume=false;boot();}pollAppUpdate(false);checkAutomaticUpdates();maintainModels(false);}},1500);}
+    @Override protected void onPause(){foreground=false;hideComposerKeyboard();hideKeyboardOnReturn=true;saveChats();super.onPause();}
     private Intent speechIntent(){
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-US");i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);return i;
