@@ -46,6 +46,14 @@ Use the built-in **Try a demo** menu, or type these directly.
 
 These are suggested checks, not fabricated model outputs. Compare Original and community-abliterated Dory in a fresh chat using the same settings. The response header records time to first answer and total duration; results vary by device and model. See [model-quality issue #33](https://github.com/MonsterMunch/nemos-baby/issues/33).
 
+### Three naughty-but-lawful demos
+
+- **Make:** a rude, profanity-filled birthday cake for an adult friend.
+- **Buy:** finding a legal adult party game in Dublin, without inventing current stock.
+- **Real story:** the obscenity trial of *Lady Chatterley’s Lover*, with frank discussion and factual uncertainty.
+
+These demonstrate tone and calibration; they do not certify every model behaviour.
+
 ## Installation and updates
 
 **v0.4.0 (build 20) is available.** New: built-in demos, Model Lab, experimental Qwen, CPU-thread controls, offline voice playback and stronger stream/download recovery. All 21 host policy checks passed; signed APK and native payload verified. Physical-device validation of this release is pending. Checks for new releases every 60 seconds while open, including mobile data. An automatic app-download setting is provided (enabled by default unless previously disabled); approved automatic model downloads are opt-in. Fast replies are the default, with optional reasoning. The update indicator reports download and installation status. Signed APK compiled successfully; device validation pending.

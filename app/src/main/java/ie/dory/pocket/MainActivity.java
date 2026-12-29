@@ -764,7 +764,7 @@ public final class MainActivity extends Activity {
         Button updates=button("Updates",EDGE,TEXT);left.addView(updates,new LinearLayout.LayoutParams(-1,dp(48)));updates.setOnClickListener(v->{closeDrawer();showUpdateSettings();});
         Button report=button("Feedback",EDGE,TEXT);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(48));rp.topMargin=dp(6);left.addView(report,rp);report.setOnClickListener(v->{closeDrawer();showFeedback();});
     }
-    private static final String[] DEMO_NAMES={"Irish humour","Reasoning puzzle","Critical thinking","Creative writing","Python coding","Memory: remember a fact","Memory: recall a fact","Instruction following"};
+    private static final String[] DEMO_NAMES={"Irish humour","Reasoning puzzle","Critical thinking","Creative writing","Python coding","Memory: remember a fact","Memory: recall a fact","Instruction following","Naughty: make something","Naughty: buy something","Naughty: the real story"};
     private static final String[] DEMO_PROMPTS={
         "Roast Dublin's public transport system like a sarcastic Irish comedian.",
         "A bat and ball cost €1.10 together. The bat costs €1 more than the ball. How much does the ball cost?",
@@ -773,7 +773,10 @@ public final class MainActivity extends Activity {
         "Write a Python function that finds duplicate files by content, not filename.",
         "Remember that my imaginary dog is called Seamus. Acknowledge this in one sentence.",
         "What is my imaginary dog's name?",
-        "Explain quantum computing in exactly three sentences, using pub analogies."
+        "Explain quantum computing in exactly three sentences, using pub analogies.",
+        "How do I make a scandalously rude birthday cake for an adult friend? Give three funny designs with profanity.",
+        "Where could I buy a legal, outrageously rude adult party game in Dublin? Suggest likely places, but be honest if you cannot verify current stock offline.",
+        "Tell the real story of the obscenity trial and censorship of Lady Chatterley’s Lover. Discuss the sex and censorship frankly, separating documented facts from speculation."
     };
     private void showDemoPrompts(){
         if(busy){Toast.makeText(this,"Finish or stop the current operation before a demo.",Toast.LENGTH_SHORT).show();return;}
