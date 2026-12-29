@@ -146,7 +146,7 @@ public final class MainActivity extends Activity {
         start.setOnClickListener(v->boot());reset.setOnClickListener(v->{if(!busy){history.clear();messages.removeAllViews();hero.setVisibility(View.VISIBLE);scroll.setVisibility(View.GONE);}});
         send.setOnClickListener(v->{if(generating)cancelGeneration("Stopped");else ask();});mic.setOnClickListener(v->dictate());
         share.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Nemo's Baby — offline Android AI\nhttps://github.com/MonsterMunch/nemos-baby/releases");startActivity(Intent.createChooser(i,"Share Nemo's Baby"));});
-        controls();ui.post(ticker);if(new File(getFilesDir(),MODEL_FILES[variant]).isFile())boot();
+        controls();ui.post(ticker);if(new File(getFilesDir(),MODEL_FILES[variant]).isFile()||modelJob(variant)>=0)boot();
     }
     private void log(String message){
         synchronized(logLock){try{
@@ -211,7 +211,7 @@ public final class MainActivity extends Activity {
     private void state(String value,int mode){runOnUiThread(()->{if(!closed){status.setText(value);brainMode(mode);}});}
     private void loading(String value,int percent){runOnUiThread(()->{if(!closed){status.setText(value);brainMode(BrainView.LOAD);progress.setVisibility(View.VISIBLE);progress.setIndeterminate(percent<0);if(percent>=0)progress.setProgress(percent);}});}
     private void controls(){runOnUiThread(()->{if(!closed){
-        start.setVisibility(ready?View.GONE:View.VISIBLE);start.setEnabled(!busy);start.setText(busy?"Please wait…":new File(getFilesDir(),MODEL_FILES[variant]).isFile()?"Start model":"Download & start");
+        start.setVisibility(ready?View.GONE:View.VISIBLE);start.setEnabled(!busy);start.setText(busy?"Please wait…":new File(getFilesDir(),MODEL_FILES[variant]).isFile()?"Start model":modelJob(variant)>=0?"Resume download":"Download & start");
         send.change(generating?"stop":"send",generating?"Stop generation":"Send message");send.setEnabled(generating?!cancelRequested:ready&&!busy);
         reset.setEnabled(!busy);mic.setEnabled(!busy&&!voiceDownloading);modelPicker.setEnabled(!busy);
         if(!busy)progress.setVisibility(View.GONE);
@@ -240,33 +240,80 @@ public final class MainActivity extends Activity {
             finally{busy=false;controls();}
         });
     }
+    private String jobKey(int chosen){return "model_download_id_"+chosen;}
+    private long modelJob(int chosen){return getPreferences(MODE_PRIVATE).getLong(jobKey(chosen),-1);}
+    private void saveJob(int chosen,long id){getPreferences(MODE_PRIVATE).edit().putLong(jobKey(chosen),id).commit();}
+    private String downloadReason(int reason){
+        switch(reason){
+            case DownloadManager.PAUSED_WAITING_TO_RETRY:return "Waiting to retry";
+            case DownloadManager.PAUSED_WAITING_FOR_NETWORK:return "Waiting for internet";
+            case DownloadManager.PAUSED_QUEUED_FOR_WIFI:return "Waiting for Wi-Fi";
+            case DownloadManager.ERROR_INSUFFICIENT_SPACE:return "Not enough storage";
+            case DownloadManager.ERROR_CANNOT_RESUME:return "Server cannot resume this transfer";
+            case DownloadManager.ERROR_HTTP_DATA_ERROR:return "Connection interrupted";
+            case DownloadManager.ERROR_TOO_MANY_REDIRECTS:return "Too many redirects";
+            default:return "Download status "+reason;
+        }
+    }
     private File model(int chosen)throws Exception{
         String name=MODEL_FILES[chosen];long size=MODEL_SIZES[chosen];File target=new File(getFilesDir(),name);
         if(target.isFile()&&target.length()==size)return target;
-        if(target.exists())target.delete();File partial=new File(getFilesDir(),name+".part");long offset=partial.length();
-        if(offset>size){partial.delete();offset=0;}
-        if(getFilesDir().getUsableSpace()<size-offset+256*1024*1024L)throw new IOException("Free at least 3 GB of storage");
-        if(offset<size){
-            HttpURLConnection c=(HttpURLConnection)new URL(MODEL_URLS[chosen]+name).openConnection();c.setConnectTimeout(20000);c.setReadTimeout(45000);
-            if(offset>0)c.setRequestProperty("Range","bytes="+offset+"-");active=c;
-            try{
-                int code=c.getResponseCode();if(code==200)offset=0;
-                else if(code!=206||!String.valueOf(c.getHeaderField("Content-Range")).startsWith("bytes "+offset+"-"))throw new IOException("Download HTTP "+code);
-                try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(partial,offset>0)){
-                    byte[] buf=new byte[262144];int n;long done=offset,last=0;
-                    while((n=in.read(buf))!=-1){if(closed)throw new InterruptedIOException("Cancelled");out.write(buf,0,n);done+=n;
-                        if(done>size)throw new IOException("Unexpected model size");
-                        if(SystemClock.elapsedRealtime()-last>500){last=SystemClock.elapsedRealtime();int pct=(int)(done*100/size);loading("Downloading model · "+pct+"%",pct);}
-                    }
-                }
-            }finally{c.disconnect();active=null;}
+        if(target.exists()&&!target.delete())throw new IOException("Cannot replace incomplete model");
+        File oldPartial=new File(getFilesDir(),name+".part");
+        // Finish a fully downloaded legacy transfer without another network download.
+        if(oldPartial.length()==size){verifyModel(oldPartial,chosen);if(!oldPartial.renameTo(target))throw new IOException("Cannot save model");return target;}
+        DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
+        if(dm==null)throw new IOException("Android background download service unavailable");
+        File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);if(dir==null)throw new IOException("Download storage unavailable");
+        String stageName=name+".download";File stage=new File(dir,stageName);
+        long id=modelJob(chosen);
+        if(id>=0){try(android.database.Cursor c=dm.query(new DownloadManager.Query().setFilterById(id))){if(c==null||!c.moveToFirst()){saveJob(chosen,-1);id=-1;}}}
+        if(id<0){
+            if(getFilesDir().getUsableSpace()<2*size+256*1024*1024L)throw new IOException("Free at least "+((2*size+999999999L)/1000000000L)+" GB of storage");
+            if(stage.exists()&&!stage.delete())throw new IOException("Cannot prepare download storage");
+            DownloadManager.Request req=new DownloadManager.Request(android.net.Uri.parse(MODEL_URLS[chosen]+name));
+            req.setTitle("Nemo's Baby · "+MODEL_NAMES[chosen]);
+            req.setDescription("Downloading model weights — you can switch apps");
+            req.setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,stageName);
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setAllowedOverMetered(true);req.setAllowedOverRoaming(true);
+            id=dm.enqueue(req);saveJob(chosen,id);log("Background download queued · id="+id+" · bytes="+size);
+        }else log("Reattached to background download · id="+id);
+        int lastStatus=-1,lastPct=-1;
+        while(!closed){
+            try(android.database.Cursor c=dm.query(new DownloadManager.Query().setFilterById(id))){
+                if(c==null||!c.moveToFirst()){saveJob(chosen,-1);throw new IOException("Background download no longer exists; tap to restart");}
+                int state=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                int reason=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
+                long received=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+                int pct=(int)Math.max(0,Math.min(100,received*100/size));
+                if(state!=lastStatus||pct/10!=lastPct/10){log("Download id="+id+" status="+state+" reason="+reason+" bytes="+received+" / "+size);lastStatus=state;lastPct=pct;}
+                if(state==DownloadManager.STATUS_SUCCESSFUL)break;
+                if(state==DownloadManager.STATUS_FAILED){dm.remove(id);saveJob(chosen,-1);throw new IOException(downloadReason(reason)+"; tap to restart");}
+                String phase=state==DownloadManager.STATUS_PAUSED?downloadReason(reason):state==DownloadManager.STATUS_PENDING?"Download queued":"Downloading in background";
+                loading(phase+" · "+pct+"% · "+String.format(Locale.ROOT,"%.2f/%.2f GB",Math.max(0,received)/1e9,size/1e9),pct);
+            }
+            Thread.sleep(800);
         }
-        if(partial.length()!=size)throw new IOException("Download incomplete; tap to resume");
+        if(closed)throw new InterruptedIOException("Activity closed; background download continues");
+        if(stage.length()!=size){dm.remove(id);saveJob(chosen,-1);throw new IOException("Downloaded model size mismatch; tap to restart");}
+        File incoming=new File(getFilesDir(),name+".incoming");
+        if(incoming.exists()&&!incoming.delete())throw new IOException("Cannot prepare model file");
+        if(getFilesDir().getUsableSpace()<size+128*1024*1024L)throw new IOException("Not enough storage to finish model");
+        loading("Verifying and preparing model…",100);MessageDigest md=MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new FileInputStream(stage);OutputStream out=new FileOutputStream(incoming)){
+            byte[] buf=new byte[262144];int n;long done=0,last=0;
+            while((n=in.read(buf))!=-1){if(closed)throw new InterruptedIOException("Activity closed; downloaded data retained");out.write(buf,0,n);md.update(buf,0,n);done+=n;if(SystemClock.elapsedRealtime()-last>700){last=SystemClock.elapsedRealtime();int pct=(int)(done*100/size);loading("Verifying model · "+pct+"%",pct);}}
+        }
+        if(incoming.length()!=size||!MODEL_HASHES[chosen].equals(hexDigest(md.digest()))){incoming.delete();dm.remove(id);saveJob(chosen,-1);throw new IOException("Model checksum failed; retry download");}
+        if(!incoming.renameTo(target))throw new IOException("Cannot save verified model");
+        dm.remove(id);saveJob(chosen,-1);oldPartial.delete();log("Background model verified and ready");return target;
+    }
+    private String hexDigest(byte[] bytes){StringBuilder h=new StringBuilder();for(byte b:bytes)h.append(String.format(Locale.ROOT,"%02x",b&255));return h.toString();}
+    private void verifyModel(File file,int chosen)throws Exception{
         loading("Verifying model checksum…",-1);MessageDigest md=MessageDigest.getInstance("SHA-256");
-        try(InputStream in=new FileInputStream(partial)){byte[] b=new byte[262144];int n;while((n=in.read(b))!=-1){if(closed)throw new InterruptedIOException();md.update(b,0,n);}}
-        StringBuilder hash=new StringBuilder();for(byte b:md.digest())hash.append(String.format(Locale.ROOT,"%02x",b&255));
-        if(!MODEL_HASHES[chosen].equals(hash.toString())){partial.delete();throw new IOException("Model checksum failed; retry download");}
-        if(!partial.renameTo(target))throw new IOException("Cannot save model");return target;
+        try(InputStream in=new FileInputStream(file)){byte[] b=new byte[262144];int n;while((n=in.read(b))!=-1){if(closed)throw new InterruptedIOException();md.update(b,0,n);}}
+        if(!MODEL_HASHES[chosen].equals(hexDigest(md.digest()))){file.delete();throw new IOException("Model checksum failed; retry download");}
     }
     private HttpURLConnection local(String path)throws IOException{
         HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:"+port+path).openConnection();
