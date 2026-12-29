@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Private feedback (no account needed)
+    url: 'https://docs.google.com/forms/d/e/1FAIpQLSflAOXrRl3V_V19IxBomB-EZfmnZHi6O8Eluqs91S2m_vNgPA/viewform?usp=publish-editor'
+    about: Report bugs or suggest features privately without GitHub sign-in.
+  - name: Known issues
+    url: https://github.com/MonsterMunch/nemos-baby/issues
+    about: Check whether your issue is already reported.

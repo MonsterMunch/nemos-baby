@@ -37,6 +37,10 @@ public final class MainActivity extends Activity {
     private static final String[] LEGACY_HASHES={"8213078d65d599a17607644bca1a70f336d62f21f4a09152c0ccb309f787229c","db5385bfb08b0341a4fa6017387dad723045fb3a8e636f030cbdcf5315d14462"};
     private static final long[] LEGACY_SIZES={2776273856L,2693928128L};
     private boolean foreground,updateChecking,modelMaintenance;
+    private static final String FEEDBACK_FORM="https://docs.google.com/forms/d/e/1FAIpQLSflAOXrRl3V_V19IxBomB-EZfmnZHi6O8Eluqs91S2m_vNgPA/viewform?usp=publish-editor";
+    private android.net.Uri feedbackScreenshot;
+    private Button screenshotChoice;
+    private static final int PICK_FEEDBACK_SCREENSHOT=302;
     private long updatePollAt,shownUpdateId=-1,modelPollAt;
     private static final int BG=0xff0a101d,PANEL=0xff151f30,EDGE=0xff29374b,TEXT=0xffe6edf7,MUTED=0xff91a3bd,ACCENT=0xff65e6cf;
     private static final long LIMIT_MS=150000;
@@ -147,7 +151,7 @@ public final class MainActivity extends Activity {
         reset=button("New",PANEL,TEXT);reset.setContentDescription("New chat");LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-2,dp(42));rp.leftMargin=dp(6);header.addView(reset,rp);root.addView(header);
         LinearLayout statusRow=new LinearLayout(this);statusRow.setGravity(Gravity.CENTER_VERTICAL);
         status=text("Dory · on-device",12,ACCENT);status.setPadding(dp(4),dp(6),dp(4),dp(8));statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));status.setOnClickListener(v->{if(!busy&&!ready)boot();});
-        Button report=button("Bug",PANEL,TEXT);report.setContentDescription("Report bug");statusRow.addView(report,new LinearLayout.LayoutParams(-2,dp(36)));report.setOnClickListener(v->showBugReport());
+        Button report=button("Feedback",PANEL,TEXT);report.setContentDescription("Report a bug or suggest a feature");statusRow.addView(report,new LinearLayout.LayoutParams(-2,dp(36)));report.setOnClickListener(v->showFeedback());
         Button logs=button("Logs",PANEL,TEXT);statusRow.addView(logs,new LinearLayout.LayoutParams(-2,dp(36)));logs.setOnClickListener(v->showLogs());
         Button update=button("Update",PANEL,TEXT);LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-2,dp(36));up.leftMargin=dp(5);statusRow.addView(update,up);update.setOnClickListener(v->showUpdateSettings());root.addView(statusRow);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
@@ -241,15 +245,41 @@ public final class MainActivity extends Activity {
         }
         b.append("\nRecent diagnostic events (sanitised):\n");for(String event:events)b.append(event).append("\n");return b.toString();
     }
-    private void showBugReport(){
-        final String report=safeBugReport();
+    private void openFeedbackUrl(String url){
+        try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)));}catch(Exception e){Toast.makeText(this,"Could not open browser",Toast.LENGTH_SHORT).show();}
+    }
+    private void showFeedback(){
+        new AlertDialog.Builder(this).setTitle("Your feedback").setItems(new String[]{"Report a bug","Suggest a feature","Known issues","Private feedback · no account needed"},(d,w)->{
+            if(w==0)showBugReport();else if(w==1)showFeatureReport();else if(w==2)openFeedbackUrl("https://github.com/MonsterMunch/nemos-baby/issues");else openFeedbackUrl(FEEDBACK_FORM);
+        }).setNegativeButton("Close",null).show();
+    }
+    private void copyFeedback(String value){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo feedback",value));}
+    private void shareFeedback(String value,android.net.Uri image){
+        Intent i=new Intent(Intent.ACTION_SEND);i.setType(image==null?"text/plain":"image/*");i.putExtra(Intent.EXTRA_TEXT,value);if(image!=null){i.putExtra(Intent.EXTRA_STREAM,image);i.setClipData(ClipData.newUri(getContentResolver(),"Screenshot",image));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);}startActivity(Intent.createChooser(i,"Share feedback"));
+    }
+    private void showFeatureReport(){showReport(false);}
+    private void showBugReport(){showReport(true);}
+    private void showReport(boolean bug){
+        final String report=bug?safeBugReport():"";feedbackScreenshot=null;screenshotChoice=null;
         ScrollView sc=new ScrollView(this);LinearLayout layout=new LinearLayout(this);layout.setOrientation(1);layout.setPadding(dp(16),dp(10),dp(16),dp(10));sc.addView(layout);
-        layout.addView(text("Review before sharing. Chat text, prompts, model output and raw logs are excluded. GitHub issues are public.",14,TEXT));
-        TextView preview=text(report,12,TEXT);preview.setTypeface(Typeface.MONOSPACE);preview.setTextIsSelectable(true);preview.setPadding(0,dp(12),0,dp(8));layout.addView(preview);
-        Button github=button("Open GitHub issue",ACCENT,BG);layout.addView(github,new LinearLayout.LayoutParams(-1,dp(48)));
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Report bug").setView(sc).setNegativeButton("Close",null).setNeutralButton("Copy",(d,w)->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo bug report",report))).setPositiveButton("Share",(d,w)->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,report);startActivity(Intent.createChooser(i,"Share bug report"));}).create();
-        github.setOnClickListener(v->{try{android.net.Uri uri=android.net.Uri.parse("https://github.com/MonsterMunch/nemos-baby/issues/new").buildUpon().appendQueryParameter("title","Bug report · "+versionDisplay()).appendQueryParameter("body","Describe what happened:\n\nSteps to reproduce:\n\nExpected result:\n\n## Diagnostics\n```\n"+report+"```").build();startActivity(new Intent(Intent.ACTION_VIEW,uri));dialog.dismiss();}catch(Exception e){Toast.makeText(this,"Could not open GitHub; use Copy or Share.",Toast.LENGTH_LONG).show();}});
-        dialog.show();
+        EditText title=new EditText(this);title.setHint(bug?"Short bug title":"Short feature title");title.setSingleLine(true);title.setFilters(new InputFilter[]{new InputFilter.LengthFilter(120)});layout.addView(title);
+        EditText description=new EditText(this);description.setHint(bug?"What happened? What did you expect?":"What would you like the app to do?");description.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);description.setMinLines(3);description.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3000)});layout.addView(description);
+        CheckBox include=new CheckBox(this);include.setText("Include sanitised device diagnostics");include.setChecked(bug);include.setVisibility(bug?View.VISIBLE:View.GONE);layout.addView(include);
+        TextView preview=text(report,12,TEXT);preview.setTypeface(Typeface.MONOSPACE);preview.setTextIsSelectable(true);preview.setPadding(0,dp(8),0,dp(8));preview.setVisibility(View.GONE);layout.addView(preview);
+        if(bug){Button inspect=button("Preview diagnostics",EDGE,TEXT);layout.addView(inspect,new LinearLayout.LayoutParams(-1,dp(40)));inspect.setOnClickListener(v->{boolean open=preview.getVisibility()==View.VISIBLE;preview.setVisibility(open?View.GONE:View.VISIBLE);inspect.setText(open?"Preview diagnostics":"Hide diagnostics");});include.setOnCheckedChangeListener((v,on)->{inspect.setEnabled(on);if(!on)preview.setVisibility(View.GONE);});}
+        screenshotChoice=button("Choose optional screenshot",EDGE,TEXT);layout.addView(screenshotChoice,new LinearLayout.LayoutParams(-1,dp(44)));screenshotChoice.setOnClickListener(v->{try{Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);pick.addCategory(Intent.CATEGORY_OPENABLE);pick.setType("image/*");startActivityForResult(pick,PICK_FEEDBACK_SCREENSHOT);}catch(Exception e){Toast.makeText(this,"Could not open screenshot picker",Toast.LENGTH_SHORT).show();}});
+        layout.addView(text("Share only information you are comfortable disclosing. Diagnostics exclude chats and raw logs. GitHub is public; the no-account form is private to the maintainer. Screenshots are optional and may contain private content.",12,MUTED));
+        Button github=button("Create GitHub issue",ACCENT,BG),anonymous=button("Private feedback · no account",PANEL,TEXT);layout.addView(github,new LinearLayout.LayoutParams(-1,dp(48)));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(48));p.topMargin=dp(6);layout.addView(anonymous,p);
+        java.util.function.Supplier<String> heading=()->title.getText().toString().trim().isEmpty()?(bug?"Bug report":"Feature request")+" · "+versionDisplay():title.getText().toString().trim();
+        java.util.function.Supplier<String> details=()->description.getText().toString().trim()+(include.isChecked()&&bug?"\n\n## Diagnostics\n"+report:"");
+        java.util.function.Supplier<String> full=()->heading.get()+"\n\n"+details.get();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(bug?"Report a bug":"Suggest a feature").setView(sc).setNegativeButton("Close",null).setNeutralButton("Copy",(d,w)->copyFeedback(full.get())).setPositiveButton("Share",(d,w)->shareFeedback(full.get(),feedbackScreenshot)).create();
+        github.setOnClickListener(v->{if(description.getText().toString().trim().isEmpty()){description.setError("Describe what happened or what you need");return;}String body=details.get();if(feedbackScreenshot!=null)body+="\n\nScreenshot selected: attach it manually in GitHub.";android.net.Uri uri=android.net.Uri.parse("https://github.com/MonsterMunch/nemos-baby/issues/new").buildUpon().appendQueryParameter("title",heading.get()).appendQueryParameter("body",body).build();if(uri.toString().length()>7500){copyFeedback(full.get());Toast.makeText(this,"Report copied — paste into GitHub",Toast.LENGTH_LONG).show();openFeedbackUrl("https://github.com/MonsterMunch/nemos-baby/issues/new");}else openFeedbackUrl(uri.toString());dialog.dismiss();});
+        anonymous.setOnClickListener(v->{if(description.getText().toString().trim().isEmpty()){description.setError("Describe what happened or what you need");return;}copyFeedback(full.get());Toast.makeText(this,"Report copied — paste it into the feedback form",Toast.LENGTH_LONG).show();openFeedbackUrl(FEEDBACK_FORM);dialog.dismiss();});
+        dialog.setOnDismissListener(d->{screenshotChoice=null;feedbackScreenshot=null;});dialog.show();
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);if(requestCode==PICK_FEEDBACK_SCREENSHOT&&resultCode==RESULT_OK&&data!=null&&screenshotChoice!=null){feedbackScreenshot=data.getData();screenshotChoice.setText(feedbackScreenshot!=null?"Screenshot selected · tap to change":"Choose optional screenshot");}
     }
     private long installedCode(){try{return getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode();}catch(Exception e){return 0;}}
     private String installedVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "unknown";}}
@@ -680,7 +710,7 @@ public final class MainActivity extends Activity {
         for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);items.addView(row,p);row.setOnClickListener(v->{if(!busy){saveChats();closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
         Button settings=button("Model settings",EDGE,TEXT);left.addView(settings,new LinearLayout.LayoutParams(-1,dp(48)));settings.setOnClickListener(v->{closeDrawer();showModelSettings();});
         Button updates=button("Updates",EDGE,TEXT);left.addView(updates,new LinearLayout.LayoutParams(-1,dp(48)));updates.setOnClickListener(v->{closeDrawer();showUpdateSettings();});
-        Button report=button("Report bug",EDGE,TEXT);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(48));rp.topMargin=dp(6);left.addView(report,rp);report.setOnClickListener(v->{closeDrawer();showBugReport();});
+        Button report=button("Feedback",EDGE,TEXT);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(48));rp.topMargin=dp(6);left.addView(report,rp);report.setOnClickListener(v->{closeDrawer();showFeedback();});
     }
     private void showModelSettings(){
         final int model=variant;android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
