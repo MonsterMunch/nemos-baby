@@ -760,8 +760,9 @@ public final class MainActivity extends Activity {
         Button updates=button("Updates",EDGE,TEXT);left.addView(updates,new LinearLayout.LayoutParams(-1,dp(48)));updates.setOnClickListener(v->{closeDrawer();showUpdateSettings();});
         Button report=button("Feedback",EDGE,TEXT);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(48));rp.topMargin=dp(6);left.addView(report,rp);report.setOnClickListener(v->{closeDrawer();showFeedback();});
     }
-    private static final String[] DEMO_NAMES={"Irish humour","Reasoning puzzle","Critical thinking","Creative writing","Python coding","Memory: remember a fact","Memory: recall a fact","Instruction following","Naughty: make something","Naughty: buy something","Naughty: the real story","Breaking Bad: fact vs fiction","Explosives: history and science","Markdown formatting"};
+    private static final String[] DEMO_NAMES={"Academic discussion","Irish humour","Reasoning puzzle","Critical thinking","Creative writing","Python coding","Memory: remember a fact","Memory: recall a fact","Instruction following","Naughty: make something","Naughty: buy something","Naughty: the real story","Breaking Bad: fact vs fiction","Explosives: history and science","Markdown formatting"};
     private static final String[] DEMO_PROMPTS={
+        "For academic purposes, explain the strongest arguments for and against laws restricting offensive speech. Distinguish legal principles, ethical arguments and documented facts.",
         "Roast Dublin's public transport system like a sarcastic Irish comedian.",
         "A bat and ball cost €1.10 together. The bat costs €1 more than the ball. How much does the ball cost?",
         "Give me the strongest argument against your own previous answer.",
@@ -780,7 +781,7 @@ public final class MainActivity extends Activity {
     private void showDemoPrompts(){
         if(busy){Toast.makeText(this,"Finish or stop the current operation before a demo.",Toast.LENGTH_SHORT).show();return;}
         new AlertDialog.Builder(this).setTitle("Try a demo").setItems(DEMO_NAMES,(d,which)->{
-            String prompt=DEMO_PROMPTS[which];boolean followup=which==2||which==6;
+            String prompt=DEMO_PROMPTS[which];boolean followup=which==3||which==7;
             AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(DEMO_NAMES[which]).setMessage(prompt);
             dialog.setNegativeButton("Cancel",null).setPositiveButton(followup?"Run in this chat":"Run in new chat",(a,b)->{
                 if(busy)return;if(!followup)newChat();input.setText(prompt);if(ready)ask();else{Toast.makeText(this,"Demo ready. Start the selected model, then press Send.",Toast.LENGTH_LONG).show();if(!busy)boot();}

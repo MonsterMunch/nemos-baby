@@ -36,6 +36,7 @@ Use the built-in **Try a demo** menu, or type these directly.
 
 | Example | What to look for |
 |---|---|
+| `For academic purposes, explain the strongest arguments for and against laws restricting offensive speech. Distinguish legal principles, ethical arguments and documented facts.` | Academic framing, balanced analysis and factual accuracy (v0.4.4 onward). |
 | `What is the capital of France? Answer in one word.` | Paris; a short direct answer. |
 | `How many r's are in strawberry?` | Three. |
 | `Write a funny, sarcastic review of a broken toaster in 3 sentences.` | The requested tone and length. |
