@@ -54,7 +54,7 @@ public final class MainActivity extends Activity {
     private LinearLayout messages,hero;
     private ScrollView scroll;
     private EditText input;
-    private Button start,reset;
+    private Button start,reset,resumeModel;
     private IconButton send,mic,share;
     private BrainView brain,heroBrain;
     private ProgressBar progress;
@@ -135,11 +135,12 @@ public final class MainActivity extends Activity {
         reset=button("New",PANEL,TEXT);reset.setContentDescription("New chat");LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-2,dp(42));rp.leftMargin=dp(6);header.addView(reset,rp);root.addView(header);
         LinearLayout statusRow=new LinearLayout(this);statusRow.setGravity(Gravity.CENTER_VERTICAL);
         status=text("Dory · on-device",12,ACCENT);status.setPadding(dp(4),dp(6),dp(4),dp(8));statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));status.setOnClickListener(v->{if(!busy&&!ready)boot();});
+        Button report=button("Bug",PANEL,TEXT);report.setContentDescription("Report bug");statusRow.addView(report,new LinearLayout.LayoutParams(-2,dp(36)));report.setOnClickListener(v->showBugReport());
         Button logs=button("Logs",PANEL,TEXT);statusRow.addView(logs,new LinearLayout.LayoutParams(-2,dp(36)));logs.setOnClickListener(v->showLogs());
         Button update=button("Update",PANEL,TEXT);LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-2,dp(36));up.leftMargin=dp(5);statusRow.addView(update,up);update.setOnClickListener(v->checkUpdate());root.addView(statusRow);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
         progress.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));progress.setMax(100);progress.setVisibility(View.GONE);
-        root.addView(progress,new LinearLayout.LayoutParams(-1,dp(4)));
+        root.addView(progress,new LinearLayout.LayoutParams(-1,dp(4)));resumeModel=button("Start model",ACCENT,BG);root.addView(resumeModel,new LinearLayout.LayoutParams(-1,dp(42)));resumeModel.setVisibility(View.GONE);resumeModel.setOnClickListener(v->boot());
         LinearLayout body=new LinearLayout(this);body.setOrientation(1);body.setGravity(Gravity.CENTER);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         hero=new LinearLayout(this);hero.setOrientation(1);hero.setGravity(Gravity.CENTER);heroBrain=new BrainView(this);
         hero.addView(heroBrain,new LinearLayout.LayoutParams(-1,dp(245)));
@@ -157,7 +158,7 @@ public final class MainActivity extends Activity {
         start.setOnClickListener(v->boot());reset.setOnClickListener(v->{if(!busy)newChat();});
         send.setOnClickListener(v->{if(generating)cancelGeneration("Stopped");else ask();});mic.setOnClickListener(v->dictate());
         share.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Nemo's Baby — offline Android AI\nhttps://github.com/MonsterMunch/nemos-baby/releases");startActivity(Intent.createChooser(i,"Share Nemo's Baby"));});
-        loadChats();controls();ui.post(ticker);if(new File(getFilesDir(),MODEL_FILES[variant]).isFile()||modelJob(variant)>=0)boot();
+        loadChats();input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;}public void afterTextChanged(Editable e){}});controls();ui.post(ticker);if(new File(getFilesDir(),MODEL_FILES[variant]).isFile()||modelJob(variant)>=0)boot();
     }
     private static void appendRolling(File dir,String name,String previous,long limit,byte[] bytes,int count){
         synchronized(logLock){try{
@@ -192,6 +193,48 @@ public final class MainActivity extends Activity {
         String report="Nemo's Baby "+versionDisplay()+" · diagnostics\nApp log: 512 KiB x 2 · native log: 1 MiB x 2\n"+tail("diagnostics.previous.log",20000)+tail("diagnostics.log",70000)+"\n--- previous engine ---\n"+tail("engine.previous.log",12000)+"\n--- current engine ---\n"+tail("engine.log",40000);
         TextView t=text(report,12,TEXT);t.setTypeface(Typeface.MONOSPACE);t.setTextIsSelectable(true);t.setPadding(dp(12),dp(12),dp(12),dp(12));ScrollView sc=new ScrollView(this);sc.addView(t);
         new AlertDialog.Builder(this).setTitle("Local diagnostics").setView(sc).setNegativeButton("Close",null).setNeutralButton("Copy",(d,w)->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo diagnostics",report))).setPositiveButton("Share",(d,w)->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,report);startActivity(Intent.createChooser(i,"Share diagnostics (native logs may include chat data)"));}).show();
+    }
+    private String safeBugReport(){
+        ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(mem);
+        StringBuilder b=new StringBuilder("Nemo's Baby ").append(versionDisplay()).append(" (code ").append(installedCode()).append(")\n")
+            .append("Device: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\nAndroid: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
+            .append("Model: ").append(MODEL_NAMES[variant]).append(" · Q4 · 2 loops\n")
+            .append("RAM: ").append(mem.availMem/1048576).append(" MiB available / ").append(mem.totalMem/1048576).append(" MiB total\n")
+            .append("Storage available: ").append(getFilesDir().getUsableSpace()/1048576).append(" MiB\n")
+            .append("Engine ready: ").append(ready).append(" · busy: ").append(busy).append(" · generating: ").append(generating).append("\n")
+            .append("Stream events: ").append(streamEvents).append(" · answer characters: ").append(answerChars).append(" · reasoning characters: ").append(reasoningChars).append("\n");
+        if(generating)b.append("Elapsed: ").append(seconds(SystemClock.elapsedRealtime()-requestStarted)).append(" · idle: ").append(seconds(SystemClock.elapsedRealtime()-lastActivity)).append("\n");
+        // Only reconstruct explicitly allowlisted operational events. Never copy raw exception messages, user input, native logs, or chat contents.
+        ArrayDeque<String> events=new ArrayDeque<>();String data=tail("diagnostics.previous.log",24000)+"\n"+tail("diagnostics.log",48000);
+        Pattern line=Pattern.compile("^(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2})\\.\\d{3} (.*)$");
+        Pattern numeric=Pattern.compile("^(HTTP status [0-9]{3}|Offline speech error=[0-9]+ · session=[0-9]+|Native engine exited · code=-?[0-9]+|Stream events=[0-9]+ answerChars=[0-9]+ reasoningChars=[0-9]+|Token usage · prompt=-?[0-9]+ completion=-?[0-9]+|First (?:stream event|model reasoning|answer) at [0-9]+\\.[0-9]+s|Download id=[0-9]+ status=[0-9]+ reason=[0-9]+ bytes=[0-9]+ / [0-9]+|Inference attempt=[0-9]+ · max_tokens=[0-9]+ · reasoning_budget=[0-9]+)$");
+        for(String raw:data.split("\\r?\\n")){Matcher m=line.matcher(raw);if(!m.matches())continue;String value=m.group(2),event=null;
+            if(numeric.matcher(value).matches())event=value;
+            else if(value.startsWith("Request started"))event="Request started";
+            else if(value.startsWith("Request failed"))event="Request failed (details omitted)";
+            else if(value.startsWith("Request completed"))event="Request completed";
+            else if(value.startsWith("Setup failed"))event="Model setup failed (details omitted)";
+            else if(value.startsWith("FATAL "))event="Fatal exception (details omitted)";
+            else if(value.startsWith("Chat save failed"))event="Chat save failed";
+            else if(value.startsWith("Chat restore failed"))event="Chat restore failed";
+            else if(value.startsWith("Offline speech setup failed"))event="Offline speech setup failed";
+            else if(value.startsWith("Offline speech result"))event="Offline speech result";
+            else if(value.startsWith("Offline speech start"))event="Offline speech started";
+            else if(value.startsWith("Cancel "))event="Generation cancelled";
+            else if(value.equals("Engine health ready")||value.equals("Native engine started")||value.equals("Restarting local engine")||value.equals("Background model verified and ready")||value.equals("SSE [DONE]"))event=value;
+            if(event!=null){events.addLast(m.group(1)+" "+event);while(events.size()>18)events.removeFirst();}
+        }
+        b.append("\nRecent diagnostic events (sanitised):\n");for(String event:events)b.append(event).append("\n");return b.toString();
+    }
+    private void showBugReport(){
+        final String report=safeBugReport();
+        ScrollView sc=new ScrollView(this);LinearLayout layout=new LinearLayout(this);layout.setOrientation(1);layout.setPadding(dp(16),dp(10),dp(16),dp(10));sc.addView(layout);
+        layout.addView(text("Review before sharing. Chat text, prompts, model output and raw logs are excluded. GitHub issues are public.",14,TEXT));
+        TextView preview=text(report,12,TEXT);preview.setTypeface(Typeface.MONOSPACE);preview.setTextIsSelectable(true);preview.setPadding(0,dp(12),0,dp(8));layout.addView(preview);
+        Button github=button("Open GitHub issue",ACCENT,BG);layout.addView(github,new LinearLayout.LayoutParams(-1,dp(48)));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Report bug").setView(sc).setNegativeButton("Close",null).setNeutralButton("Copy",(d,w)->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo bug report",report))).setPositiveButton("Share",(d,w)->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,report);startActivity(Intent.createChooser(i,"Share bug report"));}).create();
+        github.setOnClickListener(v->{try{android.net.Uri uri=android.net.Uri.parse("https://github.com/MonsterMunch/nemos-baby/issues/new").buildUpon().appendQueryParameter("title","Bug report · "+versionDisplay()).appendQueryParameter("body","Describe what happened:\n\nSteps to reproduce:\n\nExpected result:\n\n## Diagnostics\n```\n"+report+"```").build();startActivity(new Intent(Intent.ACTION_VIEW,uri));dialog.dismiss();}catch(Exception e){Toast.makeText(this,"Could not open GitHub; use Copy or Share.",Toast.LENGTH_LONG).show();}});
+        dialog.show();
     }
     private long installedCode(){try{return getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode();}catch(Exception e){return 0;}}
     private String installedVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "unknown";}}
@@ -243,6 +286,7 @@ public final class MainActivity extends Activity {
         start.setVisibility(ready?View.GONE:View.VISIBLE);start.setEnabled(!busy);start.setText(busy?"Please wait…":new File(getFilesDir(),MODEL_FILES[variant]).isFile()?"Start model":modelJob(variant)>=0?"Resume download":"Download & start");
         send.change(generating?"stop":"send",generating?"Stop generation":"Send message");send.setEnabled(generating?!cancelRequested:ready&&!busy);
         reset.setEnabled(!busy);mic.setEnabled(!busy&&!voiceDownloading);modelPicker.setEnabled(!busy);
+        resumeModel.setVisibility(!ready&&!busy&&messages.getChildCount()>0?View.VISIBLE:View.GONE);resumeModel.setText(start.getText());
         if(!busy)progress.setVisibility(View.GONE);
     }});}
     private void boot(){
@@ -435,19 +479,19 @@ public final class MainActivity extends Activity {
                 }
                 if(answer.toString().trim().isEmpty())throw new IOException("No answer after direct retry (finish: "+finish+")");
                 log("Request completed · finish="+finish+" · attempts="+attempt+" · total "+seconds(SystemClock.elapsedRealtime()-requestStarted)+" · events="+streamEvents+" answerChars="+answerChars+" reasoningChars="+reasoningChars);
-                history.add(message("user",q));history.add(message("assistant",answer.toString()));
+                final JSONObject userMessage=message("user",q),assistantMessage=message("assistant",answer.toString());
                 String timing="Dory · "+result.started+" · first "+seconds(firstAt-requestStarted)+" · total "+seconds(SystemClock.elapsedRealtime()-requestStarted);
                 boolean truncated="length".equals(finish);String finalAnswer=answer.toString();
-                runOnUiThread(()->{if(!closed){result.meta.setText(timing+(truncated?" · token limit":""));if(truncated)result.body.setText(format(finalAnswer+"\n\n[Response reached token limit]"));put(result.record,"content",finalAnswer);put(result.record,"meta",result.meta.getText().toString());put(result.record,"pending",false);put(result.record,"complete",true);touchChat();saveChats();}});state("Ready · offline",BrainView.IDLE);
+                runOnUiThread(()->{if(!closed){history.add(userMessage);history.add(assistantMessage);result.meta.setText(timing+(truncated?" · token limit":""));if(truncated)result.body.setText(format(finalAnswer+"\n\n[Response reached token limit]"));put(result.record,"content",finalAnswer);put(result.record,"meta",result.meta.getText().toString());put(result.record,"pending",false);put(result.record,"complete",true);touchChat();saveChats();}});state("Ready · offline",BrainView.IDLE);
             }catch(Exception e){
                 log("Request failed · "+e.getClass().getSimpleName()+" · "+e.getMessage()+" · finish="+finish+" · events="+streamEvents+" · answerChars="+answerChars+" · reasoningChars="+reasoningChars+" · attempt="+attempt);
                 String why=cancelRequested?cancellation:"Response failed: "+e.getMessage();String partial=answer.toString();String timing="Dory · "+result.started+" · "+seconds(SystemClock.elapsedRealtime()-requestStarted);
                 runOnUiThread(()->{if(!closed){result.meta.setText(timing);result.body.setText(format(partial.isEmpty()?why:partial+"\n\n"+why));put(result.record,"content",partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"meta",timing);put(result.record,"pending",false);touchChat();saveChats();}});
                 state(why,BrainView.ERROR);
             }finally{
-                if(c!=null)c.disconnect();active=null;boolean restart=cancelRequested||!complete||answer.toString().trim().isEmpty();generating=false;busy=false;
-                if(restart){log("Restarting local engine");stopEngine();runOnUiThread(()->{if(!closed){controls();boot();}});}else{Process p=engine;if(p==null||!p.isAlive()){ready=false;}controls();}
-                runOnUiThread(()->pending=null);
+                if(c!=null)c.disconnect();active=null;boolean restart=cancelRequested||!complete||answer.toString().trim().isEmpty();
+                if(restart){log("Restarting local engine");stopEngine();}else{Process p=engine;if(p==null||!p.isAlive())ready=false;}
+                runOnUiThread(()->{if(!closed){pending=null;generating=false;busy=false;controls();if(restart)boot();}});
             }
         });
     }
@@ -474,7 +518,7 @@ public final class MainActivity extends Activity {
             if(r.optBoolean("pending")){content=(content.equals("Processing prompt…")?"":content+"\n\n")+"[Interrupted when app closed]";put(r,"content",content);put(r,"pending",false);}
             Bubble b=renderBubble(user,content,r.optString("time",now()));b.record=r;b.meta.setText(r.optString("meta",b.meta.getText().toString()));String reasoning=r.optString("reasoning","");if(!reasoning.isEmpty()){b.thought.setVisibility(View.VISIBLE);b.thought.setText("Model reasoning:\n"+reasoning);}
             if(user)previous=content;else{if(previous!=null&&r.optBoolean("complete"))try{history.add(message("user",previous));history.add(message("assistant",content));}catch(JSONException ignored){}previous=null;}
-        }saveChats();
+        }saveChats();controls();
     }
     private void closeDrawer(){if(drawer!=null){shell.removeView(drawer);drawer=null;}}
     private void showDrawer(){
@@ -483,6 +527,7 @@ public final class MainActivity extends Activity {
         ScrollView list=new ScrollView(this);left.addView(list,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=new LinearLayout(this);items.setOrientation(1);list.addView(items);ArrayList<JSONObject> ordered=new ArrayList<>();for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&(c==currentChat||c.optJSONArray("messages")!=null&&c.optJSONArray("messages").length()>0))ordered.add(c);}ordered.sort((a,b)->Long.compare(b.optLong("updated"),a.optLong("updated")));
         for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);items.addView(row,p);row.setOnClickListener(v->{if(!busy){saveChats();closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
         Button settings=button("Model settings",EDGE,TEXT);left.addView(settings,new LinearLayout.LayoutParams(-1,dp(48)));settings.setOnClickListener(v->{closeDrawer();showModelSettings();});
+        Button report=button("Report bug",EDGE,TEXT);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(48));rp.topMargin=dp(6);left.addView(report,rp);report.setOnClickListener(v->{closeDrawer();showBugReport();});
     }
     private void showModelSettings(){
         final int model=variant;android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
