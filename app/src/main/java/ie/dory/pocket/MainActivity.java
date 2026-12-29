@@ -149,7 +149,7 @@ public final class MainActivity extends Activity {
         }
     }
     @Override public void onCreate(Bundle state){
-        super.onCreate(state); installCrashLogging();log("App start · "+versionDisplay()+" · Android "+Build.VERSION.RELEASE+" · "+Build.MODEL); variant=getPreferences(MODE_PRIVATE).getInt("variant",0);if(variant<0||variant>=MODEL_FILES.length)variant=0;
+        super.onCreate(state); installCrashLogging();logPreviousExit();log("App start · "+versionDisplay()+" · Android "+Build.VERSION.RELEASE+" · "+Build.MODEL); variant=getPreferences(MODE_PRIVATE).getInt("variant",0);if(variant<0||variant>=MODEL_FILES.length)variant=0;
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().setNavigationBarContrastEnforced(false);
         getWindow().getDecorView().setSystemUiVisibility(0);
         LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BG);
@@ -169,7 +169,7 @@ public final class MainActivity extends Activity {
         status=text("Dory · on-device",12,ACCENT);status.setPadding(dp(4),dp(6),dp(4),dp(8));statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));status.setOnClickListener(v->{if(!busy&&!ready)boot();});
         Button report=button("Feedback",PANEL,TEXT);report.setContentDescription("Report a bug or suggest a feature");statusRow.addView(report,new LinearLayout.LayoutParams(-2,dp(36)));report.setOnClickListener(v->showFeedback());
         Button logs=button("Logs",PANEL,TEXT);statusRow.addView(logs,new LinearLayout.LayoutParams(-2,dp(36)));logs.setOnClickListener(v->showLogs());
-        updateButton=button("Update",PANEL,TEXT);LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-2,dp(36));up.leftMargin=dp(5);statusRow.addView(updateButton,up);updateButton.setOnClickListener(v->showUpdateSettings());root.addView(statusRow);
+        updateButton=button("Update",PANEL,TEXT);LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-2,dp(36));up.leftMargin=dp(5);statusRow.addView(updateButton,up);updateButton.setOnClickListener(v->{if(!pollAppUpdate(true))showUpdateSettings();});root.addView(statusRow);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
         progress.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));progress.setMax(100);progress.setVisibility(View.GONE);
         root.addView(progress,new LinearLayout.LayoutParams(-1,dp(4)));resumeModel=button("Start model",ACCENT,BG);root.addView(resumeModel,new LinearLayout.LayoutParams(-1,dp(42)));resumeModel.setVisibility(View.GONE);resumeModel.setOnClickListener(v->boot());downloadOptions=button("Download options",EDGE,TEXT);root.addView(downloadOptions,new LinearLayout.LayoutParams(-1,dp(40)));downloadOptions.setVisibility(View.GONE);downloadOptions.setOnClickListener(v->showDownloadOptions());
@@ -220,6 +220,11 @@ public final class MainActivity extends Activity {
         appendRolling(dir,"diagnostics.log","diagnostics.previous.log",APP_LOG_LIMIT,bytes,bytes.length);
     }
     private void log(String message){appLog(getFilesDir(),message);}
+    private void logPreviousExit(){try{
+        android.app.ActivityManager am=(android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
+        if(am==null)return;java.util.List<android.app.ApplicationExitInfo> exits=am.getHistoricalProcessExitReasons(getPackageName(),0,5);
+        for(android.app.ApplicationExitInfo exit:exits){if(!getPackageName().equals(exit.getProcessName()))continue;long timestamp=exit.getTimestamp();SharedPreferences p=getPreferences(MODE_PRIVATE);if(timestamp>p.getLong("logged_process_exit",0)){log("Previous process exit · reason="+exit.getReason()+" · status="+exit.getStatus()+" · time="+timestamp+" · importance="+exit.getImportance());p.edit().putLong("logged_process_exit",timestamp).apply();}break;}
+    }catch(Exception e){log("Previous process exit unavailable: "+e.getClass().getSimpleName());}}
     private void installCrashLogging(){
         synchronized(logLock){if(crashHandlerInstalled)return;crashHandlerInstalled=true;File dir=getApplicationContext().getFilesDir();
             Thread.UncaughtExceptionHandler prior=Thread.getDefaultUncaughtExceptionHandler();
@@ -323,7 +328,7 @@ public final class MainActivity extends Activity {
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(10),dp(18),dp(10));
         form.addView(text("Installed: "+versionDisplay()+"\n"+updateState,14,TEXT));CheckBox app=new CheckBox(this);app.setText("Automatically download app updates");app.setChecked(prefs.getBoolean("auto_app_updates",true));form.addView(app);
         CheckBox models=new CheckBox(this);models.setText("Automatically update installed models");models.setChecked(prefs.getBoolean("auto_model_updates",false));form.addView(models);
-        form.addView(text("Checks every 60 seconds while open, on Wi-Fi or mobile data. Android asks before installing a signed APK. Model updates can use several GB; existing weights remain until verified.",13,MUTED));
+        form.addView(text("Checks every 60 seconds while open, on Wi-Fi or mobile data. Downloads are automatic when enabled; tap Update to install. Android asks before installing a signed APK. Model updates can use several GB; existing weights remain until verified.",13,MUTED));
         app.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_app_updates",on).apply();if(on){lastAppCheckAt=-APP_CHECK_INTERVAL_MS;checkAutomaticUpdates();}else cancelAppUpdate();});
         models.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_model_updates",on).apply();if(on)maintainModels(false);else cancelAutoModelJobs();});
         new AlertDialog.Builder(this).setTitle("Updates").setView(form).setNeutralButton("Check models",(d,w)->maintainModels(true)).setNegativeButton("Close",null).setPositiveButton("Check app",(d,w)->{if(!pollAppUpdate(true))checkUpdate(false);}).show();
@@ -347,11 +352,12 @@ public final class MainActivity extends Activity {
         try(android.database.Cursor c=dm.query(new DownloadManager.Query().setFilterById(id))){
             if(c==null||!c.moveToFirst()||c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))==DownloadManager.STATUS_FAILED){dm.remove(id);p.edit().remove("apk_job").remove("apk_name").remove("apk_code").apply();showUpdateState("Update download failed · retry on next check",true);log("App update download failed");return false;}
             int state=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));if(state!=DownloadManager.STATUS_SUCCESSFUL){long bytes=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));long total=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));String detail="Update "+(state==DownloadManager.STATUS_PAUSED?"waiting":"downloading")+" · "+bytes/1048576+" MiB"+(total>0?" / "+total/1048576+" MiB":"");showUpdateState(detail,true);if(manual)Toast.makeText(this,detail,Toast.LENGTH_SHORT).show();return true;}showUpdateState(p.getString("apk_label","New version")+" downloaded · installation pending",true);
-            if((manual||shownUpdateId!=id)&&foreground&&!busy){shownUpdateId=id;if(!manual&&p.getBoolean("apk_auto",false)&&getPackageManager().canRequestPackageInstalls()){installDownloadedUpdate(id);return true;}new AlertDialog.Builder(this).setTitle("Update ready").setMessage(p.getString("apk_label","New version")+" downloaded. Android will ask you to confirm installation.").setNegativeButton("Later",null).setPositiveButton("Install",(d,w)->installDownloadedUpdate(id)).show();}
+            if(manual&&foreground&&!busy){shownUpdateId=id;new AlertDialog.Builder(this).setTitle("Update ready").setMessage(p.getString("apk_label","New version")+" downloaded. Android will ask you to confirm installation.").setNegativeButton("Later",null).setPositiveButton("Install",(d,w)->installDownloadedUpdate(id)).show();}
             else if(manual&&busy)Toast.makeText(this,"Update ready — finish the current response first",Toast.LENGTH_SHORT).show();return true;
         }catch(Exception e){log("APK status failed: "+e.getClass().getSimpleName());return false;}
     }
     private void installDownloadedUpdate(long id){
+        if(closed||!foreground||busy||generating){Toast.makeText(this,"Finish the current operation before installing",Toast.LENGTH_SHORT).show();return;}saveChats();log("User requested APK installation");
         SharedPreferences p=getPreferences(MODE_PRIVATE);try{
             if(id!=p.getLong("apk_job",-1))return;File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);String name=p.getString("apk_name","");if(dir==null||!name.matches("nemo-update-code[0-9]+\\.apk"))throw new SecurityException("Invalid update path");
             File apk=new File(dir,name);android.content.pm.PackageInfo candidate=getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);android.content.pm.PackageInfo installed=getPackageManager().getPackageInfo(getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
@@ -613,9 +619,10 @@ public final class MainActivity extends Activity {
         c.setRequestProperty("Authorization","Bearer "+key);c.setConnectTimeout(5000);c.setReadTimeout(95000);return c;
     }
     private static final class Bubble{
-        TextView body,meta,thought;String started;JSONObject record;
+        TextView body,meta,thought;Button retry;String started;JSONObject record;
         Bubble(TextView body,TextView meta,TextView thought,String started){this.body=body;this.meta=meta;this.thought=thought;this.started=started;}
     }
+    private Bubble retryBubble;
     private MarkdownRenderer markdown;
     private void renderMarkdown(TextView view,String raw){if(markdown==null)markdown=new MarkdownRenderer(this);markdown.render(view,raw);}
     private Bubble renderBubble(boolean user,String value,String timestamp){
@@ -627,7 +634,7 @@ public final class MainActivity extends Activity {
         TextView body=text("",16,TEXT);body.setLineSpacing(dp(2),1);body.setTextIsSelectable(true);if(user)body.setText(value);else renderMarkdown(body,value);body.setPadding(0,dp(5),0,0);card.addView(body);
         LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(user?-2:-1,-2);cp.gravity=user?Gravity.END:Gravity.START;cp.bottomMargin=dp(12);
         if(user)cp.leftMargin=dp(40);else cp.rightMargin=dp(22);messages.addView(card,cp);
-        Bubble bubble=new Bubble(body,meta,thought,timestamp);if(!user){LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.START);Button copy=button("Copy",PANEL,MUTED);actions.addView(copy,new LinearLayout.LayoutParams(-2,dp(36)));copy.setOnClickListener(v->{String answer=bubble.record==null?"":bubble.record.optString("content","");if(!answer.isEmpty()&&!bubble.record.optBoolean("pending"))((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo reply",answer));});Button read=button("Read / stop",PANEL,MUTED);actions.addView(read,new LinearLayout.LayoutParams(-2,dp(36)));read.setOnClickListener(v->{if(tts!=null&&tts.isSpeaking()||ttsStarting){stopSpeech();return;}if(bubble.record!=null&&!bubble.record.optBoolean("pending"))speakReply(bubble.record.optString("content",""));});card.addView(actions);}
+        Bubble bubble=new Bubble(body,meta,thought,timestamp);if(!user){LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.START);Button copy=button("Copy",PANEL,MUTED);actions.addView(copy,new LinearLayout.LayoutParams(-2,dp(36)));copy.setOnClickListener(v->{String answer=bubble.record==null?"":bubble.record.optString("content","");if(!answer.isEmpty()&&!bubble.record.optBoolean("pending"))((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo reply",answer));});Button read=button("Read / stop",PANEL,MUTED);actions.addView(read,new LinearLayout.LayoutParams(-2,dp(36)));read.setOnClickListener(v->{if(tts!=null&&tts.isSpeaking()||ttsStarting){stopSpeech();return;}if(bubble.record!=null&&!bubble.record.optBoolean("pending"))speakReply(bubble.record.optString("content",""));});Button retry=button("Retry",PANEL,ACCENT);retry.setVisibility(View.GONE);bubble.retry=retry;actions.addView(retry,new LinearLayout.LayoutParams(-2,dp(36)));retry.setOnClickListener(v->retryLatest(bubble));card.addView(actions);}
         scrollToBottom();return bubble;
     }
     private Bubble bubble(boolean user,String value){
@@ -635,7 +642,21 @@ public final class MainActivity extends Activity {
         Bubble b=renderBubble(user,value,now());
         JSONObject r=new JSONObject();put(r,"role",user?"user":"assistant");if(!user)put(r,"model",MODEL_NAMES[variant]);put(r,"content",value);put(r,"time",b.started);put(r,"meta",b.meta.getText().toString());put(r,"pending",!user);b.record=r;
         currentChat.optJSONArray("messages").put(r);if(user&&currentChat.optString("title").equals("New chat"))put(currentChat,"title",value.replaceAll("\\s+"," ").substring(0,Math.min(value.replaceAll("\\s+"," ").length(),80)));
-        touchChat();saveChats();return b;
+        touchChat();if(!user)saveChats();return b;
+    }
+    private void offerRetry(Bubble b){
+        if(retryBubble!=null&&retryBubble.retry!=null)retryBubble.retry.setVisibility(View.GONE);retryBubble=null;
+        if(b==null||b.retry==null||b.record==null||b.record.optBoolean("pending")||b.record.optBoolean("complete")||currentChat==null)return;
+        JSONArray rows=currentChat.optJSONArray("messages");if(rows==null||rows.length()<2||rows.optJSONObject(rows.length()-1)!=b.record)return;
+        JSONObject previous=rows.optJSONObject(rows.length()-2);if(previous==null||!"user".equals(previous.optString("role")))return;
+        retryBubble=b;b.retry.setVisibility(View.VISIBLE);
+    }
+    private void retryLatest(Bubble b){
+        if(b!=retryBubble||busy){Toast.makeText(this,"Wait for the current operation to finish",Toast.LENGTH_SHORT).show();return;}
+        if(!ready){Toast.makeText(this,"Starting model. Tap Retry when ready.",Toast.LENGTH_SHORT).show();boot();return;}
+        JSONArray rows=currentChat.optJSONArray("messages");if(rows==null||rows.length()<2||rows.optJSONObject(rows.length()-1)!=b.record)return;
+        JSONObject previous=rows.optJSONObject(rows.length()-2);if(previous==null||!"user".equals(previous.optString("role")))return;
+        startRequest(previous.optString("content",""),b);
     }
     private void updateJump(){if(jumpLatest!=null)jumpLatest.setVisibility(!followOutput&&chatViewport.getVisibility()==View.VISIBLE?View.VISIBLE:View.GONE);}
     private void scrollToBottom(){if(!followOutput||userTouching||scrollQueued)return;scrollQueued=true;scroll.post(()->{scrollQueued=false;if(!followOutput||userTouching||closed)return;programmaticScroll=true;try{scroll.scrollTo(0,Math.max(0,messages.getHeight()+scroll.getPaddingTop()+scroll.getPaddingBottom()-scroll.getHeight()));}finally{programmaticScroll=false;}updateJump();});}
@@ -647,7 +668,10 @@ public final class MainActivity extends Activity {
         HttpURLConnection c=active;if(c!=null)new Thread(c::disconnect,"cancel-http").start();
     }
     private void ask(){
-        String q=input.getText().toString().trim();if(q.isEmpty()||!ready||busy)return;
+        startRequest(input.getText().toString().trim(),null);
+    }
+    private void startRequest(String q,Bubble retry){
+        if(q.trim().isEmpty()||!ready||busy)return;
         final String prompt=getPreferences(MODE_PRIVATE).getString("prompt_"+variant,DEFAULT_PROMPTS[variant]);
         final float temperature=getPreferences(MODE_PRIVATE).getFloat("temp_"+variant,1.0f);
         final int requestModel=variant,requestThreads=activeThreads;
@@ -657,8 +681,11 @@ public final class MainActivity extends Activity {
         final int maxTokens=InferencePolicy.outputBudget(requestedTokens,promptEstimate);
         if(maxTokens<InferencePolicy.MIN_OUTPUT){input.setError("Message is too long for the local context. Shorten it or split it.");return;}
         busy=true;generating=true;firstText=false;receivedProgress=false;cancelRequested=false;requestStarted=SystemClock.elapsedRealtime();lastActivity=requestStarted;streamEvents=answerChars=reasoningChars=0;phase="Preparing prompt";log("Request started · context messages="+history.size()+" · input chars="+q.length());controls();
-        input.setText("");input.setEnabled(true);followOutput=true;userTouching=false;updateJump();hideComposerKeyboard();
-        bubble(true,q);Bubble result=bubble(false,"Processing prompt…");pending=result;state("Thinking · 00:00",BrainView.THINK);
+        if(retry==null)input.setText("");input.setEnabled(true);followOutput=true;userTouching=false;updateJump();hideComposerKeyboard();offerRetry(null);
+        final Bubble result;
+        if(retry==null){bubble(true,q);result=bubble(false,"Processing prompt…");}
+        else {result=retry;put(result.record,"previousAttempt",result.record.optString("content",""));put(result.record,"previousReasoning",result.record.optString("reasoning",""));put(result.record,"pending",true);put(result.record,"complete",false);put(result.record,"model",MODEL_NAMES[requestModel]);put(result.record,"content","Processing prompt…");put(result.record,"reasoning","");result.started=now();put(result.record,"time",result.started);result.meta.setText(MODEL_NAMES[requestModel]+" · "+result.started);put(result.record,"meta",result.meta.getText().toString());result.thought.setVisibility(View.GONE);result.body.setText("Retrying…");touchChat();saveChats();log("Retry saved incomplete request");}
+        pending=result;startGenerationProtection();state("Thinking · 00:00",BrainView.THINK);
         worker.execute(()->{
             StringBuilder answer=new StringBuilder(),reasoning=new StringBuilder();HttpURLConnection c=null;long firstAt=0,lastPaint=0,lastThoughtPaint=0;boolean complete=false;String finish="none";int attempt=0;int completionTokens=-1;
             try{
@@ -713,12 +740,12 @@ public final class MainActivity extends Activity {
             }catch(Exception e){
                 log("Request failed · "+e.getClass().getSimpleName()+" · "+e.getMessage()+" · finish="+finish+" · events="+streamEvents+" · answerChars="+answerChars+" · reasoningChars="+reasoningChars+" · attempt="+attempt);
                 String why=cancelRequested?cancellation:"Response failed: "+e.getMessage();String partial=answer.toString();final long failureElapsed=SystemClock.elapsedRealtime()-requestStarted;final long failureFirst=firstAt==0?-1:firstAt-requestStarted;final String outcome=cancelRequested&&"Stopped".equals(cancellation)?"stopped":"failed";String timing=MODEL_NAMES[requestModel]+" · "+result.started+" · "+seconds(SystemClock.elapsedRealtime()-requestStarted);
-                runOnUiThread(()->{if(!closed){result.meta.setText(timing);recordMetrics(requestModel,requestThreads,thinking,failureFirst,failureElapsed,partial.length(),-1,outcome);renderMarkdown(result.body,partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"content",partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"meta",timing);put(result.record,"pending",false);touchChat();saveChats();}});
+                runOnUiThread(()->{if(!closed){result.meta.setText(timing);recordMetrics(requestModel,requestThreads,thinking,failureFirst,failureElapsed,partial.length(),-1,outcome);renderMarkdown(result.body,partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"content",partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"meta",timing);put(result.record,"pending",false);touchChat();saveChats();offerRetry(result);}});
                 state(why,BrainView.ERROR);
             }finally{
                 if(c!=null)c.disconnect();active=null;boolean restart=cancelRequested||!complete||answer.toString().trim().isEmpty();
                 if(restart){log("Restarting local engine");stopEngine();}else{Process p=engine;if(p==null||!p.isAlive())ready=false;}
-                runOnUiThread(()->{if(!closed){pending=null;generating=false;busy=false;controls();if(restart||!ready)boot();}});
+                runOnUiThread(()->{if(!closed){pending=null;generating=false;busy=false;stopGenerationProtection();controls();if(restart||!ready)boot();}});
             }
         });
     }
@@ -740,12 +767,13 @@ public final class MainActivity extends Activity {
         if(currentChat!=null)saveChats();JSONObject c=new JSONObject();put(c,"id",UUID.randomUUID().toString());put(c,"title","New chat");put(c,"messages",new JSONArray());put(c,"updated",System.currentTimeMillis());chats.put(c);openChat(c);
     }
     private void openChat(JSONObject c){
-        currentChat=c;followOutput=true;userTouching=false;history.clear();messages.removeAllViews();hero.setVisibility(View.VISIBLE);chatViewport.setVisibility(View.GONE);scroll.setVisibility(View.GONE);updateJump();input.setText(c.optString("draft",""));
-        JSONArray rows=c.optJSONArray("messages");String previous=null;if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject r=rows.optJSONObject(i);if(r==null)continue;boolean user=r.optString("role").equals("user");String content=r.optString("content","");
-            if(r.optBoolean("pending")){content=(content.equals("Processing prompt…")?"":content+"\n\n")+"[Interrupted when app closed]";put(r,"content",content);put(r,"pending",false);}
+        offerRetry(null);currentChat=c;followOutput=true;userTouching=false;history.clear();messages.removeAllViews();hero.setVisibility(View.VISIBLE);chatViewport.setVisibility(View.GONE);scroll.setVisibility(View.GONE);updateJump();input.setText(c.optString("draft",""));
+        JSONArray rows=c.optJSONArray("messages");String previous=null;Bubble lastAssistant=null;if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject r=rows.optJSONObject(i);if(r==null)continue;boolean user=r.optString("role").equals("user");String content=r.optString("content","");
+            if(r.optBoolean("pending")){content=(content.equals("Processing prompt…")||content.isEmpty()?"":content+"\n\n")+"[Interrupted when app closed]";put(r,"content",content);put(r,"pending",false);put(r,"complete",false);log("Recovered unfinished response");}
             Bubble b=renderBubble(user,content,r.optString("time",now()));b.record=r;b.meta.setText(r.optString("meta",b.meta.getText().toString()));String reasoning=r.optString("reasoning","");if(!reasoning.isEmpty()){b.thought.setVisibility(View.VISIBLE);renderMarkdown(b.thought,"**Model reasoning**\n\n"+reasoning);}
-            if(user)previous=content;else{if(previous!=null&&r.optBoolean("complete"))try{history.add(message("user",previous));history.add(message("assistant",content));}catch(JSONException ignored){}previous=null;}
-        }saveChats();controls();
+            if(user){previous=content;lastAssistant=null;}else{lastAssistant=b;if(previous!=null&&r.optBoolean("complete"))try{history.add(message("user",previous));history.add(message("assistant",content));}catch(JSONException ignored){}previous=null;}
+        }if(previous!=null){lastAssistant=bubble(false,"[Interrupted before response started]");put(lastAssistant.record,"pending",false);put(lastAssistant.record,"complete",false);log("Recovered saved question without response");}
+        offerRetry(lastAssistant);saveChats();controls();
     }
     private void closeDrawer(){if(drawer!=null){shell.removeView(drawer);drawer=null;}}
     private void showDrawer(){
@@ -811,7 +839,7 @@ public final class MainActivity extends Activity {
     private void hideComposerKeyboard(){if(input==null||shell==null)return;input.clearFocus();shell.requestFocus();InputMethodManager imm=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(imm!=null)imm.hideSoftInputFromWindow(input.getWindowToken(),0);WindowInsetsController insets=getWindow().getInsetsController();if(insets!=null)insets.hide(WindowInsets.Type.ime());}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused&&hideKeyboardOnReturn){hideKeyboardOnReturn=false;hideComposerKeyboard();}}
     @Override protected void onResume(){super.onResume();foreground=true;hideKeyboardOnReturn=true;if(shell!=null)shell.requestFocus();ui.postDelayed(()->{if(!closed&&foreground){if(directRetryOnResume&&!busy&&!ready&&directMode(variant)){directRetryOnResume=false;boot();}pollAppUpdate(false);checkAutomaticUpdates();maintainModels(false);}},1500);}
-    @Override protected void onPause(){foreground=false;stopSpeech();hideComposerKeyboard();hideKeyboardOnReturn=true;saveChats();super.onPause();}
+    @Override protected void onPause(){foreground=false;stopSpeech();hideComposerKeyboard();hideKeyboardOnReturn=true;saveChats();log("Activity paused · generating="+generating+" · busy="+busy);super.onPause();}
     private Intent speechIntent(){
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-US");i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);return i;
@@ -867,6 +895,8 @@ public final class MainActivity extends Activity {
         });speech.startListening(speechIntent());}catch(Exception e){listening=false;log("Offline speech setup failed: "+e.getClass().getSimpleName());state("Offline speech unavailable · tap mic to retry",BrainView.ERROR);}
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==10&&g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)dictate();}
+    private void startGenerationProtection(){if(!foreground)return;try{startForegroundService(new Intent(this,GenerationService.class));log("Generation foreground service requested");}catch(Exception e){log("Foreground generation protection unavailable: "+e.getClass().getSimpleName());}}
+    private void stopGenerationProtection(){try{stopService(new Intent(this,GenerationService.class));}catch(Exception ignored){}}
     private void stopEngine(){Process p=engine;if(p!=null)p.destroyForcibly();engine=null;ready=false;}
-    @Override protected void onDestroy(){saveChats();closed=true;speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();closed=true;stopGenerationProtection();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();super.onDestroy();}
 }
