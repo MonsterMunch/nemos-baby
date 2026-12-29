@@ -6,6 +6,8 @@ Dory 2.0 4B AI on your Android phone. No cloud. No subscription.
 
 **APK available.** Experimental build; on-device inference not yet verified. [All releases](https://github.com/MonsterMunch/nemos-baby/releases)
 
+Reference device: **POCO F7 Ultra · Android 17 · Snapdragon 8 Elite**
+
 Android 12+ · 2.78 GB model download · Text and voice
 
 [Developer notes](DEVELOPMENT.md) · [License](LICENSE)
