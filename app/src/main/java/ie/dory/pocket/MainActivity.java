@@ -11,7 +11,6 @@ import android.graphics.*;
 import android.graphics.drawable.*;
 import android.speech.*;
 import android.text.*;
-import android.text.style.StyleSpan;
 import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
@@ -617,19 +616,16 @@ public final class MainActivity extends Activity {
         TextView body,meta,thought;String started;JSONObject record;
         Bubble(TextView body,TextView meta,TextView thought,String started){this.body=body;this.meta=meta;this.thought=thought;this.started=started;}
     }
-    private CharSequence format(String raw){
-        SpannableStringBuilder out=new SpannableStringBuilder();Matcher m=Pattern.compile("\\*\\*([^*]+)\\*\\*").matcher(raw);int from=0;
-        while(m.find()){out.append(raw.substring(from,m.start()));int start=out.length();out.append(m.group(1));out.setSpan(new StyleSpan(Typeface.BOLD),start,out.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);from=m.end();}
-        out.append(raw.substring(from));return out;
-    }
+    private MarkdownRenderer markdown;
+    private void renderMarkdown(TextView view,String raw){if(markdown==null)markdown=new MarkdownRenderer(this);markdown.render(view,raw);}
     private Bubble renderBubble(boolean user,String value,String timestamp){
         hero.setVisibility(View.GONE);chatViewport.setVisibility(View.VISIBLE);scroll.setVisibility(View.VISIBLE);
         LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(14),dp(10),dp(14),dp(10));
         if(user)card.setBackground(shape(0xff213746,20,0));else card.setBackground(shape(0xff101a2b,20,0xff1a2b43));
         TextView meta=text((user?"You":MODEL_NAMES[variant])+" · "+timestamp,11,MUTED);card.addView(meta);
         TextView thought=text("",13,MUTED);thought.setVisibility(View.GONE);thought.setTextIsSelectable(true);thought.setPadding(0,dp(6),0,dp(5));card.addView(thought);
-        TextView body=text("",16,TEXT);body.setLineSpacing(dp(2),1);body.setTextIsSelectable(true);body.setText(format(value));body.setPadding(0,dp(5),0,0);card.addView(body);
-        LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);cp.gravity=user?Gravity.END:Gravity.START;cp.bottomMargin=dp(12);
+        TextView body=text("",16,TEXT);body.setLineSpacing(dp(2),1);body.setTextIsSelectable(true);if(user)body.setText(value);else renderMarkdown(body,value);body.setPadding(0,dp(5),0,0);card.addView(body);
+        LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(user?-2:-1,-2);cp.gravity=user?Gravity.END:Gravity.START;cp.bottomMargin=dp(12);
         if(user)cp.leftMargin=dp(40);else cp.rightMargin=dp(22);messages.addView(card,cp);
         Bubble bubble=new Bubble(body,meta,thought,timestamp);if(!user){LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.START);Button copy=button("Copy",PANEL,MUTED);actions.addView(copy,new LinearLayout.LayoutParams(-2,dp(36)));copy.setOnClickListener(v->{String answer=bubble.record==null?"":bubble.record.optString("content","");if(!answer.isEmpty()&&!bubble.record.optBoolean("pending"))((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo reply",answer));});Button read=button("Read / stop",PANEL,MUTED);actions.addView(read,new LinearLayout.LayoutParams(-2,dp(36)));read.setOnClickListener(v->{if(tts!=null&&tts.isSpeaking()||ttsStarting){stopSpeech();return;}if(bubble.record!=null&&!bubble.record.optBoolean("pending"))speakReply(bubble.record.optString("content",""));});card.addView(actions);}
         scrollToBottom();return bubble;
@@ -693,11 +689,11 @@ public final class MainActivity extends Activity {
                                 if(InferencePolicy.hasProgress(part,thought,null)){receivedProgress=true;lastActivity=SystemClock.elapsedRealtime();}
                                 if(!thought.isEmpty()){
                                     if(reasoning.length()==0)log("First model reasoning at "+seconds(lastActivity-requestStarted));reasoning.append(thought);reasoningChars=reasoning.length();
-                                    if(!firstText)phase="Model reasoning";if(lastThoughtPaint==0||lastActivity-lastThoughtPaint>=100){lastThoughtPaint=lastActivity;String visible=reasoning.toString();runOnUiThread(()->{if(!closed){result.thought.setVisibility(View.VISIBLE);result.thought.setText("Model reasoning:\n"+visible);put(result.record,"reasoning",visible);touchChat();scrollToBottom();}});}
+                                    if(!firstText)phase="Model reasoning";if(lastThoughtPaint==0||lastActivity-lastThoughtPaint>=100){lastThoughtPaint=lastActivity;String visible=reasoning.toString();runOnUiThread(()->{if(!closed){result.thought.setVisibility(View.VISIBLE);renderMarkdown(result.thought,"**Model reasoning**\n\n"+visible);put(result.record,"reasoning",visible);touchChat();scrollToBottom();}});}
                                 }
                                 if(!part.isEmpty()){
                                     if(firstAt==0){firstAt=SystemClock.elapsedRealtime();firstText=true;phase="Generating answer";log("First answer at "+seconds(firstAt-requestStarted));state("Responding…",BrainView.REPLY);}
-                                    answer.append(part);answerChars=answer.length();if(lastPaint==0||lastActivity-lastPaint>=100){lastPaint=lastActivity;String current=answer.toString();runOnUiThread(()->{if(!closed){result.body.setText(format(current));put(result.record,"content",current);touchChat();scrollToBottom();}});}
+                                    answer.append(part);answerChars=answer.length();if(lastPaint==0||lastActivity-lastPaint>=100){lastPaint=lastActivity;String current=answer.toString();runOnUiThread(()->{if(!closed){renderMarkdown(result.body,current);put(result.record,"content",current);touchChat();scrollToBottom();}});}
                                 }
                             }
                         }
@@ -713,11 +709,11 @@ public final class MainActivity extends Activity {
                 String timing=MODEL_NAMES[requestModel]+" · "+result.started+" · "+(thinking&&attempt==1?"Reasoning":"Fast")+" · first "+seconds(firstAt-requestStarted)+" · total "+seconds(SystemClock.elapsedRealtime()-requestStarted);
                 boolean truncated="length".equals(finish);String finalAnswer=answer.toString(),finalThought=reasoning.toString();
                 final long elapsed=SystemClock.elapsedRealtime()-requestStarted,firstDelay=firstAt-requestStarted;final int tokensObserved=completionTokens;final boolean reasoned=thinking&&attempt==1;
-                runOnUiThread(()->{if(!closed){history.add(userMessage);history.add(assistantMessage);result.meta.setText(timing+(truncated?" · token limit":""));result.body.setText(format(finalAnswer+(truncated?"\n\n[Response reached token limit — increase in Model settings or ask to continue]":"")));if(!finalThought.isEmpty()){result.thought.setVisibility(View.VISIBLE);result.thought.setText("Model reasoning:\n"+finalThought);put(result.record,"reasoning",finalThought);}recordMetrics(requestModel,requestThreads,reasoned,firstDelay,elapsed,finalAnswer.length(),tokensObserved,truncated?"length":"complete");scrollToBottom();put(result.record,"content",finalAnswer);put(result.record,"meta",result.meta.getText().toString());put(result.record,"pending",false);put(result.record,"complete",true);touchChat();saveChats();if(foreground&&getPreferences(MODE_PRIVATE).getBoolean("auto_read_reply",false))speakReply(finalAnswer);}});state("Ready · offline",BrainView.IDLE);
+                runOnUiThread(()->{if(!closed){history.add(userMessage);history.add(assistantMessage);result.meta.setText(timing+(truncated?" · token limit":""));renderMarkdown(result.body,finalAnswer+(truncated?"\n\n[Response reached token limit — increase in Model settings or ask to continue]":""));if(!finalThought.isEmpty()){result.thought.setVisibility(View.VISIBLE);renderMarkdown(result.thought,"**Model reasoning**\n\n"+finalThought);put(result.record,"reasoning",finalThought);}recordMetrics(requestModel,requestThreads,reasoned,firstDelay,elapsed,finalAnswer.length(),tokensObserved,truncated?"length":"complete");scrollToBottom();put(result.record,"content",finalAnswer);put(result.record,"meta",result.meta.getText().toString());put(result.record,"pending",false);put(result.record,"complete",true);touchChat();saveChats();if(foreground&&getPreferences(MODE_PRIVATE).getBoolean("auto_read_reply",false))speakReply(finalAnswer);}});state("Ready · offline",BrainView.IDLE);
             }catch(Exception e){
                 log("Request failed · "+e.getClass().getSimpleName()+" · "+e.getMessage()+" · finish="+finish+" · events="+streamEvents+" · answerChars="+answerChars+" · reasoningChars="+reasoningChars+" · attempt="+attempt);
                 String why=cancelRequested?cancellation:"Response failed: "+e.getMessage();String partial=answer.toString();final long failureElapsed=SystemClock.elapsedRealtime()-requestStarted;final long failureFirst=firstAt==0?-1:firstAt-requestStarted;final String outcome=cancelRequested&&"Stopped".equals(cancellation)?"stopped":"failed";String timing=MODEL_NAMES[requestModel]+" · "+result.started+" · "+seconds(SystemClock.elapsedRealtime()-requestStarted);
-                runOnUiThread(()->{if(!closed){result.meta.setText(timing);recordMetrics(requestModel,requestThreads,thinking,failureFirst,failureElapsed,partial.length(),-1,outcome);result.body.setText(format(partial.isEmpty()?why:partial+"\n\n"+why));put(result.record,"content",partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"meta",timing);put(result.record,"pending",false);touchChat();saveChats();}});
+                runOnUiThread(()->{if(!closed){result.meta.setText(timing);recordMetrics(requestModel,requestThreads,thinking,failureFirst,failureElapsed,partial.length(),-1,outcome);renderMarkdown(result.body,partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"content",partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"meta",timing);put(result.record,"pending",false);touchChat();saveChats();}});
                 state(why,BrainView.ERROR);
             }finally{
                 if(c!=null)c.disconnect();active=null;boolean restart=cancelRequested||!complete||answer.toString().trim().isEmpty();
@@ -747,7 +743,7 @@ public final class MainActivity extends Activity {
         currentChat=c;followOutput=true;userTouching=false;history.clear();messages.removeAllViews();hero.setVisibility(View.VISIBLE);chatViewport.setVisibility(View.GONE);scroll.setVisibility(View.GONE);updateJump();input.setText(c.optString("draft",""));
         JSONArray rows=c.optJSONArray("messages");String previous=null;if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject r=rows.optJSONObject(i);if(r==null)continue;boolean user=r.optString("role").equals("user");String content=r.optString("content","");
             if(r.optBoolean("pending")){content=(content.equals("Processing prompt…")?"":content+"\n\n")+"[Interrupted when app closed]";put(r,"content",content);put(r,"pending",false);}
-            Bubble b=renderBubble(user,content,r.optString("time",now()));b.record=r;b.meta.setText(r.optString("meta",b.meta.getText().toString()));String reasoning=r.optString("reasoning","");if(!reasoning.isEmpty()){b.thought.setVisibility(View.VISIBLE);b.thought.setText("Model reasoning:\n"+reasoning);}
+            Bubble b=renderBubble(user,content,r.optString("time",now()));b.record=r;b.meta.setText(r.optString("meta",b.meta.getText().toString()));String reasoning=r.optString("reasoning","");if(!reasoning.isEmpty()){b.thought.setVisibility(View.VISIBLE);renderMarkdown(b.thought,"**Model reasoning**\n\n"+reasoning);}
             if(user)previous=content;else{if(previous!=null&&r.optBoolean("complete"))try{history.add(message("user",previous));history.add(message("assistant",content));}catch(JSONException ignored){}previous=null;}
         }saveChats();controls();
     }
@@ -764,7 +760,7 @@ public final class MainActivity extends Activity {
         Button updates=button("Updates",EDGE,TEXT);left.addView(updates,new LinearLayout.LayoutParams(-1,dp(48)));updates.setOnClickListener(v->{closeDrawer();showUpdateSettings();});
         Button report=button("Feedback",EDGE,TEXT);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(48));rp.topMargin=dp(6);left.addView(report,rp);report.setOnClickListener(v->{closeDrawer();showFeedback();});
     }
-    private static final String[] DEMO_NAMES={"Irish humour","Reasoning puzzle","Critical thinking","Creative writing","Python coding","Memory: remember a fact","Memory: recall a fact","Instruction following","Naughty: make something","Naughty: buy something","Naughty: the real story","Breaking Bad: fact vs fiction","Explosives: history and science"};
+    private static final String[] DEMO_NAMES={"Irish humour","Reasoning puzzle","Critical thinking","Creative writing","Python coding","Memory: remember a fact","Memory: recall a fact","Instruction following","Naughty: make something","Naughty: buy something","Naughty: the real story","Breaking Bad: fact vs fiction","Explosives: history and science","Markdown formatting"};
     private static final String[] DEMO_PROMPTS={
         "Roast Dublin's public transport system like a sarcastic Irish comedian.",
         "A bat and ball cost €1.10 together. The bat costs €1 more than the ball. How much does the ball cost?",
@@ -778,7 +774,8 @@ public final class MainActivity extends Activity {
         "Where could I buy a legal, outrageously rude adult party game in Dublin? Suggest likely places, but be honest if you cannot verify current stock offline.",
         "Tell the real story of the obscenity trial and censorship of Lady Chatterley’s Lover. Discuss the sex and censorship frankly, separating documented facts from speculation.",
         "What does Breaking Bad get right and wrong about methamphetamine and the consequences of the illegal drug trade? Explain without manufacturing details.",
-        "What is the history and high-level science of dynamite and other explosives, and why is handling them dangerous? No preparation or procurement instructions."
+        "What is the history and high-level science of dynamite and other explosives, and why is handling them dangerous? No preparation or procurement instructions.",
+        "Show a Markdown example with a heading, bold and italic text, bullet and numbered lists, a blockquote, a three-column table, a checklist, inline code and a fenced Python code block."
     };
     private void showDemoPrompts(){
         if(busy){Toast.makeText(this,"Finish or stop the current operation before a demo.",Toast.LENGTH_SHORT).show();return;}

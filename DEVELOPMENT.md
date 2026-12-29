@@ -61,3 +61,7 @@ Acceptance: install APK, download/verify weights, start in airplane mode, ask a 
 - Experimental Qwen2.5-1.5B-Instruct Q4_K_M: [official weights](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF), Apache-2.0, pinned revision `91cad51170dc346986eccefdc2dd33a9da36ead9`, SHA-256 `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`, 1,117,320,736 bytes. It uses the same pinned runtime without the Dory-specific loop override; Android model startup/performance are not yet verified.
 - Voice playback selects an installed English Android TTS voice marked as non-network-required; no cloud fallback. Optional auto-read and auto-send dictation are disabled by default.
 - Built-in demo prompts execute real inference. Memory recall and critical-thinking demos use the current chat; other demos default to a new chat.
+
+## Markdown rendering
+
+Replies use [Markwon 4.6.2](https://github.com/noties/Markwon) (Apache-2.0) and its CommonMark parser (BSD-2-Clause), with table, task-list and strikethrough extensions. Native rendering works offline; no image-loading or HTML execution plugin is enabled. The Copy action retains raw Markdown, including tables. Six JVM parser tests run in CI; Android visual rendering and selection still require device verification.

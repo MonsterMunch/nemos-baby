@@ -45,8 +45,8 @@ jobs:
             export ANDROID_NDK_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk/27.2.12479018"
             bash scripts/build-engine.sh
           fi
-      - name: Assemble unsigned release APK
-        run: gradle --no-daemon assembleRelease
+      - name: Check Markdown parser regressions and assemble APK
+        run: gradle --no-daemon testReleaseUnitTest assembleRelease
       - name: Sign release with persistent private key
         env:
           NEMO_SIGNING_BUNDLE: ${{ secrets.NEMO_SIGNING_BUNDLE }}

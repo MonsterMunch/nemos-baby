@@ -1,5 +1,5 @@
 plugins { id 'com.android.application' }
-def nemoVersion = '0.4.2'
+def nemoVersion = '0.4.3'
 def nemoBuild = System.getenv('GITHUB_RUN_NUMBER') ?: 'local'
 android {
     namespace 'ie.dory.pocket'
@@ -8,7 +8,7 @@ android {
         applicationId 'ie.dory.pocket'
         minSdk 31
         targetSdk 35
-        versionCode 17
+        versionCode 18
         versionName nemoVersion
         resValue 'string', 'app_release_label', "Nemo’s Baby v${nemoVersion}"
         resValue 'string', 'app_build_number', nemoBuild
@@ -16,4 +16,15 @@ android {
     }
     packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += ['**/libdory.so'] } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+dependencies {
+    implementation 'io.noties.markwon:core:4.6.2'
+    implementation 'io.noties.markwon:ext-tables:4.6.2'
+    implementation 'io.noties.markwon:ext-strikethrough:4.6.2'
+    implementation 'io.noties.markwon:ext-tasklist:4.6.2'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'com.atlassian.commonmark:commonmark:0.13.0'
+    testImplementation 'com.atlassian.commonmark:commonmark-ext-gfm-tables:0.13.0'
+    testImplementation 'com.atlassian.commonmark:commonmark-ext-gfm-strikethrough:0.13.0'
 }
