@@ -32,6 +32,12 @@ public final class MainActivity extends Activity {
         "https://huggingface.co/javiermtinez/NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-GGUF/resolve/fbc996281c0a52aa97324f6904eefc15e14827fb/"};
     private static final String[] MODEL_HASHES={"8213078d65d599a17607644bca1a70f336d62f21f4a09152c0ccb309f787229c","db5385bfb08b0341a4fa6017387dad723045fb3a8e636f030cbdcf5315d14462"};
     private static final long[] MODEL_SIZES={2776273856L,2693928128L};
+    // Legacy weights from builds 1–15; keep this list unchanged when changing the approved catalog above.
+    private static final String[] LEGACY_FILES={"Nemotron-Labs-Dory2.0-4B-Q4_K_M.gguf","NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-Q4_K_M.gguf"};
+    private static final String[] LEGACY_HASHES={"8213078d65d599a17607644bca1a70f336d62f21f4a09152c0ccb309f787229c","db5385bfb08b0341a4fa6017387dad723045fb3a8e636f030cbdcf5315d14462"};
+    private static final long[] LEGACY_SIZES={2776273856L,2693928128L};
+    private boolean foreground,updateChecking,modelMaintenance;
+    private long updatePollAt,shownUpdateId=-1,modelPollAt;
     private static final int BG=0xff0a101d,PANEL=0xff151f30,EDGE=0xff29374b,TEXT=0xffe6edf7,MUTED=0xff91a3bd,ACCENT=0xff65e6cf;
     private static final long LIMIT_MS=150000;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -58,6 +64,7 @@ public final class MainActivity extends Activity {
     private volatile boolean watchingDownload;
     private volatile int requestedVariant=-1,downloadCommand;
     private volatile long downloadBytes;
+    private volatile boolean directRetryOnResume;
     private IconButton send,mic,share;
     private BrainView brain,heroBrain;
     private ProgressBar progress;
@@ -74,6 +81,8 @@ public final class MainActivity extends Activity {
     private final Runnable ticker=new Runnable(){public void run(){
         if(closed)return;
         if(chatDirty&&SystemClock.elapsedRealtime()-chatSavedAt>=1000)saveChats();
+        if(foreground&&SystemClock.elapsedRealtime()-updatePollAt>=5000){updatePollAt=SystemClock.elapsedRealtime();pollAppUpdate(false);checkAutomaticUpdates();}
+        if(foreground&&!busy&&SystemClock.elapsedRealtime()-modelPollAt>=15000){modelPollAt=SystemClock.elapsedRealtime();maintainModels(false);}
         if(generating){
             long elapsed=SystemClock.elapsedRealtime()-requestStarted;
             if(!cancelRequested){
@@ -140,7 +149,7 @@ public final class MainActivity extends Activity {
         status=text("Dory · on-device",12,ACCENT);status.setPadding(dp(4),dp(6),dp(4),dp(8));statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));status.setOnClickListener(v->{if(!busy&&!ready)boot();});
         Button report=button("Bug",PANEL,TEXT);report.setContentDescription("Report bug");statusRow.addView(report,new LinearLayout.LayoutParams(-2,dp(36)));report.setOnClickListener(v->showBugReport());
         Button logs=button("Logs",PANEL,TEXT);statusRow.addView(logs,new LinearLayout.LayoutParams(-2,dp(36)));logs.setOnClickListener(v->showLogs());
-        Button update=button("Update",PANEL,TEXT);LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-2,dp(36));up.leftMargin=dp(5);statusRow.addView(update,up);update.setOnClickListener(v->checkUpdate());root.addView(statusRow);
+        Button update=button("Update",PANEL,TEXT);LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-2,dp(36));up.leftMargin=dp(5);statusRow.addView(update,up);update.setOnClickListener(v->showUpdateSettings());root.addView(statusRow);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
         progress.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));progress.setMax(100);progress.setVisibility(View.GONE);
         root.addView(progress,new LinearLayout.LayoutParams(-1,dp(4)));resumeModel=button("Start model",ACCENT,BG);root.addView(resumeModel,new LinearLayout.LayoutParams(-1,dp(42)));resumeModel.setVisibility(View.GONE);resumeModel.setOnClickListener(v->boot());downloadOptions=button("Download options",EDGE,TEXT);root.addView(downloadOptions,new LinearLayout.LayoutParams(-1,dp(40)));downloadOptions.setVisibility(View.GONE);downloadOptions.setOnClickListener(v->showDownloadOptions());
@@ -161,7 +170,7 @@ public final class MainActivity extends Activity {
         start.setOnClickListener(v->boot());reset.setOnClickListener(v->{if(!busy)newChat();});
         send.setOnClickListener(v->{if(generating)cancelGeneration("Stopped");else ask();});mic.setOnClickListener(v->dictate());
         share.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Nemo's Baby — offline Android AI\nhttps://github.com/MonsterMunch/nemos-baby/releases");startActivity(Intent.createChooser(i,"Share Nemo's Baby"));});
-        loadChats();input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;}public void afterTextChanged(Editable e){}});controls();ui.post(ticker);if(new File(getFilesDir(),MODEL_FILES[variant]).isFile()||modelJob(variant)>=0||directMode(variant))boot();
+        loadChats();input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;}public void afterTextChanged(Editable e){}});controls();ui.post(ticker);if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
     }
     private static void appendRolling(File dir,String name,String previous,long limit,byte[] bytes,int count){
         synchronized(logLock){try{
@@ -206,6 +215,8 @@ public final class MainActivity extends Activity {
             .append("Storage available: ").append(getFilesDir().getUsableSpace()/1048576).append(" MiB\n")
             .append("Engine ready: ").append(ready).append(" · busy: ").append(busy).append(" · generating: ").append(generating).append("\n")
             .append("Download bytes observed: ").append(downloadBytes).append("\n")
+            .append("Original cached: ").append(installedModel(0)).append(" · partial bytes: ").append(new File(getFilesDir(),catalogFile(0).getName()+".part").length()).append("\n")
+            .append("Modified model cached: ").append(installedModel(1)).append(" · partial bytes: ").append(new File(getFilesDir(),catalogFile(1).getName()+".part").length()).append("\n")
             .append("Stream events: ").append(streamEvents).append(" · answer characters: ").append(answerChars).append(" · reasoning characters: ").append(reasoningChars).append("\n");
         if(generating)b.append("Elapsed: ").append(seconds(SystemClock.elapsedRealtime()-requestStarted)).append(" · idle: ").append(seconds(SystemClock.elapsedRealtime()-lastActivity)).append("\n");
         // Only reconstruct explicitly allowlisted operational events. Never copy raw exception messages, user input, native logs, or chat contents.
@@ -243,8 +254,74 @@ public final class MainActivity extends Activity {
     private long installedCode(){try{return getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode();}catch(Exception e){return 0;}}
     private String installedVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "unknown";}}
     private String versionDisplay(){return "v"+installedVersion()+" · build "+getString(R.string.app_build_number);}
-    private void checkUpdate(){
-        Toast.makeText(this,"Checking GitHub releases…",Toast.LENGTH_SHORT).show();
+    private boolean unmeteredNetwork(){
+        try{android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);android.net.Network n=cm.getActiveNetwork();android.net.NetworkCapabilities caps=cm.getNetworkCapabilities(n);return caps!=null&&caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)&&!cm.isActiveNetworkMetered();}catch(Exception e){return false;}
+    }
+    private void showUpdateSettings(){
+        SharedPreferences prefs=getPreferences(MODE_PRIVATE);LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(10),dp(18),dp(10));
+        CheckBox app=new CheckBox(this);app.setText("Automatically check and download app updates");app.setChecked(prefs.getBoolean("auto_app_updates",false));form.addView(app);
+        CheckBox models=new CheckBox(this);models.setText("Automatically update installed models");models.setChecked(prefs.getBoolean("auto_model_updates",false));form.addView(models);
+        form.addView(text("Automatic downloads use unmetered internet. Android asks before installing an APK. Only approved model revisions shipped in a signed app are downloaded; existing weights remain until verified.",13,MUTED));
+        app.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_app_updates",on).putLong("last_update_check",0).putLong("last_update_attempt",0).apply();if(on)checkAutomaticUpdates();else cancelAppUpdate();});
+        models.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_model_updates",on).apply();if(on)maintainModels(false);else cancelAutoModelJobs();});
+        new AlertDialog.Builder(this).setTitle("Updates").setView(form).setNeutralButton("Check models",(d,w)->maintainModels(true)).setNegativeButton("Close",null).setPositiveButton("Check app",(d,w)->{if(!pollAppUpdate(true))checkUpdate(false);}).show();
+    }
+    private void checkAutomaticUpdates(){
+        SharedPreferences p=getPreferences(MODE_PRIVATE);long now=System.currentTimeMillis();if(p.getBoolean("auto_app_updates",false)&&unmeteredNetwork()&&!updateChecking&&now-p.getLong("last_update_attempt",0)>30*60*1000L&&now-p.getLong("last_update_check",0)>12*60*60*1000L){p.edit().putLong("last_update_attempt",now).apply();checkUpdate(true);}
+    }
+    private void cancelAppUpdate(){SharedPreferences p=getPreferences(MODE_PRIVATE);long id=p.getLong("apk_job",-1);if(id>=0&&p.getBoolean("apk_auto",false)){((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).remove(id);p.edit().remove("apk_job").remove("apk_name").remove("apk_code").apply();}}
+    private void queueAppUpdate(String url,String label,long code,boolean automatic){
+        SharedPreferences p=getPreferences(MODE_PRIVATE);DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
+        if(code<=installedCode()||dm==null)return;long old=p.getLong("apk_job",-1);if(old>=0){if(p.getLong("apk_code",-1)>=code){if(!automatic)pollAppUpdate(true);return;}dm.remove(old);}
+        try{String name="nemo-update-code"+code+".apk";File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);if(dir==null)throw new IOException("Download storage unavailable");File file=new File(dir,name);if(file.exists()&&!file.delete())throw new IOException("Cannot reset APK");
+            DownloadManager.Request req=new DownloadManager.Request(android.net.Uri.parse(url)).setTitle("Nemo's Baby "+label).setDescription("Downloaded update — confirm installation").setMimeType("application/vnd.android.package-archive").setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,name).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setAllowedOverMetered(!automatic).setAllowedOverRoaming(!automatic);
+            long id=dm.enqueue(req);p.edit().putLong("apk_job",id).putLong("apk_code",code).putString("apk_name",name).putString("apk_label",label).putBoolean("apk_auto",automatic).apply();shownUpdateId=-1;if(!automatic)Toast.makeText(this,"Downloading update…",Toast.LENGTH_SHORT).show();
+        }catch(Exception e){log("APK download setup failed: "+e.getClass().getSimpleName());if(!automatic)Toast.makeText(this,"Could not start download",Toast.LENGTH_LONG).show();}
+    }
+    private boolean pollAppUpdate(boolean manual){
+        SharedPreferences p=getPreferences(MODE_PRIVATE);long id=p.getLong("apk_job",-1);if(id<0)return false;DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);if(dm==null)return false;
+        if(p.getLong("apk_code",0)<=installedCode()){dm.remove(id);p.edit().remove("apk_job").remove("apk_name").remove("apk_code").apply();return false;}
+        try(android.database.Cursor c=dm.query(new DownloadManager.Query().setFilterById(id))){
+            if(c==null||!c.moveToFirst()||c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))==DownloadManager.STATUS_FAILED){dm.remove(id);p.edit().remove("apk_job").putLong("last_update_check",0).apply();return false;}
+            int state=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));if(state!=DownloadManager.STATUS_SUCCESSFUL){if(manual){long bytes=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));Toast.makeText(this,"Update downloading · "+bytes/1048576+" MiB",Toast.LENGTH_SHORT).show();}return true;}
+            if((manual||shownUpdateId!=id)&&foreground&&!busy){shownUpdateId=id;new AlertDialog.Builder(this).setTitle("Update ready").setMessage(p.getString("apk_label","New version")+" downloaded. Android will ask you to confirm installation.").setNegativeButton("Later",null).setPositiveButton("Install",(d,w)->installDownloadedUpdate(id)).show();}
+            else if(manual&&busy)Toast.makeText(this,"Update ready — finish the current response first",Toast.LENGTH_SHORT).show();return true;
+        }catch(Exception e){log("APK status failed: "+e.getClass().getSimpleName());return false;}
+    }
+    private void installDownloadedUpdate(long id){
+        SharedPreferences p=getPreferences(MODE_PRIVATE);try{
+            if(id!=p.getLong("apk_job",-1))return;File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);String name=p.getString("apk_name","");if(dir==null||!name.matches("nemo-update-code[0-9]+\\.apk"))throw new SecurityException("Invalid update path");
+            File apk=new File(dir,name);android.content.pm.PackageInfo candidate=getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);android.content.pm.PackageInfo installed=getPackageManager().getPackageInfo(getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
+            if(candidate==null||candidate.signingInfo==null||installed.signingInfo==null||!getPackageName().equals(candidate.packageName)||candidate.getLongVersionCode()!=p.getLong("apk_code",-1)||candidate.getLongVersionCode()<=installedCode()||!Arrays.equals(candidate.signingInfo.getApkContentsSigners(),installed.signingInfo.getApkContentsSigners()))throw new SecurityException("Update signature or version does not match");
+            if(!getPackageManager().canRequestPackageInstalls()){shownUpdateId=-1;startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName())));return;}
+            DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);android.net.Uri uri=dm.getUriForDownloadedFile(id);if(uri==null)throw new IOException("Update URI missing");Intent install=new Intent(Intent.ACTION_VIEW);install.setDataAndType(uri,"application/vnd.android.package-archive");install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(install);
+        }catch(Exception e){log("APK install refused: "+e.getClass().getSimpleName());new AlertDialog.Builder(this).setTitle("Update not installed").setMessage("Could not verify or open this update. Use the official GitHub release instead.").setPositiveButton("Open releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/nemos-baby/releases")))).setNegativeButton("Close",null).show();}
+    }
+    private void cancelAutoModelJobs(){
+        DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);if(dm==null)return;for(int which=0;which<MODEL_FILES.length;which++){long id=modelJob(which);if(id>=0&&getPreferences(MODE_PRIVATE).getBoolean("auto_model_job_"+modelStorageKey(which),false)){dm.remove(id);saveJob(which,-1);getPreferences(MODE_PRIVATE).edit().remove("auto_model_job_"+modelStorageKey(which)).apply();}}
+    }
+    private void maintainModels(boolean manual){
+        if(closed||busy||modelMaintenance){if(manual&&!closed)Toast.makeText(this,"Finish the current operation first",Toast.LENGTH_SHORT).show();return;}boolean automatic=getPreferences(MODE_PRIVATE).getBoolean("auto_model_updates",false);boolean outstanding=false;for(int which=0;which<MODEL_FILES.length;which++)if(previousModel(which)!=null&&modelJob(which)>=0)outstanding=true;if(!manual&&!automatic&&!outstanding)return;
+        modelMaintenance=true;
+        new Thread(()->{
+            boolean found=false;DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
+            try{if(dm==null)return;for(int which=0;which<MODEL_FILES.length&&!closed;which++){
+                if(currentModel(which)!=null||previousModel(which)==null)continue;found=true;long id=modelJob(which);File target=catalogFile(which);File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);if(dir==null)continue;String stageName=target.getName()+".download";File stage=new File(dir,stageName);
+                if(id>=0){try(android.database.Cursor c=dm.query(new DownloadManager.Query().setFilterById(id))){
+                    if(c==null||!c.moveToFirst()||c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))==DownloadManager.STATUS_FAILED){dm.remove(id);saveJob(which,-1);id=-1;}
+                    else if(c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))==DownloadManager.STATUS_SUCCESSFUL){
+                        // Verify without deleting the installed prior revision. Never replace a running engine.
+                        File incoming=new File(getFilesDir(),target.getName()+".incoming");MessageDigest md=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(stage);FileOutputStream out=new FileOutputStream(incoming)){byte[] buf=new byte[262144];int n;while((n=in.read(buf))!=-1){if(closed||busy)throw new InterruptedIOException("Verification deferred");out.write(buf,0,n);md.update(buf,0,n);}out.getFD().sync();}
+                        if(incoming.length()!=MODEL_SIZES[which]||!MODEL_HASHES[which].equals(hexDigest(md.digest()))){incoming.delete();dm.remove(id);saveJob(which,-1);throw new IOException("Model update checksum failed");}
+                        if(!incoming.renameTo(target))throw new IOException("Cannot commit verified model");rememberModel(which,target);dm.remove(id);saveJob(which,-1);log("Approved model update verified");runOnUiThread(()->{if(!closed)Toast.makeText(this,"Model update ready · active next time you load it",Toast.LENGTH_LONG).show();});continue;
+                    }else continue;
+                }}
+                if(id<0&&(manual||automatic)&&unmeteredNetwork()&&getFilesDir().getUsableSpace()>2*MODEL_SIZES[which]+256*1024*1024L){if(stage.exists()&&!stage.delete())continue;DownloadManager.Request req=new DownloadManager.Request(android.net.Uri.parse(MODEL_URLS[which]+MODEL_FILES[which])).setTitle("Nemo model update · "+MODEL_NAMES[which]).setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,stageName).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setAllowedOverMetered(false).setAllowedOverRoaming(false);long job=dm.enqueue(req);saveJob(which,job);getPreferences(MODE_PRIVATE).edit().putBoolean("auto_model_job_"+modelStorageKey(which),true).apply();}
+            }}catch(Exception e){log("Model update: "+e.getClass().getSimpleName());}finally{boolean any=found;runOnUiThread(()->{modelMaintenance=false;if(manual&&!closed)Toast.makeText(this,any?"Model updates checked · unmetered internet required":"Installed models are current",Toast.LENGTH_LONG).show();});}
+        },"model-update").start();
+    }
+    private void checkUpdate(boolean automatic){
+        if(updateChecking)return;updateChecking=true;if(!automatic)Toast.makeText(this,"Checking GitHub releases…",Toast.LENGTH_SHORT).show();
         new Thread(()->{
             String url=null,version=null;long newest=-1;HttpURLConnection c=null;
             try{
@@ -265,18 +342,29 @@ public final class MainActivity extends Activity {
             }catch(Exception e){log("Update check: "+e.getClass().getSimpleName());}finally{if(c!=null)c.disconnect();}
             String target=url,latest=version;long code=newest;
             runOnUiThread(()->{
-                if(closed)return;AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Nemo's Baby update").setNegativeButton("Close",null);
+                updateChecking=false;if(closed)return;if(automatic){if(target!=null){getPreferences(MODE_PRIVATE).edit().putLong("last_update_check",System.currentTimeMillis()).apply();if(code>installedCode()&&getPreferences(MODE_PRIVATE).getBoolean("auto_app_updates",false))queueAppUpdate(target,latest,code,true);}return;}AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Nemo's Baby update").setNegativeButton("Close",null);
                 if(target==null){dialog.setMessage("Installed: "+versionDisplay()+"\nCould not check the latest release.").setPositiveButton("Releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/nemos-baby/releases"))));}
                 else if(code<=installedCode()){dialog.setMessage("Installed: "+versionDisplay()+"\nLatest: "+latest+"\nYou're up to date.");}
-                else{dialog.setMessage("Installed: "+versionDisplay()+"\nAvailable: "+latest).setPositiveButton("Download",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(target))));}
+                else{dialog.setMessage("Installed: "+versionDisplay()+"\nAvailable: "+latest).setPositiveButton("Download",(d,w)->queueAppUpdate(target,latest,code,false));}
                 dialog.show();
             });
         },"check-update").start();
     }
-    private boolean installedModel(int which){return new File(getFilesDir(),MODEL_FILES[which]).length()==MODEL_SIZES[which];}
-    private boolean directMode(int which){return getPreferences(MODE_PRIVATE).getBoolean("direct_download_"+which,false);}
-    private void setDirectMode(int which,boolean direct){getPreferences(MODE_PRIVATE).edit().putBoolean("direct_download_"+which,direct).apply();}
-    private String modelLabel(int which){return MODEL_NAMES[which]+" · "+String.format(Locale.ROOT,"%.2f GB",MODEL_SIZES[which]/1e9)+" · "+(installedModel(which)?"Installed":modelJob(which)>=0?"Background download":directMode(which)?"Partial / resumable":"Not downloaded");}
+    private File catalogFile(int which){return new File(getFilesDir(),MODEL_HASHES[which].equals(LEGACY_HASHES[which])?LEGACY_FILES[which]:"model-"+which+"-"+MODEL_HASHES[which]+".gguf");}
+    private File currentModel(int which){File f=catalogFile(which);return f.isFile()&&f.length()==MODEL_SIZES[which]?f:null;}
+    private File previousModel(int which){
+        File legacy=new File(getFilesDir(),LEGACY_FILES[which]);File prior=null;
+        if(!legacy.equals(catalogFile(which))&&legacy.isFile()&&legacy.length()==LEGACY_SIZES[which])prior=legacy;
+        String verified=getPreferences(MODE_PRIVATE).getString("verified_model_"+which,"");if(verified.matches("model-"+which+"-[a-f0-9]{64}\\.gguf")){
+            File f=new File(getFilesDir(),verified);long len=getPreferences(MODE_PRIVATE).getLong("verified_size_"+which,-1);if(!f.equals(catalogFile(which))&&f.isFile()&&f.length()==len)prior=f;
+        }return prior;
+    }
+    private void rememberModel(int which,File file){getPreferences(MODE_PRIVATE).edit().putString("verified_model_"+which,file.getName()).putLong("verified_size_"+which,file.length()).apply();}
+    private boolean installedModel(int which){return currentModel(which)!=null||previousModel(which)!=null;}
+    private String modelStorageKey(int which){return MODEL_HASHES[which].equals(LEGACY_HASHES[which])?Integer.toString(which):which+"_"+MODEL_HASHES[which];}
+    private boolean directMode(int which){return getPreferences(MODE_PRIVATE).getBoolean("direct_download_"+modelStorageKey(which),false);}
+    private void setDirectMode(int which,boolean direct){getPreferences(MODE_PRIVATE).edit().putBoolean("direct_download_"+modelStorageKey(which),direct).apply();}
+    private String modelLabel(int which){return MODEL_NAMES[which]+" · "+String.format(Locale.ROOT,"%.2f GB",MODEL_SIZES[which]/1e9)+" · "+(currentModel(which)!=null?"Installed · current":previousModel(which)!=null?(modelJob(which)>=0?"Installed · update downloading":"Installed · update available"):modelJob(which)>=0?"Background download":directMode(which)?"Partial / resumable":"Not downloaded");}
     private void chooseModel(){
         if((busy&&!watchingDownload)||voiceDownloading||listening)return;
         new AlertDialog.Builder(this).setTitle("Choose local model").setSingleChoiceItems(new String[]{modelLabel(0),modelLabel(1)},variant,(d,which)->{
@@ -285,7 +373,7 @@ public final class MainActivity extends Activity {
         }).setNegativeButton("Cancel",null).show();
     }
     private void selectModel(int which){
-        stopEngine();variant=which;getPreferences(MODE_PRIVATE).edit().putInt("variant",variant).apply();
+        stopEngine();directRetryOnResume=false;variant=which;getPreferences(MODE_PRIVATE).edit().putInt("variant",variant).apply();
         modelPicker.setText(MODEL_NAMES[variant]+"  ▾");state("Selected "+MODEL_NAMES[variant]+" · tap to start",BrainView.IDLE);controls();
         if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
     }
@@ -302,7 +390,7 @@ public final class MainActivity extends Activity {
     private void state(String value,int mode){runOnUiThread(()->{if(!closed){status.setText(value);brainMode(mode);}});}
     private void loading(String value,int percent){runOnUiThread(()->{if(!closed){status.setText(value);brainMode(BrainView.LOAD);progress.setVisibility(View.VISIBLE);progress.setIndeterminate(percent<0);if(percent>=0)progress.setProgress(percent);}});}
     private void controls(){runOnUiThread(()->{if(!closed){
-        start.setVisibility(ready?View.GONE:View.VISIBLE);start.setEnabled(!busy);start.setText(busy?"Please wait…":new File(getFilesDir(),MODEL_FILES[variant]).isFile()?"Start model":(modelJob(variant)>=0||directMode(variant))?"Resume download":"Download & start");
+        start.setVisibility(ready?View.GONE:View.VISIBLE);start.setEnabled(!busy);start.setText(busy?"Please wait…":installedModel(variant)?"Start model":(modelJob(variant)>=0||directMode(variant))?"Resume download":"Download & start");
         send.change(generating?"stop":"send",generating?"Stop generation":"Send message");send.setEnabled(generating?!cancelRequested:ready&&!busy);
         reset.setEnabled(!busy);mic.setEnabled(!busy&&!voiceDownloading);modelPicker.setEnabled(!busy||watchingDownload);downloadOptions.setVisibility(watchingDownload?View.VISIBLE:View.GONE);
         resumeModel.setVisibility(!ready&&!busy&&messages.getChildCount()>0?View.VISIBLE:View.GONE);resumeModel.setText(start.getText());
@@ -327,11 +415,11 @@ public final class MainActivity extends Activity {
                 }
                 if(!ready)throw new IOException("Model startup timed out");
                 log("Engine health ready");state("Ready · offline · Q4 · 2 loops",BrainView.IDLE);
-            }catch(Exception e){stopEngine();if(requestedVariant<0){if(downloadCommand==2)state("Download stopped · tap to resume",BrainView.IDLE);else{log("Setup failed: "+e.getClass().getSimpleName()+" "+e.getMessage());state("Setup failed: "+e.getMessage()+" · tap to retry",BrainView.ERROR);}}}
+            }catch(Exception e){stopEngine();if(requestedVariant<0){if(downloadCommand==2){directRetryOnResume=false;state("Download stopped · tap to resume",BrainView.IDLE);}else{log("Setup failed: "+e.getClass().getSimpleName()+" "+e.getMessage());state("Setup failed: "+e.getMessage()+" · tap to retry",BrainView.ERROR);}}}
             finally{runOnUiThread(()->{if(!closed){int next=requestedVariant;requestedVariant=-1;watchingDownload=false;busy=false;downloadCommand=0;controls();if(next>=0)selectModel(next);}});}
         });
     }
-    private String jobKey(int chosen){return "model_download_id_"+chosen;}
+    private String jobKey(int chosen){return "model_download_id_"+modelStorageKey(chosen);}
     private long modelJob(int chosen){return getPreferences(MODE_PRIVATE).getLong(jobKey(chosen),-1);}
     private void saveJob(int chosen,long id){getPreferences(MODE_PRIVATE).edit().putLong(jobKey(chosen),id).commit();}
     private String downloadReason(int reason){
@@ -347,17 +435,18 @@ public final class MainActivity extends Activity {
         }
     }
     private File model(int chosen)throws Exception{
-        String name=MODEL_FILES[chosen];long size=MODEL_SIZES[chosen];File target=new File(getFilesDir(),name);
-        if(target.isFile()&&target.length()==size)return target;
-        if(target.exists()&&!target.delete())throw new IOException("Cannot replace incomplete model");
-        File oldPartial=new File(getFilesDir(),name+".part");
+        String name=MODEL_FILES[chosen];long size=MODEL_SIZES[chosen];File target=catalogFile(chosen);
+        if(currentModel(chosen)!=null){rememberModel(chosen,target);log("Reusing installed model");return target;}File previous=previousModel(chosen);if(previous!=null){log("Reusing previous verified model");return previous;}
+        File recovered=recoverCachedModel(chosen,target);if(recovered!=null)return recovered;
+        File oldPartial=new File(getFilesDir(),target.getName()+".part");
+        if(target.exists()){if(target.length()>0&&target.length()<size&&target.length()>oldPartial.length()){if(oldPartial.exists()&&!oldPartial.delete())throw new IOException("Cannot recover model partial");if(!target.renameTo(oldPartial))throw new IOException("Cannot recover incomplete model");}else if(!target.delete())throw new IOException("Cannot replace incomplete model");}
         // Finish a fully downloaded legacy transfer without another network download.
-        if(oldPartial.length()==size){verifyModel(oldPartial,chosen);if(!oldPartial.renameTo(target))throw new IOException("Cannot save model");setDirectMode(chosen,false);return target;}
+        if(oldPartial.length()==size){verifyModel(oldPartial,chosen);if(!oldPartial.renameTo(target))throw new IOException("Cannot save model");setDirectMode(chosen,false);rememberModel(chosen,target);return target;}
         if(directMode(chosen))return directModel(chosen,target,oldPartial);
         DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
         if(dm==null)throw new IOException("Android background download service unavailable");
         File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);if(dir==null)throw new IOException("Download storage unavailable");
-        String stageName=name+".download";File stage=new File(dir,stageName);
+        String stageName=target.getName()+".download";File stage=new File(dir,stageName);
         long id=modelJob(chosen);
         if(id>=0){try(android.database.Cursor c=dm.query(new DownloadManager.Query().setFilterById(id))){if(c==null||!c.moveToFirst()){saveJob(chosen,-1);id=-1;}}}
         if(id<0){
@@ -374,7 +463,7 @@ public final class MainActivity extends Activity {
         int lastStatus=-1,lastPct=-1;long started=SystemClock.elapsedRealtime(),lastProgress=started,previousBytes=-1;
         while(!closed){
             if(requestedVariant>=0||downloadCommand==2)throw new InterruptedIOException("Stopped observing download");
-            if(downloadCommand==1){dm.remove(id);saveJob(chosen,-1);setDirectMode(chosen,true);downloadCommand=0;log("Switching to direct model download");return directModel(chosen,target,oldPartial);}
+            if(downloadCommand==1){File recoveredAgain=recoverCachedModel(chosen,target);if(recoveredAgain!=null)return recoveredAgain;preserveStagePartial(stage,oldPartial,size);dm.remove(id);saveJob(chosen,-1);setDirectMode(chosen,true);downloadCommand=0;log("Switching to direct model download");return directModel(chosen,target,oldPartial);}
             try(android.database.Cursor c=dm.query(new DownloadManager.Query().setFilterById(id))){
                 if(c==null||!c.moveToFirst()){saveJob(chosen,-1);throw new IOException("Background download no longer exists; tap to restart");}
                 int state=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
@@ -401,11 +490,32 @@ public final class MainActivity extends Activity {
         }
         if(incoming.length()!=size||!MODEL_HASHES[chosen].equals(hexDigest(md.digest()))){incoming.delete();dm.remove(id);saveJob(chosen,-1);throw new IOException("Model checksum failed; retry download");}
         if(!incoming.renameTo(target))throw new IOException("Cannot save verified model");
-        dm.remove(id);saveJob(chosen,-1);oldPartial.delete();log("Background model verified and ready");return target;
+        dm.remove(id);saveJob(chosen,-1);oldPartial.delete();rememberModel(chosen,target);log("Background model verified and ready");return target;
+    }
+    private File recoverCachedModel(int chosen,File target)throws Exception{
+        long size=MODEL_SIZES[chosen];File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);ArrayList<File> candidates=new ArrayList<>();candidates.add(new File(getFilesDir(),target.getName()+".incoming"));candidates.add(new File(getFilesDir(),target.getName()+".part"));if(dir!=null)candidates.add(new File(dir,target.getName()+".download"));
+        for(File f:candidates){if(!f.isFile()||f.length()!=size)continue;loading("Checking cached model before download…",100);MessageDigest md=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(f)){byte[] buf=new byte[262144];int n;while((n=in.read(buf))!=-1){if(closed||downloadCommand==2||requestedVariant>=0)throw new InterruptedIOException("Cached model retained");md.update(buf,0,n);}}
+            if(!MODEL_HASHES[chosen].equals(hexDigest(md.digest()))){log("Cached model checksum mismatch");continue;}
+            if(!f.renameTo(target)){File incoming=new File(getFilesDir(),target.getName()+".recover");try(InputStream in=new FileInputStream(f);FileOutputStream out=new FileOutputStream(incoming)){byte[] buf=new byte[262144];int n;while((n=in.read(buf))!=-1){if(closed||downloadCommand==2||requestedVariant>=0)throw new InterruptedIOException("Cached model retained");out.write(buf,0,n);}out.getFD().sync();}if(!incoming.renameTo(target))throw new IOException("Unable to recover cached model");}
+            rememberModel(chosen,target);long id=modelJob(chosen);if(id>=0){DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);if(dm!=null)dm.remove(id);saveJob(chosen,-1);}setDirectMode(chosen,false);log("Recovered verified cached model");return target;
+        }return null;
+    }
+    private void preserveStagePartial(File stage,File part,long size)throws IOException{
+        long available=Math.min(stage.length(),size);if(available<=part.length()||available<=0)return;File temp=new File(getFilesDir(),part.getName()+".recover");try(InputStream in=new FileInputStream(stage);FileOutputStream out=new FileOutputStream(temp)){byte[] buf=new byte[262144];long left=available;while(left>0){if(closed||downloadCommand==2||requestedVariant>=0)throw new InterruptedIOException("Background download retained");int n=in.read(buf,0,(int)Math.min(left,buf.length));if(n<0)break;out.write(buf,0,n);left-=n;}out.getFD().sync();}
+        if(temp.length()>part.length()){if(!temp.renameTo(part))throw new IOException("Cannot retain partial model");}else temp.delete();
     }
     private File directModel(int chosen,File target,File part)throws Exception{
+        directRetryOnResume=false;for(int attempt=0;;attempt++){try{File f=directModelOnce(chosen,target,part);directRetryOnResume=false;return f;}
+            catch(IOException e){if(closed||requestedVariant>=0||downloadCommand==2||e instanceof InterruptedIOException&&!(e instanceof java.net.SocketTimeoutException))throw e;
+                if(!(e instanceof java.net.SocketException||e instanceof java.net.SocketTimeoutException||e instanceof java.net.UnknownHostException||e instanceof java.io.EOFException))throw e;
+                directRetryOnResume=true;log("Direct download interrupted; retry="+(attempt+1)+" bytes="+part.length());if(attempt>=4)throw new IOException("Connection interrupted; partial download saved · resume on return",e);
+                long delay=2000L<<attempt;loading("Connection interrupted · resuming in "+(delay/1000)+"s · "+String.format(Locale.ROOT,"%.2f GB saved",part.length()/1e9),(int)(part.length()*100/MODEL_SIZES[chosen]));long end=SystemClock.elapsedRealtime()+delay;while(SystemClock.elapsedRealtime()<end){if(closed||requestedVariant>=0||downloadCommand==2)throw new InterruptedIOException("Partial model retained");Thread.sleep(250);}
+            }
+        }
+    }
+    private File directModelOnce(int chosen,File target,File part)throws Exception{
         long size=MODEL_SIZES[chosen];if(part.length()>size&&!part.delete())throw new IOException("Cannot reset partial download");
-        long offset=part.length();if(getFilesDir().getUsableSpace()<size-offset+128*1024*1024L)throw new IOException("Not enough storage for model");
+        long offset=part.length();if(offset==size){verifyModel(part,chosen);if(!part.renameTo(target))throw new IOException("Cannot install verified model");setDirectMode(chosen,false);rememberModel(chosen,target);return target;}if(getFilesDir().getUsableSpace()<size-offset+128*1024*1024L)throw new IOException("Not enough storage for model");
         downloadBytes=offset;HttpURLConnection c=null;long started=SystemClock.elapsedRealtime();
         try{
             loading("Connecting to model host · "+duration(0),-1);
@@ -419,9 +529,9 @@ public final class MainActivity extends Activity {
                 out.getFD().sync();
             }
         }finally{if(c!=null)c.disconnect();}
-        if(part.length()!=size)throw new IOException("Download incomplete; tap to resume");
+        if(part.length()!=size)throw new java.io.EOFException("Download incomplete; partial retained");
         if(requestedVariant>=0||downloadCommand==2||closed)throw new InterruptedIOException("Partial model retained");
-        verifyModel(part,chosen);if(!part.renameTo(target))throw new IOException("Cannot install verified model");setDirectMode(chosen,false);log("Direct model verified and ready");return target;
+        verifyModel(part,chosen);if(!part.renameTo(target))throw new IOException("Cannot install verified model");setDirectMode(chosen,false);rememberModel(chosen,target);log("Direct model verified and ready");return target;
     }
     private String hexDigest(byte[] bytes){StringBuilder h=new StringBuilder();for(byte b:bytes)h.append(String.format(Locale.ROOT,"%02x",b&255));return h.toString();}
     private void verifyModel(File file,int chosen)throws Exception{
@@ -569,6 +679,7 @@ public final class MainActivity extends Activity {
         ScrollView list=new ScrollView(this);left.addView(list,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=new LinearLayout(this);items.setOrientation(1);list.addView(items);ArrayList<JSONObject> ordered=new ArrayList<>();for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&(c==currentChat||c.optJSONArray("messages")!=null&&c.optJSONArray("messages").length()>0))ordered.add(c);}ordered.sort((a,b)->Long.compare(b.optLong("updated"),a.optLong("updated")));
         for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);items.addView(row,p);row.setOnClickListener(v->{if(!busy){saveChats();closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
         Button settings=button("Model settings",EDGE,TEXT);left.addView(settings,new LinearLayout.LayoutParams(-1,dp(48)));settings.setOnClickListener(v->{closeDrawer();showModelSettings();});
+        Button updates=button("Updates",EDGE,TEXT);left.addView(updates,new LinearLayout.LayoutParams(-1,dp(48)));updates.setOnClickListener(v->{closeDrawer();showUpdateSettings();});
         Button report=button("Report bug",EDGE,TEXT);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(48));rp.topMargin=dp(6);left.addView(report,rp);report.setOnClickListener(v->{closeDrawer();showBugReport();});
     }
     private void showModelSettings(){
@@ -577,7 +688,8 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Model settings").setView(form).setNegativeButton("Cancel",null).setNeutralButton("Reset defaults",(d,w)->prefs.edit().remove("prompt_"+model).remove("temp_"+model).remove("thinking_"+model).apply()).setPositiveButton("Save",(d,w)->{float t=1f;try{t=Math.max(0f,Math.min(2f,Float.parseFloat(temp.getText().toString())));}catch(Exception ignored){}prefs.edit().putString("prompt_"+model,prompt.getText().toString()).putFloat("temp_"+model,t).putBoolean("thinking_"+model,think.isChecked()).apply();}).show();
     }
     @Override public void onBackPressed(){if(drawer!=null)closeDrawer();else super.onBackPressed();}
-    @Override protected void onPause(){saveChats();super.onPause();}
+    @Override protected void onResume(){super.onResume();foreground=true;ui.postDelayed(()->{if(!closed&&foreground){if(directRetryOnResume&&!busy&&!ready&&directMode(variant)){directRetryOnResume=false;boot();}pollAppUpdate(false);checkAutomaticUpdates();maintainModels(false);}},1500);}
+    @Override protected void onPause(){foreground=false;saveChats();super.onPause();}
     private Intent speechIntent(){
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-US");i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);return i;
