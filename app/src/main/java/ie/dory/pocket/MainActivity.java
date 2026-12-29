@@ -1,231 +1,319 @@
 package ie.dory.pocket;
 
 import android.Manifest;
-import android.app.Activity;
-import android.content.Intent;
+import android.app.*;
+import android.content.*;
 import android.content.pm.PackageManager;
-import android.os.Bundle;
-import android.os.SystemClock;
-import android.graphics.Color;
-import android.graphics.Typeface;
+import android.content.res.ColorStateList;
+import android.os.*;
+import android.graphics.*;
+import android.graphics.drawable.*;
 import android.speech.*;
+import android.text.*;
+import android.text.style.StyleSpan;
 import android.view.*;
+import android.view.inputmethod.*;
 import android.widget.*;
 import org.json.*;
 import java.io.*;
 import java.net.*;
 import java.security.*;
+import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.regex.*;
 
 public final class MainActivity extends Activity {
-    private static final String MODEL = "Nemotron-Labs-Dory2.0-4B-Q4_K_M.gguf";
-    private static final String URL_MODEL = "https://huggingface.co/netprojects/Nemotron-Labs-Dory2.0-4B-GGUF/resolve/5f4c3ff3cbfacf3e965e1728b6901357b083245f/" + MODEL;
-    private static final String SHA256 = "8213078d65d599a17607644bca1a70f336d62f21f4a09152c0ccb309f787229c";
-    private static final long MODEL_SIZE = 2776273856L;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final List<JSONObject> history = new ArrayList<>();
-    private final String key = UUID.randomUUID().toString();
+    private static final String[] MODEL_NAMES={"Original Dory 2.0","Abliterated Dory 2.0"};
+    private static final String[] MODEL_FILES={"Nemotron-Labs-Dory2.0-4B-Q4_K_M.gguf","NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-Q4_K_M.gguf"};
+    private static final String[] MODEL_URLS={
+        "https://huggingface.co/netprojects/Nemotron-Labs-Dory2.0-4B-GGUF/resolve/5f4c3ff3cbfacf3e965e1728b6901357b083245f/",
+        "https://huggingface.co/javiermtinez/NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-GGUF/resolve/fbc996281c0a52aa97324f6904eefc15e14827fb/"};
+    private static final String[] MODEL_HASHES={"8213078d65d599a17607644bca1a70f336d62f21f4a09152c0ccb309f787229c","db5385bfb08b0341a4fa6017387dad723045fb3a8e636f030cbdcf5315d14462"};
+    private static final long[] MODEL_SIZES={2776273856L,2693928128L};
+    private static final int BG=0xff0a101d,PANEL=0xff151f30,EDGE=0xff29374b,TEXT=0xffe6edf7,MUTED=0xff91a3bd,ACCENT=0xff65e6cf;
+    private static final long LIMIT_MS=90000;
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final List<JSONObject> history=new ArrayList<>();
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private final String key=UUID.randomUUID().toString();
     private volatile Process engine;
     private volatile HttpURLConnection active;
-    private volatile boolean closed, ready, busy;
-    private int port;
-    private TextView status;
-    private LinearLayout messages;
+    private volatile boolean closed,ready,busy,generating,cancelRequested,firstText;
+    private volatile long requestStarted;
+    private String cancellation="Stopped";
+    private int port,variant;
+    private TextView status,modelPicker,heroTitle;
+    private LinearLayout messages,hero;
     private ScrollView scroll;
     private EditText input;
-    private Button start, send, mic, reset;
+    private Button start,reset;
+    private IconButton send,mic,share;
+    private BrainView brain,heroBrain;
+    private ProgressBar progress;
     private SpeechRecognizer speech;
-    private int dp(int x) { return Math.round(x * getResources().getDisplayMetrics().density); }
-    private TextView text(String value, int size, int color) {
-        TextView t = new TextView(this); t.setText(value); t.setTextSize(size); t.setTextColor(color); return t;
+    private Bubble pending;
+    private boolean voiceDownloading;
+    private final Runnable ticker=new Runnable(){public void run(){
+        if(closed)return;
+        if(generating){
+            long elapsed=SystemClock.elapsedRealtime()-requestStarted;
+            if(!cancelRequested){
+                String phase=firstText?"Responding":"Thinking";
+                status.setText(phase+" · "+duration(elapsed));
+                if(pending!=null)pending.meta.setText(pending.started+"  ·  "+phase+" "+duration(elapsed));
+                if(elapsed>=LIMIT_MS)cancelGeneration("Timed out after 90s");
+            }
+        }
+        ui.postDelayed(this,250);
+    }};
+    private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
+    private static String now(){return new SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date());}
+    private static String duration(long ms){return String.format(Locale.ROOT,"%02d:%02d",(ms/1000)/60,(ms/1000)%60);}
+    private static String seconds(long ms){return String.format(Locale.ROOT,"%.1fs",ms/1000.0);}
+    private TextView text(String value,int size,int color){
+        TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);return t;
     }
-    private Button button(String name) { Button b = new Button(this); b.setText(name); b.setAllCaps(false); return b; }
-    @Override public void onCreate(Bundle state) {
-        super.onCreate(state);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xff101619);
-        root.setPadding(dp(16),dp(12),dp(16),dp(12));
-        root.setOnApplyWindowInsetsListener((v,i)-> {
-            android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
-            v.setPadding(dp(16)+a.left,dp(12)+a.top,dp(16)+a.right,dp(12)+a.bottom); return i;
-        });
-        TextView title = text("Nemo's Baby", 26, 0xffe6f4f2); title.setTypeface(null, Typeface.BOLD);
-        root.addView(title);
-        status = text("Dory 2.0 · local on-device AI", 14, 0xff96c2ba); root.addView(status);
-        LinearLayout toolbar = new LinearLayout(this);
-        start = button("Download & start"); reset = button("New chat");
-        toolbar.addView(start, new LinearLayout.LayoutParams(0,-2,1)); toolbar.addView(reset);
-        root.addView(toolbar);
-        scroll = new ScrollView(this); messages = new LinearLayout(this); messages.setOrientation(1);
-        scroll.addView(messages); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.BOTTOM);
-        input = new EditText(this); input.setHint("Ask Dory anything"); input.setTextColor(Color.WHITE);
-        input.setHintTextColor(0xff9caab0); input.setMaxLines(5); input.setTextSize(17);
-        row.addView(input,new LinearLayout.LayoutParams(0,-2,1));
-        mic = button("Mic"); send = button("Send");
-        row.addView(mic); row.addView(send); root.addView(row);
-        setContentView(root);
-        start.setOnClickListener(v -> boot());
-        reset.setOnClickListener(v -> { if (!busy) { history.clear(); messages.removeAllViews(); } });
-        send.setOnClickListener(v -> ask());
-        mic.setOnClickListener(v -> dictate());
-        send.setEnabled(false); reset.setEnabled(false);
-        if(new File(getFilesDir(), MODEL).isFile()) boot();
+    private GradientDrawable shape(int color,int radius,int border){
+        GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));if(border!=0)g.setStroke(dp(1),border);return g;
     }
-    private void state(String value) { runOnUiThread(() -> { if (!closed) status.setText(value); }); }
-    private void controls() {
-        runOnUiThread(() -> { if (!closed) {
-            start.setEnabled(!busy && !ready); send.setEnabled(ready && !busy);
-            reset.setEnabled(ready && !busy);
-        }});
+    private RippleDrawable surface(int color,int radius,int border){
+        return new RippleDrawable(ColorStateList.valueOf(0x33ffffff),shape(color,radius,border),shape(Color.WHITE,radius,0));
     }
-    private void boot() {
-        if (busy || ready) return;
-        busy = true; controls();
+    private Button button(String name,int color,int fg){
+        Button b=new Button(this);b.setText(name);b.setAllCaps(false);b.setTextColor(fg);b.setTextSize(13);
+        b.setMinHeight(0);b.setMinimumHeight(0);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(13),0,dp(13),0);
+        b.setBackground(surface(color,18,0));return b;
+    }
+    private final class IconButton extends View {
+        String icon; final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        IconButton(String icon,String label,boolean primary){super(MainActivity.this);this.icon=icon;setContentDescription(label);setFocusable(true);setClickable(true);setBackground(surface(primary?ACCENT:PANEL,22,primary?0:EDGE));}
+        void change(String icon,String label){this.icon=icon;setContentDescription(label);invalidate();}
+        @Override public void setEnabled(boolean enabled){super.setEnabled(enabled);setAlpha(enabled?1f:.38f);}
+        @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);canvas.save();canvas.translate(getWidth()/2f,getHeight()/2f);
+            float s=dp(1);canvas.scale(s,s);paint.setColor(icon.equals("send")||icon.equals("stop")?BG:TEXT);
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.9f);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
+            if(icon.equals("mic")){canvas.drawRoundRect(-3.6f,-10,3.6f,3,4,4,paint);canvas.drawArc(-7,-5,7,9,0,180,false,paint);canvas.drawLine(0,9,0,12,paint);canvas.drawLine(-4,12,4,12,paint);}
+            else if(icon.equals("send")){canvas.drawLine(0,9,0,-9,paint);canvas.drawLine(0,-9,-7,-2,paint);canvas.drawLine(0,-9,7,-2,paint);}
+            else if(icon.equals("stop")){paint.setStyle(Paint.Style.FILL);canvas.drawRoundRect(-6,-6,6,6,2,2,paint);}
+            else{canvas.drawLine(-6,0,6,-7,paint);canvas.drawLine(-6,0,6,7,paint);paint.setStyle(Paint.Style.FILL);canvas.drawCircle(-7,0,3,paint);canvas.drawCircle(7,-7,3,paint);canvas.drawCircle(7,7,3,paint);}
+            canvas.restore();
+        }
+    }
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state); variant=getPreferences(MODE_PRIVATE).getInt("variant",0);if(variant<0||variant>=MODEL_FILES.length)variant=0;
+        getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().setNavigationBarContrastEnforced(false);
+        getWindow().getDecorView().setSystemUiVisibility(0);
+        LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BG);
+        root.setPadding(dp(16),dp(10),dp(16),dp(10));
+        root.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.ime());
+            v.setPadding(dp(16)+a.left,dp(10)+a.top,dp(16)+a.right,dp(10)+a.bottom);return i;});
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
+        brain=new BrainView(this);header.addView(brain,new LinearLayout.LayoutParams(dp(54),dp(54)));
+        LinearLayout headText=new LinearLayout(this);headText.setOrientation(1);headText.setPadding(dp(7),0,0,0);
+        TextView title=text("Nemo's Baby",21,TEXT);title.setTypeface(null,Typeface.BOLD);headText.addView(title);
+        modelPicker=text(MODEL_NAMES[variant]+"  ▾",12,MUTED);modelPicker.setContentDescription("Select Dory model");modelPicker.setOnClickListener(v->chooseModel());headText.addView(modelPicker);
+        header.addView(headText,new LinearLayout.LayoutParams(0,-2,1));
+        share=new IconButton("share","Share download link",false);header.addView(share,new LinearLayout.LayoutParams(dp(42),dp(42)));
+        reset=button("New",PANEL,TEXT);reset.setContentDescription("New chat");LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-2,dp(42));rp.leftMargin=dp(6);header.addView(reset,rp);root.addView(header);
+        status=text("Dory · on-device",13,ACCENT);status.setPadding(dp(4),dp(6),dp(4),dp(8));root.addView(status);status.setOnClickListener(v->{if(!busy&&!ready)boot();});
+        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        progress.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));progress.setMax(100);progress.setVisibility(View.GONE);
+        root.addView(progress,new LinearLayout.LayoutParams(-1,dp(4)));
+        LinearLayout body=new LinearLayout(this);body.setOrientation(1);body.setGravity(Gravity.CENTER);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        hero=new LinearLayout(this);hero.setOrientation(1);hero.setGravity(Gravity.CENTER);heroBrain=new BrainView(this);
+        hero.addView(heroBrain,new LinearLayout.LayoutParams(-1,dp(245)));
+        heroTitle=text("What’s on your mind?",24,TEXT);heroTitle.setGravity(Gravity.CENTER);heroTitle.setTypeface(null,Typeface.BOLD);hero.addView(heroTitle);
+        TextView subtitle=text("Your conversations stay on this phone.",13,MUTED);subtitle.setGravity(Gravity.CENTER);subtitle.setPadding(0,dp(8),0,dp(14));hero.addView(subtitle);
+        start=button("Download & start",ACCENT,BG);hero.addView(start,new LinearLayout.LayoutParams(dp(220),dp(48)));
+        body.addView(hero,new LinearLayout.LayoutParams(-1,-2));
+        scroll=new ScrollView(this);scroll.setVisibility(View.GONE);scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setPadding(0,dp(8),0,dp(8));messages=new LinearLayout(this);messages.setOrientation(1);scroll.addView(messages);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout composer=new LinearLayout(this);composer.setGravity(Gravity.CENTER_VERTICAL);composer.setBackground(shape(PANEL,27,EDGE));composer.setPadding(dp(13),dp(6),dp(6),dp(6));
+        input=new EditText(this);input.setHint("Ask Dory anything");input.setTextColor(TEXT);input.setHintTextColor(MUTED);input.setMaxLines(5);input.setTextSize(16);input.setBackgroundColor(Color.TRANSPARENT);input.setPadding(0,dp(8),dp(4),dp(8));
+        composer.addView(input,new LinearLayout.LayoutParams(0,-2,1));
+        mic=new IconButton("mic","Dictate offline",false);composer.addView(mic,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        send=new IconButton("send","Send message",true);LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(44),dp(44));sp.leftMargin=dp(5);composer.addView(send,sp);root.addView(composer);
+        setContentView(root); root.requestFocus();
+        start.setOnClickListener(v->boot());reset.setOnClickListener(v->{if(!busy){history.clear();messages.removeAllViews();hero.setVisibility(View.VISIBLE);scroll.setVisibility(View.GONE);}});
+        send.setOnClickListener(v->{if(generating)cancelGeneration("Stopped");else ask();});mic.setOnClickListener(v->dictate());
+        share.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Nemo's Baby — offline Android AI\nhttps://github.com/MonsterMunch/nemos-baby/releases");startActivity(Intent.createChooser(i,"Share Nemo's Baby"));});
+        controls();ui.post(ticker);if(new File(getFilesDir(),MODEL_FILES[variant]).isFile())boot();
+    }
+    private void chooseModel(){
+        if(busy||voiceDownloading)return;
+        new AlertDialog.Builder(this).setTitle("Choose local model").setSingleChoiceItems(new String[]{"Original NVIDIA Dory · 2.78 GB","Abliterated (third-party modified) · 2.69 GB"},variant,(d,which)->{
+            d.dismiss();if(which==variant)return;
+            stopEngine();variant=which;getPreferences(MODE_PRIVATE).edit().putInt("variant",variant).apply();
+            modelPicker.setText(MODEL_NAMES[variant]+"  ▾");history.clear();messages.removeAllViews();hero.setVisibility(View.VISIBLE);scroll.setVisibility(View.GONE);
+            state("Selected "+MODEL_NAMES[variant],BrainView.IDLE);controls();
+            if(new File(getFilesDir(),MODEL_FILES[variant]).isFile())boot();
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void brainMode(int mode){brain.mode(mode);heroBrain.mode(mode);}
+    private void state(String value,int mode){runOnUiThread(()->{if(!closed){status.setText(value);brainMode(mode);}});}
+    private void loading(String value,int percent){runOnUiThread(()->{if(!closed){status.setText(value);brainMode(BrainView.LOAD);progress.setVisibility(View.VISIBLE);progress.setIndeterminate(percent<0);if(percent>=0)progress.setProgress(percent);}});}
+    private void controls(){runOnUiThread(()->{if(!closed){
+        start.setVisibility(ready?View.GONE:View.VISIBLE);start.setEnabled(!busy);start.setText(busy?"Please wait…":new File(getFilesDir(),MODEL_FILES[variant]).isFile()?"Start model":"Download & start");
+        send.change(generating?"stop":"send",generating?"Stop generation":"Send message");send.setEnabled(generating?!cancelRequested:ready&&!busy);
+        reset.setEnabled(!busy);mic.setEnabled(!busy&&!voiceDownloading);modelPicker.setEnabled(!busy);
+        if(!busy)progress.setVisibility(View.GONE);
+    }});}
+    private void boot(){
+        if(busy||ready||closed)return;
+        busy=true;controls();loading("Preparing model…",-1); final int chosen=variant;
         worker.execute(()->{
-            try {
-                File file = model();
-                state("Loading Dory · please wait");
-                try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) { port=socket.getLocalPort(); }
-                File bin = new File(getApplicationInfo().nativeLibraryDir,"libdory.so");
-                if (!bin.canExecute()) throw new IOException("Native inference engine missing from APK");
-                ProcessBuilder pb = new ProcessBuilder(bin.getAbsolutePath(),
-                    "-m",file.getAbsolutePath(), "--host","127.0.0.1","--port",String.valueOf(port),
-                    "--api-key",key,"--no-webui","-c","4096","-t","6","-ngl","0","-np","1",
-                    "--jinja","--reasoning","on","--override-kv","dory2.num_loops=int:2");
-                pb.redirectErrorStream(true); pb.redirectOutput(new File(getFilesDir(),"engine.log"));
-                engine=pb.start();
+            try{
+                File file=model(chosen);if(closed)return;loading("Loading Dory into memory…",-1);
+                try(ServerSocket socket=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=socket.getLocalPort();}
+                File bin=new File(getApplicationInfo().nativeLibraryDir,"libdory.so");
+                if(!bin.canExecute())throw new IOException("Native inference engine missing");
+                ProcessBuilder pb=new ProcessBuilder(bin.getAbsolutePath(),"-m",file.getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-c","4096","-t","6","-ngl","0","-np","1","--jinja","--reasoning","off","--override-kv","dory2.num_loops=int:2");
+                pb.redirectErrorStream(true);pb.redirectOutput(new File(getFilesDir(),"engine.log"));engine=pb.start();
                 long end=SystemClock.elapsedRealtime()+180000;
-                while (!closed && SystemClock.elapsedRealtime()<end) {
-                    if (!engine.isAlive()) throw new IOException("Engine exited. See engine.log in app files.");
-                    try {
-                        HttpURLConnection c=local("/health"); c.setReadTimeout(1000);
-                        try { if(c.getResponseCode()==200) { ready=true; break; } } finally { c.disconnect(); }
-                    } catch(IOException ignored) {}
+                while(!closed&&SystemClock.elapsedRealtime()<end){
+                    if(!engine.isAlive())throw new IOException("Engine exited");
+                    try{HttpURLConnection c=local("/health");c.setReadTimeout(1000);try{if(c.getResponseCode()==200){ready=true;break;}}finally{c.disconnect();}}catch(IOException ignored){}
                     Thread.sleep(800);
                 }
-                if (!ready) throw new IOException("Model startup timed out");
-                state("Ready · offline · Q4 · 2 loops");
-            } catch(Exception e) { stopEngine(); state("Setup failed: "+e.getMessage()); }
-            finally { busy=false; controls(); }
+                if(!ready)throw new IOException("Model startup timed out");
+                state("Ready · offline · Q4 · 2 loops",BrainView.IDLE);
+            }catch(Exception e){stopEngine();state("Setup failed: "+e.getMessage()+" · tap to retry",BrainView.ERROR);}
+            finally{busy=false;controls();}
         });
     }
-    private File model() throws Exception {
-        File target=new File(getFilesDir(),MODEL);
-        if(target.isFile() && target.length()==MODEL_SIZE) return target;
-        if(target.exists()) target.delete();
-        File partial=new File(getFilesDir(),MODEL+".part");
-        long offset=partial.length();
-        if(offset>MODEL_SIZE) { partial.delete(); offset=0; }
-        if(getFilesDir().getUsableSpace()<MODEL_SIZE-offset+256*1024*1024L) throw new IOException("Free at least 3 GB of storage");
-        if(offset<MODEL_SIZE) {
-            HttpURLConnection c=(HttpURLConnection)new URL(URL_MODEL).openConnection();
-            c.setConnectTimeout(20000); c.setReadTimeout(45000);
-            if(offset>0)c.setRequestProperty("Range","bytes="+offset+"-");
-            active=c;
-            try {
-                int code=c.getResponseCode();
-                if(code==200) offset=0;
-                else if(code!=206 || !String.valueOf(c.getHeaderField("Content-Range")).startsWith("bytes "+offset+"-"))
-                    throw new IOException("Download HTTP "+code);
-                try(InputStream in=c.getInputStream(); OutputStream out=new FileOutputStream(partial,offset>0)) {
-                    byte[] buf=new byte[262144]; int n; long done=offset, last=0;
-                    while((n=in.read(buf))!=-1) {
-                        if(closed) throw new InterruptedIOException("Cancelled");
-                        out.write(buf,0,n); done+=n;
-                        if(done>MODEL_SIZE)throw new IOException("Unexpected model size");
-                        if(SystemClock.elapsedRealtime()-last>800){
-                            last=SystemClock.elapsedRealtime();
-                            state("Downloading model · "+(done*100/MODEL_SIZE)+"%");
-                        }
+    private File model(int chosen)throws Exception{
+        String name=MODEL_FILES[chosen];long size=MODEL_SIZES[chosen];File target=new File(getFilesDir(),name);
+        if(target.isFile()&&target.length()==size)return target;
+        if(target.exists())target.delete();File partial=new File(getFilesDir(),name+".part");long offset=partial.length();
+        if(offset>size){partial.delete();offset=0;}
+        if(getFilesDir().getUsableSpace()<size-offset+256*1024*1024L)throw new IOException("Free at least 3 GB of storage");
+        if(offset<size){
+            HttpURLConnection c=(HttpURLConnection)new URL(MODEL_URLS[chosen]+name).openConnection();c.setConnectTimeout(20000);c.setReadTimeout(45000);
+            if(offset>0)c.setRequestProperty("Range","bytes="+offset+"-");active=c;
+            try{
+                int code=c.getResponseCode();if(code==200)offset=0;
+                else if(code!=206||!String.valueOf(c.getHeaderField("Content-Range")).startsWith("bytes "+offset+"-"))throw new IOException("Download HTTP "+code);
+                try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(partial,offset>0)){
+                    byte[] buf=new byte[262144];int n;long done=offset,last=0;
+                    while((n=in.read(buf))!=-1){if(closed)throw new InterruptedIOException("Cancelled");out.write(buf,0,n);done+=n;
+                        if(done>size)throw new IOException("Unexpected model size");
+                        if(SystemClock.elapsedRealtime()-last>500){last=SystemClock.elapsedRealtime();int pct=(int)(done*100/size);loading("Downloading model · "+pct+"%",pct);}
                     }
                 }
-            } finally { c.disconnect(); active=null; }
+            }finally{c.disconnect();active=null;}
         }
-        if(partial.length()!=MODEL_SIZE)throw new IOException("Download incomplete; tap to resume");
-        state("Verifying model checksum");
-        MessageDigest md=MessageDigest.getInstance("SHA-256");
-        try(InputStream in=new FileInputStream(partial)) { byte[] b=new byte[262144]; int n; while((n=in.read(b))!=-1){if(closed)throw new InterruptedIOException();md.update(b,0,n);} }
-        StringBuilder hash=new StringBuilder(); for(byte b:md.digest())hash.append(String.format(Locale.ROOT,"%02x",b&255));
-        if(!SHA256.equals(hash.toString())){partial.delete();throw new IOException("Model checksum failed; retry download");}
-        if(!partial.renameTo(target))throw new IOException("Cannot save model");
-        return target;
+        if(partial.length()!=size)throw new IOException("Download incomplete; tap to resume");
+        loading("Verifying model checksum…",-1);MessageDigest md=MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new FileInputStream(partial)){byte[] b=new byte[262144];int n;while((n=in.read(b))!=-1){if(closed)throw new InterruptedIOException();md.update(b,0,n);}}
+        StringBuilder hash=new StringBuilder();for(byte b:md.digest())hash.append(String.format(Locale.ROOT,"%02x",b&255));
+        if(!MODEL_HASHES[chosen].equals(hash.toString())){partial.delete();throw new IOException("Model checksum failed; retry download");}
+        if(!partial.renameTo(target))throw new IOException("Cannot save model");return target;
     }
-    private HttpURLConnection local(String path) throws IOException {
+    private HttpURLConnection local(String path)throws IOException{
         HttpURLConnection c=(HttpURLConnection)new URL("http://127.0.0.1:"+port+path).openConnection();
-        c.setRequestProperty("Authorization","Bearer "+key); c.setConnectTimeout(5000); c.setReadTimeout(180000); return c;
+        c.setRequestProperty("Authorization","Bearer "+key);c.setConnectTimeout(5000);c.setReadTimeout(95000);return c;
     }
-    private TextView bubble(String who,String value) {
-        TextView t=text(who+"\n"+value,17,0xffe6f4f2);
-        t.setTextIsSelectable(true); t.setPadding(dp(12),dp(12),dp(12),dp(12));
-        t.setBackgroundColor(who.equals("You")?0xff253b40:0xff1a2529);
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2); p.bottomMargin=dp(10);
-        messages.addView(t,p); scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN)); return t;
+    private static final class Bubble{
+        TextView body,meta;String started;
+        Bubble(TextView body,TextView meta,String started){this.body=body;this.meta=meta;this.started=started;}
     }
-    private JSONObject message(String role,String value)throws JSONException { return new JSONObject().put("role",role).put("content",value); }
-    private void ask() {
-        String q=input.getText().toString().trim(); if(q.isEmpty()||!ready||busy)return;
-        busy=true; controls(); input.setText(""); bubble("You",q); TextView result=bubble("Dory","");
+    private CharSequence format(String raw){
+        SpannableStringBuilder out=new SpannableStringBuilder();Matcher m=Pattern.compile("\\*\\*([^*]+)\\*\\*").matcher(raw);int from=0;
+        while(m.find()){out.append(raw.substring(from,m.start()));int start=out.length();out.append(m.group(1));out.setSpan(new StyleSpan(Typeface.BOLD),start,out.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);from=m.end();}
+        out.append(raw.substring(from));return out;
+    }
+    private Bubble bubble(boolean user,String value){
+        hero.setVisibility(View.GONE);scroll.setVisibility(View.VISIBLE);
+        LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(14),dp(10),dp(14),dp(10));
+        if(user)card.setBackground(shape(0xff213746,20,0));else card.setBackground(shape(0xff101a2b,20,0xff1a2b43));
+        String timestamp=now();TextView meta=text((user?"You":"Dory")+" · "+timestamp,11,MUTED);card.addView(meta);
+        TextView body=text("",16,TEXT);body.setLineSpacing(dp(2),1);body.setTextIsSelectable(true);body.setText(format(value));body.setPadding(0,dp(5),0,0);card.addView(body);
+        LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);cp.gravity=user?Gravity.END:Gravity.START;cp.bottomMargin=dp(12);
+        if(user)cp.leftMargin=dp(40);else cp.rightMargin=dp(22);messages.addView(card,cp);
+        scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));return new Bubble(body,meta,timestamp);
+    }
+    private JSONObject message(String role,String value)throws JSONException{return new JSONObject().put("role",role).put("content",value);}
+    private void cancelGeneration(String why){
+        if(!generating||cancelRequested)return;cancelRequested=true;cancellation=why;state(why+" · reconnecting…",BrainView.LOAD);controls();
+        // Killing only the app-owned local child ensures cancellation even if HTTP is blocked.
+        Process p=engine;if(p!=null)p.destroyForcibly();
+        HttpURLConnection c=active;if(c!=null)new Thread(c::disconnect,"cancel-http").start();
+    }
+    private void ask(){
+        String q=input.getText().toString().trim();if(q.isEmpty()||!ready||busy)return;
+        busy=true;generating=true;firstText=false;cancelRequested=false;requestStarted=SystemClock.elapsedRealtime();controls();
+        input.setText("");((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(input.getWindowToken(),0);
+        bubble(true,q);Bubble result=bubble(false,"Thinking…");pending=result;state("Thinking · 00:00",BrainView.THINK);
         worker.execute(()->{
-            StringBuilder answer=new StringBuilder(); HttpURLConnection c=null;
-            long time=SystemClock.elapsedRealtime();
-            try {
-                JSONArray context=new JSONArray();
-                for(int i=Math.max(0,history.size()-8);i<history.size();i++)context.put(history.get(i));
-                context.put(message("user",q));
-                JSONObject body=new JSONObject().put("model","dory").put("messages",context)
-                    .put("stream",true).put("max_tokens",1024).put("temperature",1.0).put("top_p",0.95);
-                c=local("/v1/chat/completions"); active=c; c.setRequestMethod("POST");c.setDoOutput(true);
-                c.setRequestProperty("Content-Type","application/json");
+            StringBuilder answer=new StringBuilder();HttpURLConnection c=null;long firstAt=0;boolean complete=false;
+            try{
+                JSONArray context=new JSONArray();context.put(message("system","Answer directly and concisely. If the question is ambiguous or has a false premise, explain briefly."));
+                for(int i=Math.max(0,history.size()-8);i<history.size();i++)context.put(history.get(i));context.put(message("user",q));
+                JSONObject body=new JSONObject().put("model","dory").put("messages",context).put("stream",true).put("max_tokens",384).put("temperature",0.7).put("top_p",0.95);
+                c=local("/v1/chat/completions");active=c;c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");
                 try(OutputStream out=c.getOutputStream()){out.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));}
                 if(c.getResponseCode()!=200)throw new IOException("Inference HTTP "+c.getResponseCode());
-                state("Dory is thinking…");
                 try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),java.nio.charset.StandardCharsets.UTF_8))){
-                    String line;
-                    while((line=r.readLine())!=null && !closed) {
-                        if(!line.startsWith("data:"))continue;
-                        String data=line.substring(5).trim(); if(data.equals("[DONE]"))break;
-                        JSONArray choices=new JSONObject(data).optJSONArray("choices");
-                        if(choices==null||choices.length()==0)continue;
-                        JSONObject delta=choices.getJSONObject(0).optJSONObject("delta");
-                        if(delta==null)continue;
-                        String part=delta.isNull("content")?"":delta.optString("content","");
+                    String line;while((line=r.readLine())!=null&&!closed&&!cancelRequested){
+                        if(!line.startsWith("data:"))continue;String data=line.substring(5).trim();if(data.equals("[DONE]")){complete=true;break;}
+                        JSONArray choices=new JSONObject(data).optJSONArray("choices");if(choices==null||choices.length()==0)continue;
+                        JSONObject choice=choices.getJSONObject(0);if(!choice.isNull("finish_reason"))complete=true;
+                        JSONObject delta=choice.optJSONObject("delta");if(delta==null)continue;String part=delta.isNull("content")?"":delta.optString("content","");
                         if(!part.isEmpty()){
-                            answer.append(part); String current=answer.toString();
-                            runOnUiThread(()->{if(!closed){result.setText("Dory\n"+current);scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}});
+                            if(firstAt==0){firstAt=SystemClock.elapsedRealtime();firstText=true;state("Responding…",BrainView.REPLY);}
+                            answer.append(part);String current=answer.toString();runOnUiThread(()->{if(!closed){result.body.setText(format(current));scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}});
                         }
                     }
                 }
-                if(answer.length()==0)throw new IOException("No answer returned; try a shorter question");
+                if(cancelRequested)throw new InterruptedIOException(cancellation);
+                if(answer.length()==0)throw new IOException("No visible answer returned");
+                if(!complete)throw new IOException("Response interrupted");
                 history.add(message("user",q));history.add(message("assistant",answer.toString()));
-                state(String.format(Locale.ROOT,"Ready · %.1f s · offline",(SystemClock.elapsedRealtime()-time)/1000.0));
-            }catch(Exception e){state("Inference failed: "+e.getMessage());runOnUiThread(()->{if(!closed)result.setText("Dory\n"+answer+"\n[Response interrupted]");});}
-            finally{if(c!=null)c.disconnect();active=null;busy=false;controls();}
+                String timing="Dory · "+result.started+" · first "+seconds(firstAt-requestStarted)+" · total "+seconds(SystemClock.elapsedRealtime()-requestStarted);
+                runOnUiThread(()->{if(!closed)result.meta.setText(timing);});state("Ready · offline",BrainView.IDLE);
+            }catch(Exception e){
+                String why=cancelRequested?cancellation:"Response failed: "+e.getMessage();String partial=answer.toString();String timing="Dory · "+result.started+" · "+seconds(SystemClock.elapsedRealtime()-requestStarted);
+                runOnUiThread(()->{if(!closed){result.meta.setText(timing);result.body.setText(format(partial.isEmpty()?why:partial+"\n\n"+why));}});
+                state(why,BrainView.ERROR);
+            }finally{
+                if(c!=null)c.disconnect();active=null;boolean restart=cancelRequested;generating=false;busy=false;
+                if(restart){stopEngine();runOnUiThread(()->{if(!closed){controls();boot();}});}else{Process p=engine;if(p==null||!p.isAlive()){ready=false;}controls();}
+                runOnUiThread(()->pending=null);
+            }
         });
     }
-    private void dictate() {
-        if(!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){state("Offline speech recognition unavailable. Use keyboard dictation or type.");return;}
-        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},10);return;
-        }
-        if(speech!=null)speech.destroy();
-        speech=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+    private Intent speechIntent(){
+        Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-US");i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);return i;
+    }
+    private void downloadVoice(){
+        if(voiceDownloading)return;
+        if(Build.VERSION.SDK_INT<33){state("Offline English pack unavailable. Install English in Android speech settings.",BrainView.ERROR);return;}
+        voiceDownloading=true;controls();state("Downloading offline English speech…",BrainView.LOAD);
+        try{
+            if(Build.VERSION.SDK_INT>=34){speech.triggerModelDownload(speechIntent(),getMainExecutor(),new ModelDownloadListener(){
+                public void onProgress(int n){state("Downloading English voice · "+n+"%",BrainView.LOAD);}
+                public void onSuccess(){voiceDownloading=false;controls();state("English voice ready · tap microphone",BrainView.IDLE);}
+                public void onScheduled(){voiceDownloading=false;controls();state("English voice download scheduled · try microphone shortly",BrainView.IDLE);}
+                public void onError(int error){voiceDownloading=false;controls();state("Voice pack unavailable ("+error+"). Try again on Wi-Fi.",BrainView.ERROR);}
+            });}else{speech.triggerModelDownload(speechIntent());voiceDownloading=false;controls();state("English voice download requested · try again shortly",BrainView.IDLE);}
+        }catch(Exception e){voiceDownloading=false;controls();state("Voice download unavailable: "+e.getMessage(),BrainView.ERROR);}
+    }
+    private void dictate(){
+        if(busy||voiceDownloading)return;
+        if(!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){state("Offline speech recognition unavailable. Type instead.",BrainView.ERROR);return;}
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},10);return;}
+        if(speech!=null)speech.destroy();speech=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
         speech.setRecognitionListener(new RecognitionListener(){
-            public void onReadyForSpeech(Bundle p){state("Listening…");}
-            public void onBeginningOfSpeech(){} public void onRmsChanged(float v){} public void onBufferReceived(byte[] b){}
-            public void onEndOfSpeech(){state("Transcribing locally…");}
-            public void onError(int e){state("Offline speech error "+e+". Check that offline English speech is installed.");}
-            public void onResults(Bundle b){ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null&&!a.isEmpty())input.setText(a.get(0));state(ready?"Ready · press Send":"Start Dory to chat");}
-            public void onPartialResults(Bundle b){} public void onEvent(int a,Bundle b){}
-        });
-        Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-IE");
-        i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
-        speech.startListening(i);
+            public void onReadyForSpeech(Bundle p){state("Listening…",BrainView.LISTEN);}
+            public void onBeginningOfSpeech(){}public void onRmsChanged(float v){brain.amplitude(v);heroBrain.amplitude(v);}public void onBufferReceived(byte[] b){}
+            public void onEndOfSpeech(){state("Transcribing locally…",BrainView.THINK);}
+            public void onError(int e){if(e==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE||e==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)downloadVoice();else state("Offline speech error "+e+" · tap mic to retry",BrainView.ERROR);}
+            public void onResults(Bundle b){ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null&&!a.isEmpty())input.setText(a.get(0));state(ready?"Ready · press Send":"Start Dory to chat",BrainView.IDLE);}
+            public void onPartialResults(Bundle b){}public void onEvent(int a,Bundle b){}
+        });speech.startListening(speechIntent());
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==10&&g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)dictate();}
-    private void stopEngine(){Process p=engine;if(p!=null)p.destroy();engine=null;ready=false;}
-    @Override protected void onDestroy(){closed=true;if(speech!=null)speech.destroy();if(active!=null)active.disconnect();stopEngine();worker.shutdownNow();super.onDestroy();}
+    private void stopEngine(){Process p=engine;if(p!=null)p.destroyForcibly();engine=null;ready=false;}
+    @Override protected void onDestroy(){closed=true;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();super.onDestroy();}
 }

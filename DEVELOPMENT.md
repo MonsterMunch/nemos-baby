@@ -13,7 +13,7 @@
 | Storage | 256 GB or 512 GB UFS 4.1; exact handset configuration not confirmed |
 | Model | NVIDIA Nemotron Labs Dory 2.0 4B, Q4_K_M GGUF (2.78 GB) |
 | APK | Android build 3, 56.2 MB |
-| Verification | APK compilation and native payload passed; physical-device inference result not yet recorded |
+| Verification | APK compilation and native payload passed; successful text replies observed on reference phone; microphone and long generation issues reported |
 
 [Manufacturer specifications](https://www.po.co/global/product/poco-f7-ultra/specs/)
 
@@ -42,6 +42,13 @@ The APK is at `app/build/outputs/apk/debug/app-debug.apk`. Model weights are not
 
 ## Status
 
-Prototype. Android SDK/NDK compilation and APK packaging passed in build 3; physical-phone inference still needs verification. CPU inference speed, battery impact, native process startup, and offline speech availability must be measured on actual Android hardware.
+Build 3 was compiled and text inference was observed working on the POCO F7 Ultra. User-reported issues #1–#8 are addressed in the 0.2.0 source update; device verification of the new build is pending. CPU inference speed, battery impact, native process startup, and offline speech availability must be measured on actual Android hardware.
 
 Acceptance: install APK, download/verify weights, start in airplane mode, ask a question, see a real streamed answer, dictate offline, and repeat after app restart. No simulated answers.
+
+## 0.2.0 changes
+
+- Familiar mobile chat, real timestamps and elapsed response duration, direct-answer default, Stop and a 90-second deadline, progress indicator, custom icon and reactive native brain.
+- Optional third-party abliterated Dory Q4_K_M (2.69 GB) with pinned SHA-256. Original model is default. Both model files are stored separately. See [modified model card](https://huggingface.co/javiermtinez/NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-GGUF).
+- Offline speech language download via Android's speech service; no cloud fallback.
+- Android share sheet and README share badge.
