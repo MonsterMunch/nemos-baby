@@ -27,9 +27,14 @@ jobs:
         run: |
           set -euo pipefail
           test -f release/app-release.apk
+          VERSION="$(sed -n '1p' release/release-version.txt)"
+          CODE="$(sed -n '2p' release/release-version.txt)"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$CODE" =~ ^[0-9]+$ && "$RUN" =~ ^[0-9]+$ ]]
+          APK="nemos-baby-v$VERSION-code$CODE-build$RUN.apk"
+          cp release/app-release.apk "release/$APK"
           cp release/app-release.apk release/nemos-baby.apk
           (cd release && sha256sum nemos-baby.apk > nemos-baby.apk.sha256)
           gh release create "android-build-$RUN" --repo "$REPO" --target "$REV" --prerelease \
-            --title "Nemo's Baby experimental Android build $RUN" \
+            --title "Nemo's Baby v$VERSION · build $RUN" \
             --notes "Automated ARM64 APK signed with the persistent Nemo release certificate. Signature and native payload verified; physical-device behavior not yet verified. Users migrating from builds 3–6 must uninstall the old debug-signed version once, then reinstall and download the model. Subsequent official releases use the same signing identity." \
-            release/nemos-baby.apk release/nemos-baby.apk.sha256
+            "release/$APK" release/nemos-baby.apk release/nemos-baby.apk.sha256

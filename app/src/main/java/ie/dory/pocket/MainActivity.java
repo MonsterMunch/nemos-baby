@@ -107,7 +107,7 @@ public final class MainActivity extends Activity {
         }
     }
     @Override public void onCreate(Bundle state){
-        super.onCreate(state); log("App start · Android "+Build.VERSION.RELEASE+" · "+Build.MODEL); variant=getPreferences(MODE_PRIVATE).getInt("variant",0);if(variant<0||variant>=MODEL_FILES.length)variant=0;
+        super.onCreate(state); log("App start · "+versionDisplay()+" · Android "+Build.VERSION.RELEASE+" · "+Build.MODEL); variant=getPreferences(MODE_PRIVATE).getInt("variant",0);if(variant<0||variant>=MODEL_FILES.length)variant=0;
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().setNavigationBarContrastEnforced(false);
         getWindow().getDecorView().setSystemUiVisibility(0);
         LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BG);
@@ -117,7 +117,7 @@ public final class MainActivity extends Activity {
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
         brain=new BrainView(this);header.addView(brain,new LinearLayout.LayoutParams(dp(54),dp(54)));
         LinearLayout headText=new LinearLayout(this);headText.setOrientation(1);headText.setPadding(dp(7),0,0,0);
-        TextView title=text("Nemo's Baby",21,TEXT);title.setTypeface(null,Typeface.BOLD);headText.addView(title);
+        TextView title=text("Nemo's Baby",21,TEXT);title.setTypeface(null,Typeface.BOLD);headText.addView(title);headText.addView(text(versionDisplay(),11,MUTED));
         modelPicker=text(MODEL_NAMES[variant]+"  ▾",12,MUTED);modelPicker.setContentDescription("Select Dory model");modelPicker.setOnClickListener(v->chooseModel());headText.addView(modelPicker);
         header.addView(headText,new LinearLayout.LayoutParams(0,-2,1));
         share=new IconButton("share","Share download link",false);header.addView(share,new LinearLayout.LayoutParams(dp(42),dp(42)));
@@ -160,18 +160,41 @@ public final class MainActivity extends Activity {
         try(RandomAccessFile r=new RandomAccessFile(f,"r")){int n=(int)Math.min(r.length(),limit);byte[] b=new byte[n];r.seek(r.length()-n);r.readFully(b);return new String(b,java.nio.charset.StandardCharsets.UTF_8);}catch(IOException e){return e.toString();}
     }
     private void showLogs(){
-        String report="Nemo's Baby · diagnostics\n"+tail("diagnostics.previous.log",20000)+tail("diagnostics.log",70000)+"\n--- previous engine ---\n"+tail("engine.previous.log",12000)+"\n--- current engine ---\n"+tail("engine.log",40000);
+        String report="Nemo's Baby "+versionDisplay()+" · diagnostics\n"+tail("diagnostics.previous.log",20000)+tail("diagnostics.log",70000)+"\n--- previous engine ---\n"+tail("engine.previous.log",12000)+"\n--- current engine ---\n"+tail("engine.log",40000);
         TextView t=text(report,12,TEXT);t.setTypeface(Typeface.MONOSPACE);t.setTextIsSelectable(true);t.setPadding(dp(12),dp(12),dp(12),dp(12));ScrollView sc=new ScrollView(this);sc.addView(t);
         new AlertDialog.Builder(this).setTitle("Local diagnostics").setView(sc).setNegativeButton("Close",null).setNeutralButton("Copy",(d,w)->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo diagnostics",report))).setPositiveButton("Share",(d,w)->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,report);startActivity(Intent.createChooser(i,"Share diagnostics (native logs may include chat data)"));}).show();
     }
+    private long installedCode(){try{return getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode();}catch(Exception e){return 0;}}
+    private String installedVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "unknown";}}
+    private String versionDisplay(){return "v"+installedVersion()+" · build "+getString(R.string.app_build_number);}
     private void checkUpdate(){
         Toast.makeText(this,"Checking GitHub releases…",Toast.LENGTH_SHORT).show();
         new Thread(()->{
-            String url="https://github.com/MonsterMunch/nemos-baby/releases";HttpURLConnection c=null;
-            try{c=(HttpURLConnection)new URL("https://api.github.com/repos/MonsterMunch/nemos-baby/releases?per_page=10").openConnection();c.setConnectTimeout(8000);c.setReadTimeout(10000);c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("User-Agent","NemosBaby-Android");
-                try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),java.nio.charset.StandardCharsets.UTF_8))){StringBuilder json=new StringBuilder();String line;while((line=r.readLine())!=null)json.append(line);JSONArray releases=new JSONArray(json.toString());outer:for(int j=0;j<releases.length();j++){JSONObject release=releases.getJSONObject(j);if(release.optBoolean("draft"))continue;JSONArray assets=release.optJSONArray("assets");if(assets==null)continue;for(int a=0;a<assets.length();a++){JSONObject asset=assets.getJSONObject(a);String link=asset.optString("browser_download_url");if("nemos-baby.apk".equals(asset.optString("name"))&&link.startsWith("https://github.com/MonsterMunch/nemos-baby/releases/download/")){url=link;break outer;}}}}
+            String url=null,version=null;long newest=-1;HttpURLConnection c=null;
+            try{
+                c=(HttpURLConnection)new URL("https://api.github.com/repos/MonsterMunch/nemos-baby/releases?per_page=20").openConnection();c.setConnectTimeout(8000);c.setReadTimeout(10000);c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("User-Agent","NemosBaby-Android");
+                Pattern p=Pattern.compile("nemos-baby-v([0-9]+[.][0-9]+[.][0-9]+)-code([0-9]+)-build([0-9]+)[.]apk");
+                try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),java.nio.charset.StandardCharsets.UTF_8))){
+                    StringBuilder json=new StringBuilder();String line;while((line=r.readLine())!=null)json.append(line);
+                    JSONArray releases=new JSONArray(json.toString());
+                    for(int j=0;j<releases.length();j++){JSONObject release=releases.getJSONObject(j);if(release.optBoolean("draft"))continue;
+                        JSONArray assets=release.optJSONArray("assets");if(assets==null)continue;for(int k=0;k<assets.length();k++){
+                            JSONObject asset=assets.getJSONObject(k);Matcher m=p.matcher(asset.optString("name"));String link=asset.optString("browser_download_url");
+                            if(m.matches()&&link.startsWith("https://github.com/MonsterMunch/nemos-baby/releases/download/")){
+                                long code=Long.parseLong(m.group(2));if(code>newest){newest=code;version="v"+m.group(1)+" · build "+m.group(3);url=link;}
+                            }
+                        }
+                    }
+                }
             }catch(Exception e){log("Update check: "+e.getClass().getSimpleName());}finally{if(c!=null)c.disconnect();}
-            String target=url;runOnUiThread(()->{if(!closed)startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(target)));});
+            String target=url,latest=version;long code=newest;
+            runOnUiThread(()->{
+                if(closed)return;AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Nemo's Baby update").setNegativeButton("Close",null);
+                if(target==null){dialog.setMessage("Installed: "+versionDisplay()+"\nCould not check the latest release.").setPositiveButton("Releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/nemos-baby/releases"))));}
+                else if(code<=installedCode()){dialog.setMessage("Installed: "+versionDisplay()+"\nLatest: "+latest+"\nYou're up to date.");}
+                else{dialog.setMessage("Installed: "+versionDisplay()+"\nAvailable: "+latest).setPositiveButton("Download",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(target))));}
+                dialog.show();
+            });
         },"check-update").start();
     }
     private void chooseModel(){

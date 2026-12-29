@@ -64,8 +64,13 @@ jobs:
           "$tools/apksigner" verify --print-certs app-release.apk
       - name: Verify native payload
         run: unzip -l app-release.apk | grep 'lib/arm64-v8a/libdory.so'
+      - name: Record actual APK version
+        run: |
+          python3 -c 'import json; d=json.load(open("app/build/outputs/apk/release/output-metadata.json"))["elements"][0]; print(d["versionName"]); print(d["versionCode"])' > release-version.txt
       - uses: actions/upload-artifact@v4
         with:
           name: Nemos-Baby-Android
-          path: app-release.apk
+          path: |
+            app-release.apk
+            release-version.txt
           if-no-files-found: error
