@@ -41,7 +41,11 @@ public final class MainActivity extends Activity {
     private volatile Process engine;
     private volatile HttpURLConnection active;
     private volatile boolean closed,ready,busy,generating,cancelRequested,firstText;
-    private volatile long requestStarted;
+    private volatile long requestStarted,lastActivity;
+    private volatile int streamEvents,answerChars,reasoningChars;
+    private volatile String phase="Preparing prompt";
+    private static final long STALL_MS=45000;
+    private final Object logLock=new Object();
     private String cancellation="Stopped";
     private int port,variant;
     private TextView status,modelPicker,heroTitle;
@@ -60,10 +64,11 @@ public final class MainActivity extends Activity {
         if(generating){
             long elapsed=SystemClock.elapsedRealtime()-requestStarted;
             if(!cancelRequested){
-                String phase=firstText?"Responding":"Thinking";
-                status.setText(phase+" · "+duration(elapsed));
-                if(pending!=null)pending.meta.setText(pending.started+"  ·  "+phase+" "+duration(elapsed));
+                long quiet=SystemClock.elapsedRealtime()-lastActivity;
+                status.setText(phase+" · "+duration(elapsed)+" · idle "+duration(quiet));
+                if(pending!=null)pending.meta.setText(pending.started+" · "+phase+" "+duration(elapsed)+" · "+streamEvents+" events");
                 if(elapsed>=LIMIT_MS)cancelGeneration("Timed out after 90s");
+                else if(quiet>=STALL_MS)cancelGeneration("Stalled: no engine response for 45s");
             }
         }
         ui.postDelayed(this,250);
@@ -102,7 +107,7 @@ public final class MainActivity extends Activity {
         }
     }
     @Override public void onCreate(Bundle state){
-        super.onCreate(state); variant=getPreferences(MODE_PRIVATE).getInt("variant",0);if(variant<0||variant>=MODEL_FILES.length)variant=0;
+        super.onCreate(state); log("App start · Android "+Build.VERSION.RELEASE+" · "+Build.MODEL); variant=getPreferences(MODE_PRIVATE).getInt("variant",0);if(variant<0||variant>=MODEL_FILES.length)variant=0;
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().setNavigationBarContrastEnforced(false);
         getWindow().getDecorView().setSystemUiVisibility(0);
         LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BG);
@@ -117,7 +122,10 @@ public final class MainActivity extends Activity {
         header.addView(headText,new LinearLayout.LayoutParams(0,-2,1));
         share=new IconButton("share","Share download link",false);header.addView(share,new LinearLayout.LayoutParams(dp(42),dp(42)));
         reset=button("New",PANEL,TEXT);reset.setContentDescription("New chat");LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-2,dp(42));rp.leftMargin=dp(6);header.addView(reset,rp);root.addView(header);
-        status=text("Dory · on-device",13,ACCENT);status.setPadding(dp(4),dp(6),dp(4),dp(8));root.addView(status);status.setOnClickListener(v->{if(!busy&&!ready)boot();});
+        LinearLayout statusRow=new LinearLayout(this);statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        status=text("Dory · on-device",12,ACCENT);status.setPadding(dp(4),dp(6),dp(4),dp(8));statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));status.setOnClickListener(v->{if(!busy&&!ready)boot();});
+        Button logs=button("Logs",PANEL,TEXT);statusRow.addView(logs,new LinearLayout.LayoutParams(-2,dp(36)));logs.setOnClickListener(v->showLogs());
+        Button update=button("Update",PANEL,TEXT);LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-2,dp(36));up.leftMargin=dp(5);statusRow.addView(update,up);update.setOnClickListener(v->checkUpdate());root.addView(statusRow);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
         progress.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));progress.setMax(100);progress.setVisibility(View.GONE);
         root.addView(progress,new LinearLayout.LayoutParams(-1,dp(4)));
@@ -140,6 +148,32 @@ public final class MainActivity extends Activity {
         share.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Nemo's Baby — offline Android AI\nhttps://github.com/MonsterMunch/nemos-baby/releases");startActivity(Intent.createChooser(i,"Share Nemo's Baby"));});
         controls();ui.post(ticker);if(new File(getFilesDir(),MODEL_FILES[variant]).isFile())boot();
     }
+    private void log(String message){
+        synchronized(logLock){try{
+            File f=new File(getFilesDir(),"diagnostics.log");
+            if(f.length()>512*1024){File old=new File(getFilesDir(),"diagnostics.previous.log");old.delete();f.renameTo(old);}
+            try(FileOutputStream out=new FileOutputStream(f,true)){out.write((new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS",Locale.ROOT).format(new Date())+" "+message+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));}
+        }catch(IOException ignored){}}
+    }
+    private String tail(String name,int limit){
+        File f=new File(getFilesDir(),name);if(!f.isFile())return "";
+        try(RandomAccessFile r=new RandomAccessFile(f,"r")){int n=(int)Math.min(r.length(),limit);byte[] b=new byte[n];r.seek(r.length()-n);r.readFully(b);return new String(b,java.nio.charset.StandardCharsets.UTF_8);}catch(IOException e){return e.toString();}
+    }
+    private void showLogs(){
+        String report="Nemo's Baby · diagnostics\n"+tail("diagnostics.previous.log",20000)+tail("diagnostics.log",70000)+"\n--- previous engine ---\n"+tail("engine.previous.log",12000)+"\n--- current engine ---\n"+tail("engine.log",40000);
+        TextView t=text(report,12,TEXT);t.setTypeface(Typeface.MONOSPACE);t.setTextIsSelectable(true);t.setPadding(dp(12),dp(12),dp(12),dp(12));ScrollView sc=new ScrollView(this);sc.addView(t);
+        new AlertDialog.Builder(this).setTitle("Local diagnostics").setView(sc).setNegativeButton("Close",null).setNeutralButton("Copy",(d,w)->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo diagnostics",report))).setPositiveButton("Share",(d,w)->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,report);startActivity(Intent.createChooser(i,"Share diagnostics (native logs may include chat data)"));}).show();
+    }
+    private void checkUpdate(){
+        Toast.makeText(this,"Checking GitHub releases…",Toast.LENGTH_SHORT).show();
+        new Thread(()->{
+            String url="https://github.com/MonsterMunch/nemos-baby/releases";HttpURLConnection c=null;
+            try{c=(HttpURLConnection)new URL("https://api.github.com/repos/MonsterMunch/nemos-baby/releases?per_page=10").openConnection();c.setConnectTimeout(8000);c.setReadTimeout(10000);c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("User-Agent","NemosBaby-Android");
+                try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),java.nio.charset.StandardCharsets.UTF_8))){StringBuilder json=new StringBuilder();String line;while((line=r.readLine())!=null)json.append(line);JSONArray releases=new JSONArray(json.toString());outer:for(int j=0;j<releases.length();j++){JSONObject release=releases.getJSONObject(j);if(release.optBoolean("draft"))continue;JSONArray assets=release.optJSONArray("assets");if(assets==null)continue;for(int a=0;a<assets.length();a++){JSONObject asset=assets.getJSONObject(a);String link=asset.optString("browser_download_url");if("nemos-baby.apk".equals(asset.optString("name"))&&link.startsWith("https://github.com/MonsterMunch/nemos-baby/releases/download/")){url=link;break outer;}}}}
+            }catch(Exception e){log("Update check: "+e.getClass().getSimpleName());}finally{if(c!=null)c.disconnect();}
+            String target=url;runOnUiThread(()->{if(!closed)startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(target)));});
+        },"check-update").start();
+    }
     private void chooseModel(){
         if(busy||voiceDownloading)return;
         new AlertDialog.Builder(this).setTitle("Choose local model").setSingleChoiceItems(new String[]{"Original NVIDIA Dory · 2.78 GB","Abliterated (third-party modified) · 2.69 GB"},variant,(d,which)->{
@@ -161,15 +195,16 @@ public final class MainActivity extends Activity {
     }});}
     private void boot(){
         if(busy||ready||closed)return;
-        busy=true;controls();loading("Preparing model…",-1); final int chosen=variant;
+        busy=true;log("Boot model "+MODEL_NAMES[variant]);controls();loading("Preparing model…",-1); final int chosen=variant;
         worker.execute(()->{
             try{
                 File file=model(chosen);if(closed)return;loading("Loading Dory into memory…",-1);
                 try(ServerSocket socket=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=socket.getLocalPort();}
                 File bin=new File(getApplicationInfo().nativeLibraryDir,"libdory.so");
                 if(!bin.canExecute())throw new IOException("Native inference engine missing");
-                ProcessBuilder pb=new ProcessBuilder(bin.getAbsolutePath(),"-m",file.getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-c","4096","-t","6","-ngl","0","-np","1","--jinja","--reasoning","off","--override-kv","dory2.num_loops=int:2");
-                pb.redirectErrorStream(true);pb.redirectOutput(new File(getFilesDir(),"engine.log"));engine=pb.start();
+                ProcessBuilder pb=new ProcessBuilder(bin.getAbsolutePath(),"-m",file.getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-c","4096","-t","6","-ngl","0","-np","1","--jinja","--reasoning","auto","--override-kv","dory2.num_loops=int:2");
+                File currentLog=new File(getFilesDir(),"engine.log"),previousLog=new File(getFilesDir(),"engine.previous.log");if(currentLog.isFile()){previousLog.delete();currentLog.renameTo(previousLog);}
+                pb.redirectErrorStream(true);pb.redirectOutput(currentLog);engine=pb.start();log("Native engine started");
                 long end=SystemClock.elapsedRealtime()+180000;
                 while(!closed&&SystemClock.elapsedRealtime()<end){
                     if(!engine.isAlive())throw new IOException("Engine exited");
@@ -177,8 +212,8 @@ public final class MainActivity extends Activity {
                     Thread.sleep(800);
                 }
                 if(!ready)throw new IOException("Model startup timed out");
-                state("Ready · offline · Q4 · 2 loops",BrainView.IDLE);
-            }catch(Exception e){stopEngine();state("Setup failed: "+e.getMessage()+" · tap to retry",BrainView.ERROR);}
+                log("Engine health ready");state("Ready · offline · Q4 · 2 loops",BrainView.IDLE);
+            }catch(Exception e){log("Setup failed: "+e.getClass().getSimpleName()+" "+e.getMessage());stopEngine();state("Setup failed: "+e.getMessage()+" · tap to retry",BrainView.ERROR);}
             finally{busy=false;controls();}
         });
     }
@@ -235,50 +270,52 @@ public final class MainActivity extends Activity {
     }
     private JSONObject message(String role,String value)throws JSONException{return new JSONObject().put("role",role).put("content",value);}
     private void cancelGeneration(String why){
-        if(!generating||cancelRequested)return;cancelRequested=true;cancellation=why;state(why+" · reconnecting…",BrainView.LOAD);controls();
+        if(!generating||cancelRequested)return;cancelRequested=true;cancellation=why;log("Cancel "+why+" events="+streamEvents+" replyChars="+answerChars+" reasoningChars="+reasoningChars);state(why+" · reconnecting…",BrainView.LOAD);controls();
         // Killing only the app-owned local child ensures cancellation even if HTTP is blocked.
         Process p=engine;if(p!=null)p.destroyForcibly();
         HttpURLConnection c=active;if(c!=null)new Thread(c::disconnect,"cancel-http").start();
     }
     private void ask(){
         String q=input.getText().toString().trim();if(q.isEmpty()||!ready||busy)return;
-        busy=true;generating=true;firstText=false;cancelRequested=false;requestStarted=SystemClock.elapsedRealtime();controls();
+        busy=true;generating=true;firstText=false;cancelRequested=false;requestStarted=SystemClock.elapsedRealtime();lastActivity=requestStarted;streamEvents=answerChars=reasoningChars=0;phase="Preparing prompt";log("Request started · context messages="+history.size()+" · input chars="+q.length());controls();
         input.setText("");((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(input.getWindowToken(),0);
-        bubble(true,q);Bubble result=bubble(false,"Thinking…");pending=result;state("Thinking · 00:00",BrainView.THINK);
+        bubble(true,q);Bubble result=bubble(false,"Processing prompt…");pending=result;state("Thinking · 00:00",BrainView.THINK);
         worker.execute(()->{
-            StringBuilder answer=new StringBuilder();HttpURLConnection c=null;long firstAt=0;boolean complete=false;
+            StringBuilder answer=new StringBuilder(),reasoning=new StringBuilder();HttpURLConnection c=null;long firstAt=0;boolean complete=false;
             try{
                 JSONArray context=new JSONArray();context.put(message("system","Answer directly and concisely. If the question is ambiguous or has a false premise, explain briefly."));
                 for(int i=Math.max(0,history.size()-8);i<history.size();i++)context.put(history.get(i));context.put(message("user",q));
                 JSONObject body=new JSONObject().put("model","dory").put("messages",context).put("stream",true).put("max_tokens",384).put("temperature",0.7).put("top_p",0.95);
                 c=local("/v1/chat/completions");active=c;c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");
                 try(OutputStream out=c.getOutputStream()){out.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));}
-                if(c.getResponseCode()!=200)throw new IOException("Inference HTTP "+c.getResponseCode());
+                phase="Waiting for engine";log("HTTP request sent");int responseCode=c.getResponseCode();log("HTTP status "+responseCode);if(responseCode!=200)throw new IOException("Inference HTTP "+responseCode);phase="Waiting for first token";lastActivity=SystemClock.elapsedRealtime();
                 try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),java.nio.charset.StandardCharsets.UTF_8))){
                     String line;while((line=r.readLine())!=null&&!closed&&!cancelRequested){
-                        if(!line.startsWith("data:"))continue;String data=line.substring(5).trim();if(data.equals("[DONE]")){complete=true;break;}
+                        if(!line.startsWith("data:"))continue;lastActivity=SystemClock.elapsedRealtime();streamEvents++;if(streamEvents==1)log("First stream event at "+seconds(lastActivity-requestStarted));else if(streamEvents%25==0)log("Stream events="+streamEvents+" answerChars="+answerChars+" reasoningChars="+reasoningChars);String data=line.substring(5).trim();if(data.equals("[DONE]")){complete=true;break;}
                         JSONArray choices=new JSONObject(data).optJSONArray("choices");if(choices==null||choices.length()==0)continue;
                         JSONObject choice=choices.getJSONObject(0);if(!choice.isNull("finish_reason"))complete=true;
                         JSONObject delta=choice.optJSONObject("delta");if(delta==null)continue;String part=delta.isNull("content")?"":delta.optString("content","");
+                        String thought=delta.isNull("reasoning_content")?"":delta.optString("reasoning_content","");if(thought.isEmpty()&&!delta.isNull("reasoning"))thought=delta.optString("reasoning","");
+                        if(!thought.isEmpty()){if(reasoning.length()==0)log("First model reasoning at "+seconds(lastActivity-requestStarted));reasoning.append(thought);reasoningChars=reasoning.length();if(!firstText){phase="Model reasoning";String visible=reasoning.toString();runOnUiThread(()->{if(!closed){result.body.setText("Model reasoning:\n"+visible);scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}});}}
                         if(!part.isEmpty()){
-                            if(firstAt==0){firstAt=SystemClock.elapsedRealtime();firstText=true;state("Responding…",BrainView.REPLY);}
-                            answer.append(part);String current=answer.toString();runOnUiThread(()->{if(!closed){result.body.setText(format(current));scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}});
+                            if(firstAt==0){firstAt=SystemClock.elapsedRealtime();firstText=true;phase="Generating answer";log("First answer at "+seconds(firstAt-requestStarted));state("Responding…",BrainView.REPLY);}
+                            answer.append(part);answerChars=answer.length();String current=answer.toString();runOnUiThread(()->{if(!closed){result.body.setText(format(current));scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}});
                         }
                     }
                 }
                 if(cancelRequested)throw new InterruptedIOException(cancellation);
                 if(answer.length()==0)throw new IOException("No visible answer returned");
                 if(!complete)throw new IOException("Response interrupted");
-                history.add(message("user",q));history.add(message("assistant",answer.toString()));
+                log("Request completed · total "+seconds(SystemClock.elapsedRealtime()-requestStarted)+" · events="+streamEvents+" answerChars="+answerChars+" reasoningChars="+reasoningChars);history.add(message("user",q));history.add(message("assistant",answer.toString()));
                 String timing="Dory · "+result.started+" · first "+seconds(firstAt-requestStarted)+" · total "+seconds(SystemClock.elapsedRealtime()-requestStarted);
                 runOnUiThread(()->{if(!closed)result.meta.setText(timing);});state("Ready · offline",BrainView.IDLE);
             }catch(Exception e){
-                String why=cancelRequested?cancellation:"Response failed: "+e.getMessage();String partial=answer.toString();String timing="Dory · "+result.started+" · "+seconds(SystemClock.elapsedRealtime()-requestStarted);
+                log("Request failed · "+e.getClass().getSimpleName()+" · "+e.getMessage());String why=cancelRequested?cancellation:"Response failed: "+e.getMessage();String partial=answer.toString();String timing="Dory · "+result.started+" · "+seconds(SystemClock.elapsedRealtime()-requestStarted);
                 runOnUiThread(()->{if(!closed){result.meta.setText(timing);result.body.setText(format(partial.isEmpty()?why:partial+"\n\n"+why));}});
                 state(why,BrainView.ERROR);
             }finally{
-                if(c!=null)c.disconnect();active=null;boolean restart=cancelRequested;generating=false;busy=false;
-                if(restart){stopEngine();runOnUiThread(()->{if(!closed){controls();boot();}});}else{Process p=engine;if(p==null||!p.isAlive()){ready=false;}controls();}
+                if(c!=null)c.disconnect();active=null;boolean restart=cancelRequested||!complete;generating=false;busy=false;
+                if(restart){log("Restarting local engine");stopEngine();runOnUiThread(()->{if(!closed){controls();boot();}});}else{Process p=engine;if(p==null||!p.isAlive()){ready=false;}controls();}
                 runOnUiThread(()->pending=null);
             }
         });
