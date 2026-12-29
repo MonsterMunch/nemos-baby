@@ -1,0 +1,35 @@
+name: Nemo's Baby Android
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', 'scripts/**', '*.gradle', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android toolchain
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Build Dory inference engine
+        run: bash scripts/build-engine.sh
+      - name: Assemble debug APK
+        run: gradle --no-daemon assembleDebug
+      - name: Verify native payload
+        run: |
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libdory.so'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nemos-Baby-Android
+          path: app/build/outputs/apk/debug/app-debug.apk

@@ -1,0 +1,7 @@
+.gradle/
+build/
+app/build/
+.engine/
+app/src/main/jniLibs/
+app/src/main/assets/llama.cpp-LICENSE.txt
+local.properties
