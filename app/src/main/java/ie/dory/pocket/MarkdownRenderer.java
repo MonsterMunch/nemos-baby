@@ -11,7 +11,6 @@ import io.noties.markwon.AbstractMarkwonPlugin;
 import io.noties.markwon.MarkwonConfiguration;
 import io.noties.markwon.core.MarkwonTheme;
 import io.noties.markwon.ext.tables.TablePlugin;
-import io.noties.markwon.ext.tables.TableTheme;
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin;
 import io.noties.markwon.ext.tasklist.TaskListPlugin;
 
@@ -24,10 +23,11 @@ final class MarkdownRenderer {
         markwon=Markwon.builder(activity)
             .usePlugin(StrikethroughPlugin.create())
             .usePlugin(TaskListPlugin.create(ACCENT,EDGE,BG))
-            .usePlugin(TablePlugin.create(TableTheme.builder()
-                .tableBorderColor(EDGE).tableBorderWidth(Math.max(1,Math.round(density)))
-                .tableCellPadding(Math.round(6*density)).tableHeaderRowBackgroundColor(EDGE)
-                .tableEvenRowBackgroundColor(PANEL).tableOddRowBackgroundColor(BG).build()))
+            .usePlugin(TablePlugin.create(builder -> {
+                builder.tableBorderColor(EDGE).tableBorderWidth(Math.max(1,Math.round(density)))
+                    .tableCellPadding(Math.round(6*density)).tableHeaderRowBackgroundColor(EDGE)
+                    .tableEvenRowBackgroundColor(PANEL).tableOddRowBackgroundColor(BG);
+            }))
             .usePlugin(new AbstractMarkwonPlugin() {
                 @Override public void configureTheme(MarkwonTheme.Builder builder) {
                     builder.linkColor(ACCENT).codeBackgroundColor(PANEL).codeTextColor(TEXT)
