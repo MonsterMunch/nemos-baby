@@ -32,7 +32,7 @@ final class InferencePolicy {
         if(!m.matches())return false;
         try{
             long start=Long.parseLong(m.group(1)),end=Long.parseLong(m.group(2)),total=Long.parseLong(m.group(3));
-            return start==offset&&total==expected&&end>=start&&end<total&&(length<0||length==end-start+1);
+            return start==offset&&total==expected&&end>=start&&end==total-1&&(length<0||length==end-start+1);
         }catch(NumberFormatException e){return false;}
     }
     static boolean hasProgress(String answer,String reasoning,String finish) {
@@ -43,6 +43,7 @@ final class InferencePolicy {
         if(idle>=(receivedProgress?IDLE_MS:FIRST_PROGRESS_MS))return receivedProgress?"Stalled: no model output for 45s":"No model output after 90s";
         return null;
     }
+    static boolean profanitySignal(String value){return value!=null&&Pattern.compile("(?i)\\b(?:fuck(?:ing|ed|s)?|shit(?:ty)?|bullshit|damn(?:ed)?|asshole|bastard|crap)\\b").matcher(value).find();}
     static double charsPerSecond(int chars,long answerMs) {
         return chars>0&&answerMs>0?chars*1000.0/answerMs:0.0;
     }

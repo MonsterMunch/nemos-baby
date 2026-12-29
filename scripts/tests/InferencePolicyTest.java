@@ -8,6 +8,9 @@ public final class InferencePolicyTest {
         check(!InferencePolicy.validRange("bytes 100-199/200",100,200,99),"bad content length");
         check(!InferencePolicy.validRange("bytes 100-199/*",100,200,-1),"unknown total");
         check(!InferencePolicy.validRange("bytes 100-199/201",100,200,100),"wrong total");
+        check(!InferencePolicy.validRange("bytes 100-149/200",100,200,50),"open-ended resume must match expected end");
+        check(InferencePolicy.profanitySignal("This is fucking broken."),"style signal");
+        check(!InferencePolicy.profanitySignal("A broken toaster."),"style signal not invented");
         check(!InferencePolicy.hasProgress("","",null),"empty SSE event isn't progress");
         check(InferencePolicy.hasProgress("hello","",null),"answer progress");
         check(InferencePolicy.hasProgress("","thinking",null),"reasoning progress");
@@ -23,6 +26,6 @@ public final class InferencePolicyTest {
         check(InferencePolicy.estimatedTokens("ééé")>InferencePolicy.estimatedTokens("aaa"),"unicode accounting");
         check(InferencePolicy.threads(8,4)==4&&InferencePolicy.threads(0,8)==1,"thread bounds");
         check(InferencePolicy.charsPerSecond(100,2000)==50,"throughput");
-        System.out.println("21 inference policy checks passed");
+        System.out.println("24 inference policy checks passed");
     }
 }

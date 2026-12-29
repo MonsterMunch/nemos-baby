@@ -25,7 +25,7 @@ Local AI on your Android phone. No cloud inference. No subscription.
 - Ask questions by text or offline microphone. Models are independently cached and can be switched without re-downloading.
 - Read older messages while Dory responds, stop generation, and resume saved chats. From v0.4.5, retry the latest interrupted response without retyping the question; background generation has foreground-service protection, and updates only open the installer on request. Android can still terminate the process.
 - Change response length, temperature, CPU threads and Dory reasoning under **☰ → Model settings**.
-- **Try a demo** runs real sample prompts. **Model Lab** records actual local timing and response outcomes, without recording chat text in its metrics.
+- **Try a demo** runs real sample prompts. **Model Lab** records actual local timing and response outcomes, without recording chat text in its metrics. From v0.4.7 the fixed Style benchmark records instruction signal, settings and timing per model.
 - From v0.4.6: paste a screenshot from your keyboard, or share/select one; optional on-device Latin-script OCR inserts editable text into the composer. Dory receives text, not image pixels. Individual and all-chat deletion remove chat encryption keys; old flash blocks cannot be guaranteed erased. Existing unreadable legacy recovery copies are retained until Delete all chats.
 - Markdown is formatted in live and saved assistant replies; **Copy** preserves the original response text.
 - Tap **Read / stop** to hear a reply using an installed offline English voice, or enable automatic voice replies and automatic sending of dictation in **Voice settings**.
