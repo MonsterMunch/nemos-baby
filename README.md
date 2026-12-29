@@ -54,6 +54,11 @@ These are suggested checks, not fabricated model outputs. Compare Original and c
 
 These demonstrate tone and calibration; they do not certify every model behaviour.
 
+### Sensitive-topic demos
+
+- **Breaking Bad:** fact versus fiction, drug-related harm and consequences.
+- **Explosives:** history, high-level science and safety; no fabrication or procurement details.
+
 ## Installation and updates
 
 **v0.4.1 (build 21) is available.** Eleven built-in demos, including three frank discussion examples. New: built-in demos, Model Lab, experimental Qwen, CPU-thread controls, offline voice playback and stronger stream/download recovery. All 21 host policy checks passed; signed APK and native payload verified. Physical-device validation of this release is pending. Checks for new releases every 60 seconds while open, including mobile data. An automatic app-download setting is provided (enabled by default unless previously disabled); approved automatic model downloads are opt-in. Fast replies are the default, with optional reasoning. The update indicator reports download and installation status. Signed APK compiled successfully; device validation pending.
