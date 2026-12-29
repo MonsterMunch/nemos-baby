@@ -6,6 +6,7 @@ import android.content.*;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.os.*;
+import java.lang.Process;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.speech.*;
