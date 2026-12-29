@@ -2,7 +2,7 @@
 
 Local AI on your Android phone. No cloud inference. No subscription.
 
-[![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-26/nemos-baby-v0.4.5-code20-build26.apk)
+[![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-30/nemos-baby-v0.4.7-code22-build30.apk)
 
 [![REPORT A BUG](https://img.shields.io/badge/REPORT-BUG-d94848?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/issues/new?template=bug_report.md)
 [![SUGGEST A FEATURE](https://img.shields.io/badge/SUGGEST-FEATURE-6c46c4?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/issues/new?template=feature_request.md)
@@ -64,7 +64,7 @@ These demonstrate tone and calibration; they do not certify every model behaviou
 
 ## Installation and updates
 
-**v0.4.5 (build 26) is available.** Fifteen built-in demos, including an academic discussion and a Markdown formatting demo. Chat recovery, foreground-generation protection, and user-initiated installation of downloaded updates are included. Native rendering supports headings, lists, emphasis, links, tables, code and checklists. New: built-in demos, Model Lab, experimental Qwen, CPU-thread controls, offline voice playback and stronger stream/download recovery. All 21 host policy checks and six Markdown parser tests passed; signed APK and native payload verified. Physical-device validation of this release is pending. Checks for new releases every 60 seconds while open, including mobile data. An automatic app-download setting is provided (enabled by default unless previously disabled); approved automatic model downloads are opt-in. Fast replies are the default, with optional reasoning. The update indicator reports download and installation status. Signed APK compiled successfully; device validation pending.
+**v0.4.7 (build 30) is available.** Sixteen built-in demos, screenshot paste and optional offline OCR, encrypted conversations and deletion, chat recovery, foreground-generation protection, and user-initiated installation of downloaded updates. Native rendering supports headings, lists, emphasis, links, tables, code and checklists. New: built-in demos, Model Lab, experimental Qwen, CPU-thread controls, offline voice playback and stronger stream/download recovery. All 24 host policy checks and six Markdown parser tests passed; signed APK and native payload verified. Physical-device validation of this release is pending. Checks for new releases every 60 seconds while open, including mobile data. An automatic app-download setting is provided (enabled by default unless previously disabled); approved automatic model downloads are opt-in. Fast replies are the default, with optional reasoning. The update indicator reports download and installation status. Signed APK compiled successfully; device validation pending.
 
 Tap the download button, install the signed APK and select a model. Model weights take 1.12–2.78 GB each. Once installed, chat works offline.
 
