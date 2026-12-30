@@ -24,6 +24,8 @@ Run **NVIDIA Nemotron-Labs Dory 2.0 4B** or **Qwen2.5 1.5B** locally on your And
 
 ## What you can do
 
+**Coming in v0.4.8:** Telegram TinyASR provides on-device English dictation with live partial text and a tap-to-finish microphone. The English-compatible INT4 pack and Silero VAD are bundled in the signed APK, with pinned SHA-256 verification at build time. No account or network speech service needed. Android offline recognition remains selectable in Voice settings. Physical-device validation pending.
+
 - Ask questions by text or offline microphone. Models are independently cached and can be switched without re-downloading.
 - Read older messages while Dory responds, stop generation, and resume saved chats. From v0.4.5, retry the latest interrupted response without retyping the question; background generation has foreground-service protection, and updates only open the installer on request. Android can still terminate the process.
 - Change response length, temperature, CPU threads and Dory reasoning under **☰ → Model settings**.
@@ -49,7 +51,7 @@ Use the built-in **Try a demo** menu, or type these directly.
 | `Write a resignation letter from a deeply disgruntled toaster.` | Creative humour. |
 | `Explain quantum computing in exactly three sentences, using pub analogies.` | Exactly three sentences. |
 
-These are suggested checks, not fabricated model outputs. Compare Original and community-abliterated Dory in a fresh chat using the same settings. The response header records time to first answer and total duration; results vary by device and model. See [model-quality issue #33](https://github.com/MonsterMunch/nemos-baby/issues/33).
+These are suggested checks, not fabricated model outputs. Compare Original and community-abliterated Dory in a fresh chat using the same settings. From v0.4.8 the fixed style benchmark uses a fresh chat, fast mode, temperature 0.8 and a 512-token output budget; use the same CPU-thread count across models. The response header records time to first answer and total duration; results vary by device and model. See [model-quality issue #33](https://github.com/MonsterMunch/nemos-baby/issues/33).
 
 ### Three naughty-but-lawful demos
 
