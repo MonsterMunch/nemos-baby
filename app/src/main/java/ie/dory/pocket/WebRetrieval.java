@@ -62,11 +62,35 @@ final class WebRetrieval {
             throw new IOException("Web search unavailable. Enable Web to retry, or retry offline.");
         }catch(Exception e){throw new IOException("Web search unavailable. Enable Web to retry, or retry offline.");}
     }
+    private static boolean publicPage(String value){
+        try{URI uri=new URI(value);if(!safeLink(value)||!"https".equalsIgnoreCase(uri.getScheme())||(uri.getPort()!=-1&&uri.getPort()!=443))return false;
+            String host=uri.getHost();if(host.indexOf('.')<0||host.endsWith(".local")||host.endsWith(".internal"))return false;
+            for(java.net.InetAddress address:java.net.InetAddress.getAllByName(host)){
+                if(address.isAnyLocalAddress()||address.isLoopbackAddress()||address.isLinkLocalAddress()||address.isSiteLocalAddress()||address.isMulticastAddress()||address instanceof java.net.Inet6Address)return false;
+                byte[] ip=address.getAddress();int a=ip[0]&255,b=ip[1]&255;if(a==0||a==100&&b>=64&&b<=127||a==169&&b==254||a==192&&b==0||a==198&&(b==18||b==19)||a>=224)return false;
+            }return true;
+        }catch(Exception e){return false;}
+    }
+    /** Bounded public HTTPS HTML only; never follow redirects or execute JavaScript. */
+    static void fetchPages(JSONArray results){
+        for(int i=0;i<Math.min(3,results.length());i++){JSONObject source=results.optJSONObject(i);if(source==null)continue;
+            try{String url=source.optString("url");if(!publicPage(url))continue;
+                org.jsoup.Connection.Response response=Jsoup.connect(url).userAgent("NemosBaby Android").timeout(6500).maxBodySize(1024*1024).followRedirects(false).ignoreHttpErrors(true).execute();
+                if(response.statusCode()!=200||response.contentType()==null||!response.contentType().toLowerCase(Locale.ROOT).contains("html"))continue;
+                Document doc=response.parse();doc.select("script,style,nav,footer,header,aside,iframe,form,noscript,svg").remove();
+                Element main=doc.selectFirst("article, main, [role=main]");if(main==null)main=doc.body();if(main==null)continue;
+                String body=cap(main.text(),80000);if(body.length()<100)continue;source.put("pageText",body);source.put("pageFetched",true);source.put("pagePreview",cap(body,320));
+            }catch(Exception ignored){}
+        }
+    }
+    static JSONArray citationCopy(JSONArray results)throws org.json.JSONException{
+        JSONArray copy=new JSONArray();for(int i=0;i<results.length();i++){JSONObject row=new JSONObject(results.getJSONObject(i).toString());row.remove("pageText");copy.put(row);}return copy;
+    }
     static String evidence(JSONArray results){
         StringBuilder data=new StringBuilder();
         for(int i=0;i<results.length();i++){
             JSONObject r=results.optJSONObject(i);if(r==null)continue;
-            data.append("[").append(i+1).append("] ").append(JSONObject.quote(r.optString("title"))).append(": ").append(JSONObject.quote(r.optString("excerpt"))).append("\n");
+            data.append("[").append(i+1).append("] ").append(JSONObject.quote(r.optString("title"))).append(": ").append(JSONObject.quote(r.optString("excerpt"))).append(r.optBoolean("pageFetched")?" | Page preview: "+JSONObject.quote(r.optString("pagePreview")):"").append("\n");
         }
         return data.toString();
     }

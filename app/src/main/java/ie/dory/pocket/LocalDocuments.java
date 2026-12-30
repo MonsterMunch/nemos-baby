@@ -90,18 +90,18 @@ final class LocalDocuments {
             db.execSQL("CREATE TABLE IF NOT EXISTS chunks(doc TEXT NOT NULL,part INTEGER NOT NULL,len INTEGER NOT NULL,PRIMARY KEY(doc,part))");
             db.execSQL("CREATE TABLE IF NOT EXISTS postings(term TEXT NOT NULL,doc TEXT NOT NULL,part INTEGER NOT NULL,tf INTEGER NOT NULL,PRIMARY KEY(term,doc,part))");
             db.execSQL("CREATE INDEX IF NOT EXISTS postings_doc ON postings(doc)");
-            db.execSQL("CREATE TABLE IF NOT EXISTS web_cache(cachekey TEXT PRIMARY KEY,doc TEXT NOT NULL)");db.execSQL("CREATE TABLE IF NOT EXISTS web_docs(doc TEXT PRIMARY KEY)");db.execSQL("CREATE TABLE IF NOT EXISTS folder_seen(signature TEXT PRIMARY KEY)");db.execSQL("CREATE INDEX IF NOT EXISTS web_cache_doc ON web_cache(doc)");
+            db.execSQL("CREATE TABLE IF NOT EXISTS fingerprints(fingerprint TEXT NOT NULL,doc TEXT PRIMARY KEY)");db.execSQL("CREATE INDEX IF NOT EXISTS fingerprints_value ON fingerprints(fingerprint)");db.execSQL("CREATE TABLE IF NOT EXISTS origins(origin TEXT NOT NULL,doc TEXT PRIMARY KEY)");db.execSQL("CREATE INDEX IF NOT EXISTS origins_origin ON origins(origin)");db.execSQL("CREATE TABLE IF NOT EXISTS web_cache(cachekey TEXT PRIMARY KEY,doc TEXT NOT NULL)");db.execSQL("CREATE TABLE IF NOT EXISTS web_docs(doc TEXT PRIMARY KEY)");db.execSQL("CREATE TABLE IF NOT EXISTS folder_seen(signature TEXT PRIMARY KEY)");db.execSQL("CREATE INDEX IF NOT EXISTS web_cache_doc ON web_cache(doc)");
             if(!reconciled){reconcile(db);reconciled=true;}return db;
         }catch(Exception e){db.close();throw e;}
     }
     private void removeIndex(SQLiteDatabase db,String id){
-        db.delete("web_cache","doc=?",new String[]{id});db.delete("web_docs","doc=?",new String[]{id});db.delete("postings","doc=?",new String[]{id});db.delete("chunks","doc=?",new String[]{id});db.delete("docs","id=?",new String[]{id});
+        db.delete("fingerprints","doc=?",new String[]{id});db.delete("origins","doc=?",new String[]{id});db.delete("web_cache","doc=?",new String[]{id});db.delete("web_docs","doc=?",new String[]{id});db.delete("postings","doc=?",new String[]{id});db.delete("chunks","doc=?",new String[]{id});db.delete("docs","id=?",new String[]{id});
     }
     private void reconcile(SQLiteDatabase db)throws Exception{
         Set<String> files=ids(),known=new HashSet<>();
         try(Cursor c=db.rawQuery("SELECT id FROM docs",null)){while(c.moveToNext())known.add(c.getString(0));}
         for(String id:known)if(!files.contains(id)){db.beginTransaction();try{removeIndex(db,id);db.setTransactionSuccessful();}finally{db.endTransaction();}}
-        for(String id:files)if(!known.contains(id)){JSONObject doc=read(id);if(doc!=null)indexDocument(db,doc);}
+        for(String id:files)if(!known.contains(id)){JSONObject doc=read(id);if(doc!=null)indexDocument(db,doc);}ArrayList<String> missing=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT id FROM docs WHERE id NOT IN (SELECT doc FROM fingerprints)",null)){while(c.moveToNext())missing.add(c.getString(0));}for(String id:missing){JSONObject doc=read(id);if(doc!=null)db.execSQL("INSERT OR REPLACE INTO fingerprints(fingerprint,doc) VALUES(?,?)",new Object[]{fingerprint(termMac(),doc.getJSONArray("chunks")),id});}
     }
     private String hash(Mac mac,String term){
         byte[] bytes=mac.doFinal(term.getBytes(StandardCharsets.UTF_8)); StringBuilder hex=new StringBuilder(64);for(byte b:bytes){int v=b&255;hex.append("0123456789abcdef".charAt(v>>>4)).append("0123456789abcdef".charAt(v&15));}return hex.toString();
@@ -112,6 +112,9 @@ final class LocalDocuments {
         db.beginTransaction();try{
             removeIndex(db,id);
             db.execSQL("INSERT INTO docs(id,chars,parts) VALUES(?,?,?)",new Object[]{id,doc.getInt("chars"),chunks.length()});
+            db.execSQL("INSERT OR REPLACE INTO fingerprints(fingerprint,doc) VALUES(?,?)",new Object[]{fingerprint(mac,chunks),id});
+            if(doc.has("origin"))db.execSQL("INSERT OR REPLACE INTO origins(origin,doc) VALUES(?,?)",new Object[]{hash(mac,doc.getString("origin")),id});
+            if(doc.optString("origin").startsWith("web:"))db.execSQL("INSERT OR IGNORE INTO web_docs(doc) VALUES(?)",new Object[]{id});
             if(doc.has("webQuery")){db.execSQL("INSERT OR REPLACE INTO web_cache(cachekey,doc) VALUES(?,?)",new Object[]{hash(mac,normalizeQuery(doc.getString("webQuery"))),id});db.execSQL("INSERT OR IGNORE INTO web_docs(doc) VALUES(?)",new Object[]{id});}
             try(android.database.sqlite.SQLiteStatement chunkStmt=db.compileStatement("INSERT INTO chunks(doc,part,len) VALUES(?,?,?)");
                 android.database.sqlite.SQLiteStatement postingStmt=db.compileStatement("INSERT INTO postings(term,doc,part,tf) VALUES(?,?,?,?)")){
@@ -125,6 +128,26 @@ final class LocalDocuments {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
+    private String fingerprint(Mac mac,JSONArray chunks)throws Exception{
+        StringBuilder joined=new StringBuilder();for(int i=0;i<chunks.length();i++)joined.append(clean(chunks.getJSONObject(i).getString("text"))).append('\n');return hash(mac,"content:"+joined);
+    }
+    private void storeImported(JSONObject doc)throws Exception{
+        String match=null;try(SQLiteDatabase db=database()){String fp=fingerprint(termMac(),doc.getJSONArray("chunks"));try(Cursor c=db.rawQuery("SELECT doc FROM fingerprints WHERE fingerprint=?",new String[]{fp})){while(c.moveToNext()){JSONObject old=read(c.getString(0));if(old!=null&&!old.has("origin")&&!old.has("webQuery")){match=old.getString("id");break;}}}}
+        if(match==null){storeDocument(doc);return;}JSONObject previous=read(match);if(previous==null){storeDocument(doc);return;}JSONArray aliases=previous.optJSONArray("aliases");if(aliases==null)aliases=new JSONArray();String name=doc.getString("name");boolean seen=name.equals(previous.optString("name"));for(int i=0;i<aliases.length();i++)if(name.equals(aliases.optString(i)))seen=true;if(!seen&&aliases.length()<100)aliases.put(name);previous.put("aliases",aliases);save(previous);
+    }
+    JSONObject detail(String id)throws Exception{return read(id);}
+    JSONArray related(String id)throws Exception{
+        JSONObject doc=read(id);if(doc==null)return new JSONArray();JSONArray chunks=doc.getJSONArray("chunks");
+        StringBuilder sample=new StringBuilder(doc.getString("name"));for(int i=0;i<Math.min(3,chunks.length());i++)sample.append(" ").append(chunks.getJSONObject(i).getString("text"));
+        JSONArray result=new JSONArray();try{JSONArray hits=search(sample.toString());Set<String> seen=new HashSet<>();for(int i=0;i<hits.length();i++){JSONObject hit=hits.getJSONObject(i);if(!id.equals(hit.optString("id"))&&seen.add(hit.optString("id")))result.put(hit);}}catch(IOException ignored){}return result;
+    }
+    void mergeReviewed(String first,String second)throws Exception{
+        JSONObject a=read(first),b=read(second);if(a==null||b==null||first.equals(second))throw new IOException("Choose two available entries");
+        if(a.has("origin")||b.has("origin")||a.has("webQuery")||b.has("webQuery"))throw new IOException("Merge only imported documents to preserve source deletion guarantees");
+        JSONArray merged=new JSONArray();Set<String> seen=new HashSet<>();int chars=0;
+        for(JSONObject original:new JSONObject[]{a,b}){JSONArray parts=original.getJSONArray("chunks");for(int i=0;i<parts.length();i++){JSONObject item=parts.getJSONObject(i);String value=item.getString("text");if(!seen.add(value))continue;chars+=value.length();if(chars>MAX_TEXT)throw new IOException("Combined entry exceeds text limit");String location=original.getString("name")+" · "+item.getString("location");merged.put(new JSONObject().put("text",value).put("location",location.substring(0,Math.min(160,location.length()))));}}
+        String title="Merged · "+a.getString("name")+" + "+b.getString("name");storeImported(new JSONObject().put("id",UUID.randomUUID().toString()).put("name",title.substring(0,Math.min(160,title.length()))).put("chars",chars).put("chunks",merged).put("mergedFrom",new JSONArray().put(a.getString("name")).put(b.getString("name"))));
+    }
     private void checkSpace(int chars)throws IOException{
         if(dir.getUsableSpace()<RESERVE+24L*chars)throw new IOException("Not enough free storage for the document and index (256 MB reserve)");
     }
@@ -137,7 +160,7 @@ final class LocalDocuments {
     int count()throws Exception{try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT COUNT(*) FROM docs",null)){return c.moveToFirst()?c.getInt(0):0;}}
     JSONArray summaries(int offset,int limit)throws Exception{
         JSONArray list=new JSONArray();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT id FROM docs ORDER BY id LIMIT ? OFFSET ?",new String[]{String.valueOf(limit),String.valueOf(offset)})){
-            while(c.moveToNext()){JSONObject doc=read(c.getString(0));if(doc!=null)list.put(new JSONObject().put("id",doc.getString("id")).put("name",doc.getString("name")).put("chars",doc.getInt("chars")).put("chunks",doc.getJSONArray("chunks").length()));}
+            while(c.moveToNext()){JSONObject doc=read(c.getString(0));if(doc!=null)list.put(new JSONObject().put("id",doc.getString("id")).put("name",doc.getString("name")).put("chars",doc.getInt("chars")).put("chunks",doc.getJSONArray("chunks").length()).put("aliases",doc.optJSONArray("aliases")));}
         }return list;
     }
     JSONArray exportIndex()throws Exception{
@@ -146,11 +169,11 @@ final class LocalDocuments {
     int restoreIndex(JSONArray incoming)throws Exception{
         int count=0;
         for(int i=0;i<incoming.length();i++){
-            JSONObject d=incoming.getJSONObject(i);int chars=d.getInt("chars");String name=d.getString("name");JSONArray chunks=d.getJSONArray("chunks");
+            JSONObject d=incoming.getJSONObject(i);if(d.optString("origin").startsWith("chat:"))continue;int chars=d.getInt("chars");String name=d.getString("name");JSONArray chunks=d.getJSONArray("chunks");
             if(chars<=0||chars>MAX_TEXT||name.length()>160||chunks.length()<1||chunks.length()>3000)throw new IOException("Invalid document snapshot");
             long textSize=0;for(int j=0;j<chunks.length();j++){JSONObject c=chunks.getJSONObject(j);String value=c.getString("text");if(value.length()>600||c.getString("location").length()>160)throw new IOException("Invalid document excerpt");textSize+=value.length();}
             if(textSize>MAX_TEXT*2L)throw new IOException("Excessive document excerpts");
-            String id=UUID.randomUUID().toString();JSONObject copy=new JSONObject().put("id",id).put("name",name).put("chars",chars).put("chunks",chunks);if(d.optString("webQuery").length()>0&&d.optString("webQuery").length()<=600&&d.optJSONArray("webSources")!=null&&d.optJSONArray("webSources").length()<=4){copy.put("webQuery",d.getString("webQuery")).put("webSources",d.getJSONArray("webSources")).put("retrievedAt",d.optLong("retrievedAt"));}storeDocument(copy);count++;
+            String id=UUID.randomUUID().toString();JSONObject copy=new JSONObject().put("id",id).put("name",name).put("chars",chars).put("chunks",chunks);if(d.optString("origin").startsWith("web:"))copy.put("origin",d.optString("origin"));if(d.optString("webQuery").length()>0&&d.optString("webQuery").length()<=600&&d.optJSONArray("webSources")!=null&&d.optJSONArray("webSources").length()<=4){copy.put("webQuery",d.getString("webQuery")).put("webSources",d.getJSONArray("webSources")).put("retrievedAt",d.optLong("retrievedAt"));}storeDocument(copy);count++;
         }
         return count;
     }
@@ -179,15 +202,29 @@ final class LocalDocuments {
         JSONObject previous=cachedWeb(query);long now=System.currentTimeMillis();String date=new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.ROOT).format(new Date(now));JSONArray chunks=new JSONArray();int chars=0;
         String title="Web · "+clean(query);if(title.length()>160)title=title.substring(0,160);
         for(int i=0;i<sources.length();i++){JSONObject source=sources.getJSONObject(i);String url=source.optString("url");if(!WebRetrieval.safeLink(url))continue;
-            String body=query+" — "+source.optString("title")+" — "+source.optString("excerpt");chars+=body.length();int start=chunks.length();chunk(chunks,body,"Retrieved "+date+" · source "+(i+1));for(int j=start;j<chunks.length();j++)chunks.getJSONObject(j).put("url",url);
+            String body=query+" — "+source.optString("title")+" — "+source.optString("excerpt")+(source.optBoolean("pageFetched")?" — Retrieved page text: "+source.optString("pageText"):"");chars+=body.length();int start=chunks.length();chunk(chunks,body,"Retrieved "+date+" · source "+(i+1));for(int j=start;j<chunks.length();j++)chunks.getJSONObject(j).put("url",url);
         }
         if(chunks.length()==0)return;
-        String id=UUID.randomUUID().toString();storeDocument(new JSONObject().put("id",id).put("name",title).put("chars",chars).put("chunks",chunks).put("webQuery",query).put("webSources",sources).put("retrievedAt",now));
+        String id=UUID.randomUUID().toString();storeDocument(new JSONObject().put("id",id).put("name",title).put("chars",chars).put("chunks",chunks).put("webQuery",query).put("webSources",WebRetrieval.citationCopy(sources)).put("retrievedAt",now));
         if(previous!=null)delete(previous.getString("id"));
     }
     int clearWebEntries()throws Exception{
         ArrayList<String> matching=new ArrayList<>();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT doc FROM web_docs",null)){while(c.moveToNext())matching.add(c.getString(0));}
         for(String id:matching)delete(id);return matching.size();
+    }
+    void deleteOrigin(String origin)throws Exception{
+        ArrayList<String> matches=new ArrayList<>();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT doc FROM origins WHERE origin=?",new String[]{hash(termMac(),origin)})){while(c.moveToNext())matches.add(c.getString(0));}
+        for(String id:matches)delete(id);
+    }
+    void deleteAllChatEntries()throws Exception{
+        for(String id:ids()){JSONObject doc=read(id);if(doc!=null&&doc.optString("origin").startsWith("chat:"))delete(id);}
+    }
+    void importKnowledgeEntry(String origin,String part,String name,String value,String url)throws Exception{
+        if(value.trim().isEmpty())return;if(value.length()>MAX_TEXT)throw new IOException("Knowledge entry too long");
+        String id=UUID.nameUUIDFromBytes(("nemo-knowledge:"+origin+":"+part).getBytes(StandardCharsets.UTF_8)).toString();
+        try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT id FROM docs WHERE id=?",new String[]{id})){if(c.moveToFirst()&&read(id)!=null)return;}
+        JSONArray chunks=new JSONArray();chunk(chunks,value,part);if(WebRetrieval.safeLink(url))for(int i=0;i<chunks.length();i++)chunks.getJSONObject(i).put("url",url);
+        storeDocument(new JSONObject().put("id",id).put("name",name.length()>160?name.substring(0,160):name).put("chars",value.length()).put("chunks",chunks).put("origin",origin));
     }
     void importNote(String name,String value)throws Exception{
         if(value.isEmpty()||value.length()>MAX_TEXT)throw new IOException("Note is empty or too long");
@@ -198,7 +235,7 @@ final class LocalDocuments {
         for(int at=0,part=1;at<value.length();part++){int end=Math.min(at+Math.min(MAX_TEXT,400000),value.length());if(end<value.length()&&Character.isHighSurrogate(value.charAt(end-1)))end--;
             String id=UUID.nameUUIDFromBytes(("nemo-meeting:"+meetingId+":"+kind+":"+part).getBytes(StandardCharsets.UTF_8)).toString();
             try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT id FROM docs WHERE id=?",new String[]{id})){if(c.moveToFirst()&&read(id)!=null){at=end;continue;}}
-            String text=value.substring(at,end);JSONArray chunks=new JSONArray();chunk(chunks,text,kind);storeDocument(new JSONObject().put("id",id).put("name",name+(value.length()>400000?" · part "+part:"")).put("chars",text.length()).put("chunks",chunks));at=end;
+            String text=value.substring(at,end);JSONArray chunks=new JSONArray();chunk(chunks,text,kind);storeDocument(new JSONObject().put("id",id).put("name",name+(value.length()>400000?" · part "+part:"")).put("chars",text.length()).put("chunks",chunks).put("origin","meeting:"+meetingId));at=end;
         }
     }
     private static String clean(String s){return s.replaceAll("\\s+"," ").trim();}
@@ -211,6 +248,23 @@ final class LocalDocuments {
             if(!piece.isEmpty())out.put(new JSONObject().put("location",location+" · "+part++).put("text",piece));
             if(end==value.length())break;start=Math.max(start+1,end-90);if(Character.isLowSurrogate(value.charAt(start)))start++;
         }
+    }
+    private String readEpub(Uri uri)throws Exception{
+        StringBuilder text=new StringBuilder();int entries=0;long total=0;
+        try(InputStream raw=context.getContentResolver().openInputStream(uri)){
+            if(raw==null)throw new IOException("Could not open EPUB");
+            try(java.util.zip.ZipInputStream zip=new java.util.zip.ZipInputStream(new BufferedInputStream(raw))){
+                java.util.zip.ZipEntry entry;byte[] buffer=new byte[8192];
+                while((entry=zip.getNextEntry())!=null){if(++entries>2000)throw new IOException("Too many EPUB entries");
+                    String name=entry.getName().toLowerCase(Locale.ROOT);boolean html=!entry.isDirectory()&&(name.endsWith(".xhtml")||name.endsWith(".html")||name.endsWith(".htm"));
+                    ByteArrayOutputStream part=html?new ByteArrayOutputStream():null;int n;
+                    while((n=zip.read(buffer))!=-1){total+=n;if(total>64L*1024*1024)throw new IOException("EPUB expands beyond 64 MB");if(html){if(part.size()+n>4*1024*1024)throw new IOException("EPUB section too large");part.write(buffer,0,n);}}
+                    if(html){org.jsoup.nodes.Document doc=org.jsoup.Jsoup.parse(part.toString("UTF-8"));doc.select("script,style,nav,iframe").remove();String page=doc.text();if(text.length()+page.length()>MAX_TEXT)throw new IOException("EPUB exceeds 500,000 characters; split into smaller books");text.append("\n").append(page);}
+                    zip.closeEntry();
+                }
+            }
+        }
+        return text.toString();
     }
     private String readText(Uri uri)throws Exception{
         try(InputStream in=context.getContentResolver().openInputStream(uri)){
@@ -262,12 +316,13 @@ final class LocalDocuments {
         String mime=resolver.getType(uri),lower=name.toLowerCase(Locale.ROOT);name=clean(name);if(name.length()>160)name=name.substring(0,160);
         JSONArray chunks=new JSONArray();int chars;
         if("application/pdf".equals(mime)||lower.endsWith(".pdf"))chars=readPdf(uri,chunks,progress);
+        else if(lower.endsWith(".epub")||"application/epub+zip".equals(mime)){String raw=readEpub(uri);chars=raw.length();chunk(chunks,raw,"EPUB text");}
         else if(lower.endsWith(".txt")||lower.endsWith(".md")||lower.endsWith(".markdown")||"text/plain".equals(mime)||"text/markdown".equals(mime)){
             String raw=readText(uri);chars=raw.length();if(chars>MAX_TEXT)throw new IOException("Text exceeds 500,000 characters; split it");chunk(chunks,raw,"Section");
-        }else throw new IOException("Use PDF, UTF-8 TXT or Markdown");
+        }else throw new IOException("Use PDF, EPUB, UTF-8 TXT or Markdown");
         if(chunks.length()==0)throw new IOException("No searchable text was found, including after offline OCR.");
         String id=UUID.randomUUID().toString();
-        storeDocument(new JSONObject().put("id",id).put("name",name).put("chars",chars).put("chunks",chunks));
+        storeImported(new JSONObject().put("id",id).put("name",name).put("chars",chars).put("chunks",chunks));
         return name;
     }
     private static Map<String,Integer> tokens(String value){

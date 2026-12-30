@@ -25,7 +25,7 @@ final class FolderLibrary {
                     String id=c.getString(0),name=c.getString(1),mime=c.getString(2);
                     if(DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)){if(!visited.contains(id))queue.add(id);continue;}
                     String lower=name==null?"":name.toLowerCase(Locale.ROOT);
-                    if(!lower.endsWith(".pdf")&&!lower.endsWith(".txt")&&!lower.endsWith(".md")&&!lower.endsWith(".markdown")&&!"application/pdf".equals(mime)&&!"text/plain".equals(mime)&&!"text/markdown".equals(mime))continue;
+                    if(!lower.endsWith(".epub")&&!"application/epub+zip".equals(mime)&&!lower.endsWith(".pdf")&&!lower.endsWith(".txt")&&!lower.endsWith(".md")&&!lower.endsWith(".markdown")&&!"application/pdf".equals(mime)&&!"text/plain".equals(mime)&&!"text/markdown".equals(mime))continue;
                     Uri uri=DocumentsContract.buildDocumentUriUsingTree(tree,id);String signature=uri.toString()+"|"+c.getLong(3)+"|"+c.getLong(4);
                     if(library.folderSeen(signature)){seen++;continue;}
                     try{progress.accept("Indexing "+name);library.importDocument(uri,phase->progress.accept(name+" · "+phase));library.rememberFolder(signature);added++;}catch(Exception e){failed++;}
