@@ -28,9 +28,10 @@ final class TinyAsr {
     private static native byte[] finish(long h);
     private static native void release(long h);
     private final Context context;
-    private final Listener listener;
+    private final Listener listener;private final long durationMs;
     private volatile boolean stopping,cancelled;
-    TinyAsr(Context context,Listener listener){this.context=context.getApplicationContext();this.listener=listener;}
+    TinyAsr(Context context,Listener listener){this(context,listener,300000L);}
+    TinyAsr(Context context,Listener listener,long durationMs){this.context=context.getApplicationContext();this.listener=listener;this.durationMs=durationMs;}
     void stop(){stopping=true;}
     void cancel(){cancelled=true;stopping=true;}
     void start(){new Thread(this::run,"nemo-tinyasr").start();}
@@ -87,7 +88,7 @@ final class TinyAsr {
             recorder.startRecording();if(recorder.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("Mic did not start");
             recordingStart=SystemClock.elapsedRealtime();listener.status("Listening · TinyASR · tap mic to finish");
             short[] pcm=new short[1600];
-            while(!stopping&&SystemClock.elapsedRealtime()-recordingStart<300000){
+            while(!stopping&&SystemClock.elapsedRealtime()-recordingStart<durationMs){
                 int n=recorder.read(pcm,0,pcm.length,AudioRecord.READ_BLOCKING);
                 if(n<0)throw new IOException("Microphone read failed");
                 if(n==0)continue;

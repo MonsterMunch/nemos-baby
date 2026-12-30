@@ -18,14 +18,16 @@ import javax.crypto.spec.GCMParameterSpec;
 
 /** One authenticated encrypted file and independent Keystore key per conversation. */
 final class ChatVault {
-    private static final String PREFIX = "nemo.chat.v1.";
+    private final String PREFIX;private final boolean meetings;
     private final File root, dir;
     private final SharedPreferences prefs;
     private final KeyStore keys;
-    ChatVault(Context context) throws Exception {
-        root=context.getFilesDir();dir=new File(root,"chat-vault");
+    ChatVault(Context context) throws Exception {this(context,false);}
+    ChatVault(Context context,boolean meetings) throws Exception {
+        this.meetings=meetings;PREFIX=meetings?"nemo.meeting.v1.":"nemo.chat.v1.";
+        root=context.getFilesDir();dir=new File(root,meetings?"meeting-vault":"chat-vault");
         if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Chat vault unavailable");
-        prefs=context.getSharedPreferences("chat-vault",Context.MODE_PRIVATE);
+        prefs=context.getSharedPreferences(meetings?"meeting-vault":"chat-vault",Context.MODE_PRIVATE);
         keys=KeyStore.getInstance("AndroidKeyStore");keys.load(null);
     }
     private static String validId(String id) throws IOException {
@@ -65,6 +67,7 @@ final class ChatVault {
     boolean migrated(){return prefs.getBoolean("migrated",false);}
     private void migrate()throws Exception {
         if(migrated())return;
+        if(meetings){prefs.edit().putBoolean("migrated",true).commit();return;}
         AtomicFile legacy=new AtomicFile(new File(root,"chats.json"));JSONObject data=null;
         try{data=new JSONObject(new String(legacy.readFully(),StandardCharsets.UTF_8));}catch(FileNotFoundException ignored){}
         if(data!=null){
@@ -89,11 +92,13 @@ final class ChatVault {
         }catch(Exception e){return false;}return path.delete()||!path.exists();
     }
     boolean cleanLegacy(boolean includeUnreadable){
+        if(meetings)return true;
         boolean ok=true;File[] paths=root.listFiles();if(paths==null)return false;
         for(File f:paths){String n=f.getName();if(n.equals("chats.json")||n.equals("chats.json.bak")||n.equals("chats.json.new")||(includeUnreadable&&n.startsWith("chats.unreadable-")&&n.endsWith(".json")))ok=overwriteAndRemove(f)&&ok;}
         return ok;
     }
     boolean legacyCopiesRemain(){
+        if(meetings)return false;
         File[] files=root.listFiles();if(files==null)return true;
         for(File f:files){String n=f.getName();if(n.equals("chats.json")||n.equals("chats.json.bak")||n.equals("chats.json.new")||(n.startsWith("chats.unreadable-")&&n.endsWith(".json")))return true;}return false;
     }

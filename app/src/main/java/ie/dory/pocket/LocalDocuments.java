@@ -90,11 +90,12 @@ final class LocalDocuments {
             db.execSQL("CREATE TABLE IF NOT EXISTS chunks(doc TEXT NOT NULL,part INTEGER NOT NULL,len INTEGER NOT NULL,PRIMARY KEY(doc,part))");
             db.execSQL("CREATE TABLE IF NOT EXISTS postings(term TEXT NOT NULL,doc TEXT NOT NULL,part INTEGER NOT NULL,tf INTEGER NOT NULL,PRIMARY KEY(term,doc,part))");
             db.execSQL("CREATE INDEX IF NOT EXISTS postings_doc ON postings(doc)");
+            db.execSQL("CREATE TABLE IF NOT EXISTS web_cache(cachekey TEXT PRIMARY KEY,doc TEXT NOT NULL)");db.execSQL("CREATE TABLE IF NOT EXISTS web_docs(doc TEXT PRIMARY KEY)");db.execSQL("CREATE TABLE IF NOT EXISTS folder_seen(signature TEXT PRIMARY KEY)");db.execSQL("CREATE INDEX IF NOT EXISTS web_cache_doc ON web_cache(doc)");
             if(!reconciled){reconcile(db);reconciled=true;}return db;
         }catch(Exception e){db.close();throw e;}
     }
     private void removeIndex(SQLiteDatabase db,String id){
-        db.delete("postings","doc=?",new String[]{id});db.delete("chunks","doc=?",new String[]{id});db.delete("docs","id=?",new String[]{id});
+        db.delete("web_cache","doc=?",new String[]{id});db.delete("web_docs","doc=?",new String[]{id});db.delete("postings","doc=?",new String[]{id});db.delete("chunks","doc=?",new String[]{id});db.delete("docs","id=?",new String[]{id});
     }
     private void reconcile(SQLiteDatabase db)throws Exception{
         Set<String> files=ids(),known=new HashSet<>();
@@ -111,6 +112,7 @@ final class LocalDocuments {
         db.beginTransaction();try{
             removeIndex(db,id);
             db.execSQL("INSERT INTO docs(id,chars,parts) VALUES(?,?,?)",new Object[]{id,doc.getInt("chars"),chunks.length()});
+            if(doc.has("webQuery")){db.execSQL("INSERT OR REPLACE INTO web_cache(cachekey,doc) VALUES(?,?)",new Object[]{hash(mac,normalizeQuery(doc.getString("webQuery"))),id});db.execSQL("INSERT OR IGNORE INTO web_docs(doc) VALUES(?)",new Object[]{id});}
             try(android.database.sqlite.SQLiteStatement chunkStmt=db.compileStatement("INSERT INTO chunks(doc,part,len) VALUES(?,?,?)");
                 android.database.sqlite.SQLiteStatement postingStmt=db.compileStatement("INSERT INTO postings(term,doc,part,tf) VALUES(?,?,?,?)")){
                 for(int i=0;i<chunks.length();i++){
@@ -148,7 +150,7 @@ final class LocalDocuments {
             if(chars<=0||chars>MAX_TEXT||name.length()>160||chunks.length()<1||chunks.length()>3000)throw new IOException("Invalid document snapshot");
             long textSize=0;for(int j=0;j<chunks.length();j++){JSONObject c=chunks.getJSONObject(j);String value=c.getString("text");if(value.length()>600||c.getString("location").length()>160)throw new IOException("Invalid document excerpt");textSize+=value.length();}
             if(textSize>MAX_TEXT*2L)throw new IOException("Excessive document excerpts");
-            String id=UUID.randomUUID().toString();storeDocument(new JSONObject().put("id",id).put("name",name).put("chars",chars).put("chunks",chunks));count++;
+            String id=UUID.randomUUID().toString();JSONObject copy=new JSONObject().put("id",id).put("name",name).put("chars",chars).put("chunks",chunks);if(d.optString("webQuery").length()>0&&d.optString("webQuery").length()<=600&&d.optJSONArray("webSources")!=null&&d.optJSONArray("webSources").length()<=4){copy.put("webQuery",d.getString("webQuery")).put("webSources",d.getJSONArray("webSources")).put("retrievedAt",d.optLong("retrievedAt"));}storeDocument(copy);count++;
         }
         return count;
     }
@@ -160,6 +162,36 @@ final class LocalDocuments {
         ArrayList<String> aliases=Collections.list(keys.aliases());for(String alias:aliases)if(alias.startsWith(PREFIX)||alias.equals(INDEX_KEY))keys.deleteEntry(alias);
         for(String id:ids())file(id).delete();
         File index=new File(context.getFilesDir(),"document-index-v2.db");if(index.exists()&&!SQLiteDatabase.deleteDatabase(index))throw new IOException("Could not remove index");reconciled=false;indexKey=null;
+    }
+    boolean folderSeen(String signature)throws Exception{
+        try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT 1 FROM folder_seen WHERE signature=?",new String[]{hash(termMac(),signature)})){return c.moveToFirst();}
+    }
+    void rememberFolder(String signature)throws Exception{
+        try(SQLiteDatabase db=database()){db.execSQL("INSERT OR IGNORE INTO folder_seen(signature) VALUES(?)",new Object[]{hash(termMac(),signature)});}
+    }
+    private static String normalizeQuery(String s){return clean(s).toLowerCase(Locale.ROOT);}
+    JSONObject cachedWeb(String query)throws Exception{
+        try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT doc FROM web_cache WHERE cachekey=?",new String[]{hash(termMac(),normalizeQuery(query))})){
+            if(c.moveToFirst()){JSONObject doc=read(c.getString(0));if(doc!=null&&doc.has("webSources"))return doc;}return null;
+        }
+    }
+    void saveWeb(String query,JSONArray sources)throws Exception{
+        JSONObject previous=cachedWeb(query);long now=System.currentTimeMillis();String date=new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.ROOT).format(new Date(now));JSONArray chunks=new JSONArray();int chars=0;
+        String title="Web · "+clean(query);if(title.length()>160)title=title.substring(0,160);
+        for(int i=0;i<sources.length();i++){JSONObject source=sources.getJSONObject(i);String url=source.optString("url");if(!WebRetrieval.safeLink(url))continue;
+            String body=query+" — "+source.optString("title")+" — "+source.optString("excerpt");chars+=body.length();int start=chunks.length();chunk(chunks,body,"Retrieved "+date+" · source "+(i+1));for(int j=start;j<chunks.length();j++)chunks.getJSONObject(j).put("url",url);
+        }
+        if(chunks.length()==0)return;
+        String id=UUID.randomUUID().toString();storeDocument(new JSONObject().put("id",id).put("name",title).put("chars",chars).put("chunks",chunks).put("webQuery",query).put("webSources",sources).put("retrievedAt",now));
+        if(previous!=null)delete(previous.getString("id"));
+    }
+    int clearWebEntries()throws Exception{
+        ArrayList<String> matching=new ArrayList<>();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT doc FROM web_docs",null)){while(c.moveToNext())matching.add(c.getString(0));}
+        for(String id:matching)delete(id);return matching.size();
+    }
+    void importNote(String name,String value)throws Exception{
+        if(value.isEmpty()||value.length()>MAX_TEXT)throw new IOException("Note is empty or too long");
+        JSONArray chunks=new JSONArray();chunk(chunks,value,"Meeting transcript");storeDocument(new JSONObject().put("id",UUID.randomUUID().toString()).put("name",name).put("chars",value.length()).put("chunks",chunks));
     }
     private static String clean(String s){return s.replaceAll("\\s+"," ").trim();}
     private static void chunk(JSONArray out,String text,String location)throws JSONException{
@@ -259,9 +291,9 @@ final class LocalDocuments {
         ArrayList<Match> ranked=new ArrayList<>(top);ranked.sort((a,b)->Double.compare(b.score,a.score));JSONArray result=new JSONArray();Set<String> unique=new HashSet<>();
         String lastId=null;JSONObject doc=null;
         for(Match m:ranked){if(!m.id.equals(lastId)){doc=read(m.id);lastId=m.id;}if(doc==null)continue;JSONObject row=doc.getJSONArray("chunks").getJSONObject(m.part);String excerpt=row.getString("text");if(!unique.add(excerpt))continue;
-            result.put(new JSONObject().put("id",m.id).put("title",doc.getString("name")).put("location",row.getString("location")).put("excerpt",excerpt));if(result.length()==3)break;}
+            JSONObject hit=new JSONObject().put("id",m.id).put("title",doc.getString("name")).put("location",row.getString("location")).put("excerpt",excerpt);if(WebRetrieval.safeLink(row.optString("url")))hit.put("url",row.getString("url"));result.put(hit);if(result.length()==3)break;}
         if(result.length()==0)throw new IOException("No relevant text in your local library; try other search terms");return result;
     }
     static String evidence(JSONArray sources){StringBuilder b=new StringBuilder();for(int i=0;i<sources.length();i++){JSONObject s=sources.optJSONObject(i);if(s!=null)b.append("[").append(i+1).append("] ").append(JSONObject.quote(s.optString("title"))).append(" ").append(JSONObject.quote(s.optString("location"))).append(": ").append(JSONObject.quote(s.optString("excerpt"))).append("\n");}return b.toString();}
-    static JSONArray citationMetadata(JSONArray sources)throws JSONException{JSONArray list=new JSONArray();for(int i=0;i<sources.length();i++){JSONObject s=sources.getJSONObject(i);list.put(new JSONObject().put("title",s.getString("title")).put("location",s.getString("location")));}return list;}
+    static JSONArray citationMetadata(JSONArray sources)throws JSONException{JSONArray list=new JSONArray();for(int i=0;i<sources.length();i++){JSONObject s=sources.getJSONObject(i);JSONObject item=new JSONObject().put("title",s.getString("title")).put("location",s.getString("location"));if(WebRetrieval.safeLink(s.optString("url")))item.put("url",s.getString("url"));list.put(item);}return list;}
 }

@@ -30,6 +30,12 @@ No signal? No cloud? No problem. Once the app and selected model are downloaded,
 | [Community-abliterated Dory 2.0 4B](https://huggingface.co/javiermtinez/NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-GGUF) | 2.69 GB | Behaviour not independently verified |
 | [Qwen2.5 1.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) | 1.12 GB | Experimental; on-device validation pending |
 
+## Personal offline encyclopaedia (v0.5.6)
+
+- Web → **Search & remember** saves search excerpts, links and dates as offline entries. Recent exact-query results (24 hours) are reused; older entries can be used offline. Long-press Web for a fresh search. **Do not save** skips the cache. Docs searches imported and remembered entries; sources are excerpts, not complete webpages or independently verified facts. Clear web data removes saved web entries as well as chat excerpts.
+- **Tools & settings → Watched folder** scans a user-granted folder and subfolders for new or changed PDFs/TXT/Markdown while the app is idle, using Android's folder picker. Android may restrict Downloads root access. Originals are not modified. Changes are detected by provider file ID, size and modification date; changed files create new entries.
+- Tap mic for dictation even during generation/downloads. Long-press mic for **Meeting transcription** (TinyASR, English): an explicit microphone foreground service with visible stop control, up to two hours, encrypted text snapshots approximately every ten seconds when text changes; no audio stored. Open saved meetings from the same menu, copy or add to encyclopaedia. Other apps can still occupy the mic, Android can terminate recording, and concurrent inference may slow transcription. Backups include saved meeting transcripts; live meetings should be stopped before export.
+
 ## Offline toolkit (v0.5.3)
 
 **v0.5.4:** Demo prompts and Tools & settings are pinned at the top of the chat drawer; chat history scrolls independently.
