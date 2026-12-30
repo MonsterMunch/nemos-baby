@@ -52,23 +52,26 @@ public final class BrainView extends View {
         float scale=Math.min(getWidth()/300f,getHeight()/235f);
         if(scale<=0)return;
         c.save();c.translate(getWidth()/2f,getHeight()/2f);c.scale(scale,scale);
+        // The large idle artwork is ambient rather than a status beacon.
+        // Keep the small header icon and active-state contrast unchanged.
+        boolean subtle=mode==IDLE&&getWidth()>100*getResources().getDisplayMetrics().density;
         int a=mode==ERROR?0xffff7187:mode==THINK?0xff9b8cff:0xff59efd6;
         int b=mode==LISTEN?0xff58c5ff:0xffa89aff;
-        p.setShader(new RadialGradient(0,0,124,new int[]{Color.argb((int)(22+24*energy),Color.red(a),Color.green(a),Color.blue(a)),0x00000000},null,Shader.TileMode.CLAMP));
+        p.setShader(new RadialGradient(0,0,124,new int[]{Color.argb((int)((22+24*energy)*(subtle?.70f:1f)),Color.red(a),Color.green(a),Color.blue(a)),0x00000000},null,Shader.TileMode.CLAMP));
         c.drawCircle(0,0,125,p);p.setShader(null);
-        p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(.65f);p.setColor(0x244adbcf);
+        p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(.65f);p.setColor(subtle?0x174adbcf:0x244adbcf);
         c.drawOval(-137,-91,137,91,p);
-        p.setColor(0x226f8cce);c.drawOval(-130,-104,130,104,p);
-        p.setColor(Color.argb((int)(70+100*energy),Color.red(a),Color.green(a),Color.blue(a)));
+        p.setColor(subtle?0x166f8cce:0x226f8cce);c.drawOval(-130,-104,130,104,p);
+        p.setColor(Color.argb((int)((70+100*energy)*(subtle?.72f:1f)),Color.red(a),Color.green(a),Color.blue(a)));
         p.setStrokeWidth(1.3f);c.drawArc(-137,-91,137,91,animate?t*13:32,42+energy*40,false,p);
-        p.setStrokeWidth(.8f);p.setColor(0x567d86ea);c.drawArc(-130,-104,130,104,-(animate?t*9:24),35,false,p);
+        p.setStrokeWidth(.8f);p.setColor(subtle?0x387d86ea:0x567d86ea);c.drawArc(-130,-104,130,104,-(animate?t*9:24),35,false,p);
         p.setStyle(Paint.Style.FILL);p.setTypeface(Typeface.MONOSPACE);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(5.5f);
         for(Node n:nodes){
             float f=(n.x+116)/232f;
             int rgb=mix(a,b,f);
             float wave=(float)(.5+.5*Math.sin(n.x*.081+n.y*.10-t*(1.4+energy*4)+n.phase*.23));
             float wave2=(float)(.5+.5*Math.cos(Math.hypot(n.x,n.y)*.105-t*(2+energy*4)));
-            int alpha=(int)Math.min(255,24+178*n.depth*(.60+.40*wave)+energy*65*wave2*n.depth);
+            int alpha=(int)Math.min(255,subtle?14+178*n.depth*(.36+.64*wave*wave)+energy*65*wave2*n.depth:24+178*n.depth*(.60+.40*wave)+energy*65*wave2*n.depth);
             p.setColor(Color.argb(alpha,Color.red(rgb),Color.green(rgb),Color.blue(rgb)));
             if(n.depth>.68 && (wave>.83 || wave2>.91)){c.drawCircle(n.x,n.y,1.12f+energy*.40f,p);}
             else c.drawText(GLYPHS.substring(n.glyph,n.glyph+1),n.x,n.y+1.6f,p);
@@ -77,7 +80,7 @@ public final class BrainView extends View {
         for(int i=0;i<5;i++){
             double ang=i*1.256+(animate?t*(.22+energy*.45):.7);
             float x=(float)(137*Math.cos(ang)),y=(float)(91*Math.sin(ang));
-            p.setColor(Color.argb((int)(80+100*energy),Color.red(a),Color.green(a),Color.blue(a)));
+            p.setColor(Color.argb((int)((80+100*energy)*(subtle?.75f:1f)),Color.red(a),Color.green(a),Color.blue(a)));
             c.drawCircle(x,y,1.7f+energy,p);
         }
         c.restore();
