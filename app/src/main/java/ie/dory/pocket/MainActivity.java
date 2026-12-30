@@ -726,7 +726,7 @@ public final class MainActivity extends Activity {
         Bubble b=renderBubble(user,value,now());
         JSONObject r=new JSONObject();put(r,"role",user?"user":"assistant");if(!user)put(r,"model",MODEL_NAMES[variant]);put(r,"content",value);put(r,"time",b.started);put(r,"meta",b.meta.getText().toString());put(r,"pending",!user);b.record=r;
         if(user){String image=currentChat.optString("draftScreenshot","");if(!image.isEmpty()){put(r,"screenshot",image);showBubbleScreenshot(b,image);currentChat.remove("draftScreenshot");currentChat.remove("screenshotTextInserted");refreshScreenshotStrip();}}
-        currentChat.optJSONArray("messages").put(r);if(user&&currentChat.optString("title").equals("New chat"))put(currentChat,"title",value.replaceAll("\\s+"," ").substring(0,Math.min(value.replaceAll("\\s+"," ").length(),80)));
+        currentChat.optJSONArray("messages").put(r);if(user&&!currentChat.optBoolean("titleEdited")&&currentChat.optString("title").equals("New chat"))put(currentChat,"title",value.replaceAll("\\s+"," ").substring(0,Math.min(value.replaceAll("\\s+"," ").length(),80)));
         touchChat();if(!user)saveChats();return b;
     }
     private void offerRetry(Bubble b){
@@ -855,6 +855,28 @@ public final class MainActivity extends Activity {
         catch(Exception e){log("Encrypted chat restore failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Chat storage unavailable. Existing files were kept; this session cannot be saved.",Toast.LENGTH_LONG).show();}
         newChat();
     }
+    private void renameChat(JSONObject target,Button row,String date){
+        if(!vaultReady){Toast.makeText(this,"Chat storage unavailable",Toast.LENGTH_SHORT).show();return;}
+        LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(24),dp(8),dp(24),0);
+        EditText name=new EditText(this);name.setSingleLine(true);name.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(100)});name.setText(target.optString("title","New chat"));name.setSelectAllOnFocus(true);form.addView(name,new LinearLayout.LayoutParams(-1,-2));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Rename chat").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+        dialog.setOnShowListener(d->{name.requestFocus();dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String title=name.getText().toString().trim();
+            if(title.isEmpty()){name.setError("Enter a chat name");return;}
+            if(!vaultReady){name.setError("Chat storage unavailable");return;}
+            Object oldTitle=target.opt("title"),oldEdited=target.opt("titleEdited");
+            try{
+                if(target==currentChat)put(target,"draft",input.getText().toString());
+                put(target,"title",title);put(target,"titleEdited",true);vault.save(target,false);
+                row.setText(title+"\n"+date);dialog.dismiss();Toast.makeText(this,"Chat renamed",Toast.LENGTH_SHORT).show();
+            }catch(Exception e){
+                put(target,"title",oldTitle);put(target,"titleEdited",oldEdited);
+                log("Chat rename failed: "+e.getClass().getSimpleName());name.setError("Could not save chat name. Try again.");
+            }
+        });});
+        if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dialog.show();
+    }
     private void deleteChat(JSONObject target){
         if(busy||imageImporting||ocrRunning){Toast.makeText(this,"Finish the current operation first",Toast.LENGTH_SHORT).show();return;}
         new AlertDialog.Builder(this).setTitle("Permanently delete chat?").setMessage("This removes the conversation, drafts, attached screenshots and its encryption key. Saved exports and older flash blocks may remain.").setNegativeButton("Cancel",null).setPositiveButton("Delete permanently",(d,w)->{
@@ -890,8 +912,8 @@ public final class MainActivity extends Activity {
     private void showDrawer(){
         closeDrawer();drawer=new FrameLayout(this);drawer.setBackgroundColor(0x99000000);drawer.setOnClickListener(v->closeDrawer());shell.addView(drawer,new FrameLayout.LayoutParams(-1,-1));LinearLayout left=new LinearLayout(this);left.setOrientation(1);left.setBackgroundColor(PANEL);left.setPadding(dp(16),dp(42),dp(16),dp(20));left.setClickable(true);drawer.addView(left,new FrameLayout.LayoutParams(Math.min(dp(330),(int)(getResources().getDisplayMetrics().widthPixels*.84)), -1,Gravity.START));
         TextView heading=text("Chats",23,TEXT);heading.setTypeface(null,Typeface.BOLD);left.addView(heading);Button add=button("+ New chat",ACCENT,BG);left.addView(add,new LinearLayout.LayoutParams(-1,dp(46)));add.setOnClickListener(v->{if(!busy){closeDrawer();newChat();}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});
-        ScrollView list=new ScrollView(this);left.addView(list,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=new LinearLayout(this);items.setOrientation(1);list.addView(items);ArrayList<JSONObject> ordered=new ArrayList<>();for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&(c==currentChat||c.optJSONArray("messages")!=null&&c.optJSONArray("messages").length()>0||!c.optString("draft","").isEmpty()||!c.optString("draftScreenshot","").isEmpty()))ordered.add(c);}ordered.sort((a,b)->Long.compare(b.optLong("updated"),a.optLong("updated")));
-        for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);LinearLayout entry=new LinearLayout(this);entry.setGravity(Gravity.CENTER_VERTICAL);entry.addView(row,new LinearLayout.LayoutParams(0,dp(66),1));Button trash=button("Delete",PANEL,0xffff8a8a);trash.setContentDescription("Delete chat");entry.addView(trash,new LinearLayout.LayoutParams(-2,dp(44)));trash.setOnClickListener(v->deleteChat(c));items.addView(entry,p);row.setOnClickListener(v->{if(!busy){saveChats();closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
+        ScrollView list=new ScrollView(this);left.addView(list,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=new LinearLayout(this);items.setOrientation(1);list.addView(items);ArrayList<JSONObject> ordered=new ArrayList<>();for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&(c==currentChat||c.optBoolean("titleEdited")||c.optJSONArray("messages")!=null&&c.optJSONArray("messages").length()>0||!c.optString("draft","").isEmpty()||!c.optString("draftScreenshot","").isEmpty()))ordered.add(c);}ordered.sort((a,b)->Long.compare(b.optLong("updated"),a.optLong("updated")));
+        for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);LinearLayout entry=new LinearLayout(this);entry.setGravity(Gravity.CENTER_VERTICAL);entry.addView(row,new LinearLayout.LayoutParams(0,dp(66),1));Button options=button("⋮",PANEL,TEXT);options.setTextSize(24);options.setContentDescription("Chat options");entry.addView(options,new LinearLayout.LayoutParams(dp(44),dp(48)));options.setOnClickListener(v->{PopupMenu menu=new PopupMenu(this,options);menu.getMenu().add("Rename");menu.getMenu().add("Delete");menu.setOnMenuItemClickListener(item->{if("Rename".contentEquals(item.getTitle()))renameChat(c,row,date);else deleteChat(c);return true;});menu.show();});row.setOnLongClickListener(v->{renameChat(c,row,date);return true;});items.addView(entry,p);row.setOnClickListener(v->{if(!busy){saveChats();closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
         Button erase=button("Delete all chats",PANEL,0xffff8a8a);left.addView(erase,new LinearLayout.LayoutParams(-1,dp(44)));erase.setOnClickListener(v->deleteAllChats());
         Button demos=button("Demo prompts",EDGE,TEXT);left.addView(demos,new LinearLayout.LayoutParams(-1,dp(48)));demos.setOnClickListener(v->{closeDrawer();showDemoPrompts();});
         Button lab=button("Model Lab",EDGE,TEXT);left.addView(lab,new LinearLayout.LayoutParams(-1,dp(48)));lab.setOnClickListener(v->{closeDrawer();showModelLab();});
