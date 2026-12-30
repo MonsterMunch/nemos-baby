@@ -2,8 +2,11 @@ name: Nemo's Baby Android
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'scripts/**', '*.gradle', '.github/workflows/android.yml']
+    paths: ['app/**', 'scripts/**', '*.gradle', 'gradle.properties', '.github/workflows/android.yml']
   workflow_dispatch:
+concurrency:
+  group: nemo-android-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -27,29 +30,48 @@ jobs:
           packages: 'platform-tools'
       - name: Install Android toolchain
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Reuse the unchanged, verified native engine
+      - name: Reuse unchanged native payload from verified release
         run: |
           set -euo pipefail
-          if [[ "$(sha256sum scripts/build-engine.sh | cut -d' ' -f1)" == "24fde1e0dd134d45488bada088de202d3562c4720a6aa1f05baf168c5978f5fa" ]]; then
-            if curl -fL --retry 2 -o /tmp/nemo-engine.apk https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-3/nemos-baby.apk && echo "464272d59068a2cbf9021ccbc656c2a1084dc32354d68bbf369a97e7efe5fed1  /tmp/nemo-engine.apk" | sha256sum -c -; then
-              mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets
-              unzip -p /tmp/nemo-engine.apk lib/arm64-v8a/libdory.so > app/src/main/jniLibs/arm64-v8a/libdory.so
-              unzip -p /tmp/nemo-engine.apk assets/llama.cpp-LICENSE.txt > app/src/main/assets/llama.cpp-LICENSE.txt
-              chmod 755 app/src/main/jniLibs/arm64-v8a/libdory.so
-            fi
+          if [[ "$(git hash-object scripts/build-engine.sh)" != "f296f709f790942d9c56ff5f9e16732654db7803" || "$(git hash-object scripts/build-tinyasr.sh)" != "aec9a660dabfaf305938576e4dc87bafe2922e5b" || "$(git hash-object scripts/tinyasr-jni.c)" != "119009a83384ea1b06bc8898145efde8259b62b5" ]]; then
+            echo "Native inputs changed; rebuild required"
+            exit 0
           fi
-      - name: Build Dory inference engine if needed
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          files=(lib/arm64-v8a/libdory.so lib/arm64-v8a/libnemo_asr.so assets/llama.cpp-LICENSE.txt assets/tinyasr/LICENSE.txt assets/tinyasr/NOTICE.txt assets/tinyasr/Silero-LICENSE.txt assets/tinyasr/en-es-it-pt.tzf.pack assets/tinyasr/silero_vad.onnx.pack)
+          reuse() {
+            curl -fL --retry 1 --connect-timeout 10 --max-time 90 -o "$work/previous.apk" https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-32/nemos-baby.apk || return 1
+            "$tools/apksigner" verify --print-certs "$work/previous.apk" > "$work/cert.txt" || return 1
+            grep -Fx "Signer #1 certificate SHA-256 digest: 418631ad3b7e84a4262f4144a09dcacc923bff9f277ec311631be10ef38df826" "$work/cert.txt" || return 1
+            for name in "${files[@]}"; do
+              mkdir -p "$work/$(dirname "$name")" || return 1
+              unzip -p "$work/previous.apk" "$name" > "$work/$name" || return 1
+              test -s "$work/$name" || return 1
+            done
+            echo "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20  $work/assets/tinyasr/en-es-it-pt.tzf.pack" | sha256sum -c - || return 1
+            echo "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13  $work/assets/tinyasr/silero_vad.onnx.pack" | sha256sum -c - || return 1
+          }
+          if reuse; then
+            mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/tinyasr
+            cp "$work/lib/arm64-v8a/"*.so app/src/main/jniLibs/arm64-v8a/
+            chmod 755 app/src/main/jniLibs/arm64-v8a/libdory.so
+            cp "$work/assets/llama.cpp-LICENSE.txt" app/src/main/assets/
+            cp "$work/assets/tinyasr/"* app/src/main/assets/tinyasr/
+            echo "Reused verified native engine, speech binaries and model assets"
+          else
+            echo "Verified reuse unavailable; rebuilding pinned native sources"
+          fi
+      - name: Build native components only when needed
         run: |
-          if [ ! -s app/src/main/jniLibs/arm64-v8a/libdory.so ]; then
+          set -euo pipefail
+          if [ ! -s app/src/main/jniLibs/arm64-v8a/libdory.so ] || [ ! -s app/src/main/jniLibs/arm64-v8a/libnemo_asr.so ]; then
             sdkmanager "ndk;27.2.12479018"
-            export ANDROID_NDK_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk/27.2.12479018"
-            bash scripts/build-engine.sh
+            export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+            if [ ! -s app/src/main/jniLibs/arm64-v8a/libdory.so ]; then bash scripts/build-engine.sh; fi
+            if [ ! -s app/src/main/jniLibs/arm64-v8a/libnemo_asr.so ]; then bash scripts/build-tinyasr.sh; fi
           fi
-      - name: Build pinned TinyASR and verify bundled speech models
-        run: |
-          sdkmanager "ndk;27.2.12479018"
-          export ANDROID_NDK_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk/27.2.12479018"
-          bash scripts/build-tinyasr.sh
       - name: Check Markdown parser regressions and assemble APK
         run: gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" testReleaseUnitTest assembleRelease
       - name: Sign release with persistent private key
@@ -85,4 +107,5 @@ jobs:
           path: |
             app-release.apk
             release-version.txt
+          retention-days: 3
           if-no-files-found: error
