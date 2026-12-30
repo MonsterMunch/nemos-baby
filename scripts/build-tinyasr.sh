@@ -25,7 +25,7 @@ fetch() {
   local name="$1" hash="$2"
   curl -fL --retry 3 --connect-timeout 20 --max-time 300 -o "$ASSETS/$name.tmp" "$BASE/$name"
   echo "$hash  $ASSETS/$name.tmp" | sha256sum -c -
-  mv "$ASSETS/$name.tmp" "$ASSETS/$name"
+  mv "$ASSETS/$name.tmp" "$ASSETS/${name%.gz}.pack"
 }
 fetch en-es-it-pt.tzf.gz 7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20
 fetch silero_vad.onnx.gz 4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13
