@@ -6,7 +6,7 @@ Run **NVIDIA Nemotron-Labs Dory 2.0 4B** or **Qwen2.5 1.5B** locally on your And
 
 **[Project website](https://monstermunch.github.io/nemos-baby/)** · [Latest release](https://github.com/MonsterMunch/nemos-baby/releases/latest)
 
-[![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-40/nemos-baby-v0.5.3-code28-build40.apk)
+[![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-41/nemos-baby-v0.5.4-code29-build41.apk)
 
 [![REPORT A BUG](https://img.shields.io/badge/REPORT-BUG-d94848?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/issues/new?template=bug_report.md)
 [![SUGGEST A FEATURE](https://img.shields.io/badge/SUGGEST-FEATURE-6c46c4?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/issues/new?template=feature_request.md)
@@ -31,6 +31,8 @@ No signal? No cloud? No problem. Once the app and selected model are downloaded,
 | [Qwen2.5 1.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) | 1.12 GB | Experimental; on-device validation pending |
 
 ## Offline toolkit (v0.5.3)
+
+**v0.5.4:** Demo prompts and Tools & settings are pinned at the top of the chat drawer; chat history scrolls independently.
 
 - **Model catalogue** recommends a pinned model based on your phone's detected RAM and available storage. The catalogue currently contains three models; estimates are not compatibility guarantees. CPU inference only.
 - **Tools & settings → Phone dashboard** reports RAM, storage, CPU cores, battery level/temperature, Android thermal status and observed end-to-end tokens/sec when available (not per-app energy use).
