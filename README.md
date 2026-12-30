@@ -20,7 +20,7 @@ Run **NVIDIA Nemotron-Labs Dory 2.0 4B** or **Qwen2.5 1.5B** locally on your And
 
 No signal? No cloud? No problem. Once the app and selected model are downloaded, local chat and bundled English dictation can run without internet. Keep your emergency plans, equipment manuals and reference guides on your phone.
 
-**v0.5.2 (build 39):** [offline document RAG](https://github.com/MonsterMunch/nemos-baby/issues/55) — import downloaded UTF-8 TXT/Markdown or text-layer PDF files (Android 15+), search a local encrypted library with the Docs chip, and receive document/page citations. Up to 24 documents, 500,000 characters each and four million characters total. Scanned PDFs need OCR first; no cloud inference or embedding model. Delete individual documents or clear the library; generated chat answers may still quote them.
+**v0.5.5:** [offline document RAG](https://github.com/MonsterMunch/nemos-baby/issues/58) — import UTF-8 TXT/Markdown and PDFs, including scanned pages (bundled offline Latin-script OCR). Android 15+ extracts selectable PDF text directly before falling back to OCR; older supported Android versions use OCR. No document-count or aggregate indexed-text cap; free storage determines capacity. Each file is limited to 24 MB, 400 PDF pages and 500,000 extracted characters. Existing encrypted documents are indexed on first use. Search uses persistent SQLite BM25-style postings with keyed term hashes and numeric metadata, not plaintext; document text remains encrypted per file. Frequency patterns and document/chunk IDs are visible in the app-private index. Delete individual documents or clear the library; generated answers may still quote them. Backup remains size-limited (24 MB indexed-document JSON, 32 MB total payload).
 
 ## Available models
 
@@ -36,7 +36,7 @@ No signal? No cloud? No problem. Once the app and selected model are downloaded,
 
 - **Model catalogue** recommends a pinned model based on your phone's detected RAM and available storage. The catalogue currently contains three models; estimates are not compatibility guarantees. CPU inference only.
 - **Tools & settings → Phone dashboard** reports RAM, storage, CPU cores, battery level/temperature, Android thermal status and observed end-to-end tokens/sec when available (not per-app energy use).
-- **Knowledge packs:** select multiple TXT/Markdown/text-layer PDFs together or use the Android share sheet. Indexed text stays encrypted; the library limits still apply. Share plain text directly into the composer.
+- **Knowledge packs:** select multiple TXT/Markdown/PDFs together (including scanned pages) or use the Android share sheet. Indexed text stays encrypted; the library limits still apply. Share plain text directly into the composer.
 - **Quick / Deep** composer control switches Dory reasoning; Qwen remains Quick-only. Download recovery retries transient direct-transfer failures with bounded backoff and retained partial bytes.
 - **Backup & restore:** portable password-encrypted AES-256-GCM backups (PBKDF2-HMAC-SHA256, 600,000 iterations) of chats, screenshots, indexed document text and selected preferences. Restore merges copies rather than replacing existing data. Models, original documents, update jobs and logs are excluded. Protect backups separately; deleting a chat does not erase an exported backup.
 - **Offline readiness** checks cached model, engine, library and microphone status, and offers a test prompt. It does not certify offline behaviour automatically.

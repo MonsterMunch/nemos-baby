@@ -3,6 +3,16 @@ package ie.dory.pocket;
 import android.content.Context;
 import android.content.ContentResolver;
 import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+import java.util.concurrent.TimeUnit;
 import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.Build;
@@ -21,10 +31,13 @@ import java.util.regex.*;
 import javax.crypto.*;
 import javax.crypto.spec.GCMParameterSpec;
 
-/** Small offline lexical document index. Only encrypted extracted chunks are persisted. */
+/** Encrypted document vault; persistent SQLite postings contain keyed term hashes, not text. */
 final class LocalDocuments {
     private static final String PREFIX="nemo.document.v1.";
-    private static final int MAX_DOCUMENTS=24, MAX_TEXT=500000, MAX_TOTAL=4000000, MAX_FILE=24*1024*1024, MAX_PAGES=400;
+    private static final int MAX_TEXT=500000, MAX_FILE=24*1024*1024, MAX_PAGES=400;
+    private static final long RESERVE=256L*1024*1024;
+    private static final String INDEX_KEY="nemo.document.index.hmac.v2";
+    private boolean reconciled;private SecretKey indexKey;
     private static final Pattern TERMS=Pattern.compile("[\\p{L}\\p{N}]+");
     private static final Set<String> STOP=new HashSet<>(Arrays.asList("the","a","an","and","or","of","in","on","to","for","is","are","it","what","how","do","does","i","me","my","can","could","you","with","from","about","please","tell","this","that","as","be","by","at","should","would"));
     private final Context context;private final File dir;private final KeyStore keys;
@@ -62,35 +75,91 @@ final class LocalDocuments {
         Set<String> ids=new TreeSet<>();File[] files=dir.listFiles();if(files==null)throw new IOException("Cannot read library");
         for(File f:files){String name=f.getName();if(name.endsWith(".enc")||name.endsWith(".enc.bak")){String id=name.substring(0,name.indexOf(".enc"));try{valid(id);ids.add(id);}catch(IOException ignored){}}}return ids;
     }
-    private ArrayList<JSONObject> load()throws Exception{
-        ArrayList<JSONObject> docs=new ArrayList<>();
-        for(String id:ids()){JSONObject value=read(id);if(value!=null)docs.add(value);}
-        return docs;
+    private SQLiteDatabase database()throws Exception{
+        File path=new File(context.getFilesDir(),"document-index-v2.db");
+        indexKey=(SecretKey)keys.getKey(INDEX_KEY,null);
+        if(indexKey==null){
+            if(path.exists()&&!SQLiteDatabase.deleteDatabase(path))throw new IOException("Cannot reset old index");
+            KeyGenerator gen=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256,"AndroidKeyStore");
+            gen.init(new KeyGenParameterSpec.Builder(INDEX_KEY,KeyProperties.PURPOSE_SIGN|KeyProperties.PURPOSE_VERIFY).setKeySize(256).setDigests(KeyProperties.DIGEST_SHA256).build());indexKey=gen.generateKey();
+        }
+        SQLiteDatabase db=SQLiteDatabase.openOrCreateDatabase(path,null);
+        try{
+            db.execSQL("PRAGMA secure_delete=ON");
+            db.execSQL("CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY,chars INTEGER NOT NULL,parts INTEGER NOT NULL)");
+            db.execSQL("CREATE TABLE IF NOT EXISTS chunks(doc TEXT NOT NULL,part INTEGER NOT NULL,len INTEGER NOT NULL,PRIMARY KEY(doc,part))");
+            db.execSQL("CREATE TABLE IF NOT EXISTS postings(term TEXT NOT NULL,doc TEXT NOT NULL,part INTEGER NOT NULL,tf INTEGER NOT NULL,PRIMARY KEY(term,doc,part))");
+            db.execSQL("CREATE INDEX IF NOT EXISTS postings_doc ON postings(doc)");
+            if(!reconciled){reconcile(db);reconciled=true;}return db;
+        }catch(Exception e){db.close();throw e;}
     }
-    JSONArray summaries()throws Exception{
-        JSONArray list=new JSONArray();for(JSONObject doc:load())list.put(new JSONObject().put("id",doc.getString("id")).put("name",doc.getString("name")).put("chars",doc.getInt("chars")).put("chunks",doc.getJSONArray("chunks").length()));return list;
+    private void removeIndex(SQLiteDatabase db,String id){
+        db.delete("postings","doc=?",new String[]{id});db.delete("chunks","doc=?",new String[]{id});db.delete("docs","id=?",new String[]{id});
+    }
+    private void reconcile(SQLiteDatabase db)throws Exception{
+        Set<String> files=ids(),known=new HashSet<>();
+        try(Cursor c=db.rawQuery("SELECT id FROM docs",null)){while(c.moveToNext())known.add(c.getString(0));}
+        for(String id:known)if(!files.contains(id)){db.beginTransaction();try{removeIndex(db,id);db.setTransactionSuccessful();}finally{db.endTransaction();}}
+        for(String id:files)if(!known.contains(id)){JSONObject doc=read(id);if(doc!=null)indexDocument(db,doc);}
+    }
+    private String hash(Mac mac,String term){
+        byte[] bytes=mac.doFinal(term.getBytes(StandardCharsets.UTF_8)); StringBuilder hex=new StringBuilder(64);for(byte b:bytes){int v=b&255;hex.append("0123456789abcdef".charAt(v>>>4)).append("0123456789abcdef".charAt(v&15));}return hex.toString();
+    }
+    private Mac termMac()throws Exception{Mac mac=Mac.getInstance("HmacSHA256");mac.init(indexKey);return mac;}
+    private void indexDocument(SQLiteDatabase db,JSONObject doc)throws Exception{
+        String id=doc.getString("id");JSONArray chunks=doc.getJSONArray("chunks");Mac mac=termMac();Map<String,String> memo=new HashMap<>();
+        db.beginTransaction();try{
+            removeIndex(db,id);
+            db.execSQL("INSERT INTO docs(id,chars,parts) VALUES(?,?,?)",new Object[]{id,doc.getInt("chars"),chunks.length()});
+            try(android.database.sqlite.SQLiteStatement chunkStmt=db.compileStatement("INSERT INTO chunks(doc,part,len) VALUES(?,?,?)");
+                android.database.sqlite.SQLiteStatement postingStmt=db.compileStatement("INSERT INTO postings(term,doc,part,tf) VALUES(?,?,?,?)")){
+                for(int i=0;i<chunks.length();i++){
+                    Map<String,Integer> words=tokens(chunks.getJSONObject(i).getString("text"));int len=0;for(int tf:words.values())len+=tf;
+                    chunkStmt.bindString(1,id);chunkStmt.bindLong(2,i);chunkStmt.bindLong(3,len);chunkStmt.executeInsert();
+                    for(Map.Entry<String,Integer> word:words.entrySet()){String tagged=memo.get(word.getKey());if(tagged==null){tagged=hash(mac,word.getKey());if(memo.size()<20000)memo.put(word.getKey(),tagged);}
+                        postingStmt.bindString(1,tagged);postingStmt.bindString(2,id);postingStmt.bindLong(3,i);postingStmt.bindLong(4,word.getValue());postingStmt.executeInsert();}
+                }
+            }
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+    private void checkSpace(int chars)throws IOException{
+        if(dir.getUsableSpace()<RESERVE+24L*chars)throw new IOException("Not enough free storage for the document and index (256 MB reserve)");
+    }
+    private void storeDocument(JSONObject doc)throws Exception{
+        String id=doc.getString("id");checkSpace(doc.getInt("chars"));
+        try(SQLiteDatabase db=database()){
+            try{save(doc);indexDocument(db,doc);}catch(Exception e){try{keys.deleteEntry(PREFIX+id);file(id).delete();}catch(Exception ignored){}throw e;}
+        }
+    }
+    int count()throws Exception{try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT COUNT(*) FROM docs",null)){return c.moveToFirst()?c.getInt(0):0;}}
+    JSONArray summaries(int offset,int limit)throws Exception{
+        JSONArray list=new JSONArray();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT id FROM docs ORDER BY id LIMIT ? OFFSET ?",new String[]{String.valueOf(limit),String.valueOf(offset)})){
+            while(c.moveToNext()){JSONObject doc=read(c.getString(0));if(doc!=null)list.put(new JSONObject().put("id",doc.getString("id")).put("name",doc.getString("name")).put("chars",doc.getInt("chars")).put("chunks",doc.getJSONArray("chunks").length()));}
+        }return list;
     }
     JSONArray exportIndex()throws Exception{
-        JSONArray result=new JSONArray();for(JSONObject doc:load())result.put(doc);return result;
+        JSONArray result=new JSONArray();long bytes=0;for(String id:ids()){JSONObject doc=read(id);if(doc==null)continue;bytes+=doc.toString().getBytes(StandardCharsets.UTF_8).length;if(bytes>24L*1024*1024)throw new IOException("Document backup exceeds 24 MB of indexed text; export smaller libraries or retain original files separately");result.put(doc);}return result;
     }
     int restoreIndex(JSONArray incoming)throws Exception{
-        ArrayList<JSONObject> existing=load();int total=0;for(JSONObject d:existing)total+=d.getInt("chars");
         int count=0;
         for(int i=0;i<incoming.length();i++){
             JSONObject d=incoming.getJSONObject(i);int chars=d.getInt("chars");String name=d.getString("name");JSONArray chunks=d.getJSONArray("chunks");
-            if(existing.size()+count>=MAX_DOCUMENTS||total+chars>MAX_TOTAL)throw new IOException("Document library capacity reached");
             if(chars<=0||chars>MAX_TEXT||name.length()>160||chunks.length()<1||chunks.length()>3000)throw new IOException("Invalid document snapshot");
             long textSize=0;for(int j=0;j<chunks.length();j++){JSONObject c=chunks.getJSONObject(j);String value=c.getString("text");if(value.length()>600||c.getString("location").length()>160)throw new IOException("Invalid document excerpt");textSize+=value.length();}
             if(textSize>MAX_TEXT*2L)throw new IOException("Excessive document excerpts");
-            String id=UUID.randomUUID().toString();try{save(new JSONObject().put("id",id).put("name",name).put("chars",chars).put("chunks",chunks));}catch(Exception e){try{delete(id);}catch(Exception ignored){}throw e;}total+=chars;count++;
+            String id=UUID.randomUUID().toString();storeDocument(new JSONObject().put("id",id).put("name",name).put("chars",chars).put("chunks",chunks));count++;
         }
         return count;
     }
-    void delete(String id)throws Exception{keys.deleteEntry(PREFIX+valid(id));file(id).delete();}
+    void delete(String id)throws Exception{
+        keys.deleteEntry(PREFIX+valid(id));file(id).delete();
+        try(SQLiteDatabase db=database()){db.beginTransaction();try{removeIndex(db,id);db.setTransactionSuccessful();}finally{db.endTransaction();}}
+    }
     void clear()throws Exception{
-        // Remove all document keys, including orphaned keys. Never touch the chat vault.
-        ArrayList<String> aliases=Collections.list(keys.aliases());for(String alias:aliases)if(alias.startsWith(PREFIX))keys.deleteEntry(alias);
+        ArrayList<String> aliases=Collections.list(keys.aliases());for(String alias:aliases)if(alias.startsWith(PREFIX)||alias.equals(INDEX_KEY))keys.deleteEntry(alias);
         for(String id:ids())file(id).delete();
+        File index=new File(context.getFilesDir(),"document-index-v2.db");if(index.exists()&&!SQLiteDatabase.deleteDatabase(index))throw new IOException("Could not remove index");reconciled=false;indexKey=null;
     }
     private static String clean(String s){return s.replaceAll("\\s+"," ").trim();}
     private static void chunk(JSONArray out,String text,String location)throws JSONException{
@@ -110,30 +179,41 @@ final class LocalDocuments {
             return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(out.toByteArray())).toString();
         }catch(CharacterCodingException e){throw new IOException("Text file must be UTF-8");}
     }
-    private int readPdf(Uri uri,JSONArray chunks)throws Exception{
-        if(Build.VERSION.SDK_INT<35)throw new IOException("PDF text extraction needs Android 15 or later. Import a TXT or Markdown version instead.");
+    private String ocrPage(PdfRenderer.Page page,TextRecognizer recognizer)throws Exception{
+        double factor=Math.min(2.8,Math.sqrt(4000000.0/((double)page.getWidth()*page.getHeight())));
+        int w=Math.max(1,(int)(page.getWidth()*factor)),h=Math.max(1,(int)(page.getHeight()*factor));
+        Bitmap bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);bitmap.eraseColor(Color.WHITE);
+        Matrix matrix=new Matrix();matrix.setScale((float)factor,(float)factor);com.google.android.gms.tasks.Task<com.google.mlkit.vision.text.Text> task=null;
+        try{page.render(bitmap,null,matrix,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);task=recognizer.process(InputImage.fromBitmap(bitmap,0));return Tasks.await(task,45,TimeUnit.SECONDS).getText();}
+        catch(Exception e){throw new IOException("Offline OCR could not read a PDF page",e);}
+        finally{if(task==null||task.isComplete())bitmap.recycle();else task.addOnCompleteListener(t->bitmap.recycle());}
+    }
+    private int readPdf(Uri uri,JSONArray chunks,java.util.function.Consumer<String> progress)throws Exception{
         ParcelFileDescriptor fd=context.getContentResolver().openFileDescriptor(uri,"r");
         if(fd==null)throw new IOException("Could not open local PDF");
         long size=fd.getStatSize();if(size<0||size>MAX_FILE){fd.close();throw new IOException("Use a downloaded PDF no larger than 24 MB");}
         PdfRenderer renderer;
         try{renderer=new PdfRenderer(fd);}catch(Exception e){fd.close();throw new IOException("PDF cannot be opened (encrypted, damaged or unsupported)");}
-        int chars=0;
+        int chars=0;TextRecognizer recognizer=null;
         try(PdfRenderer pdf=renderer){
-            if(pdf.getPageCount()>MAX_PAGES)throw new IOException("PDF exceeds 400 pages; split it into parts");
-            for(int i=0;i<pdf.getPageCount();i++)try(PdfRenderer.Page page=pdf.openPage(i)){
+            int pages=pdf.getPageCount();if(pages>MAX_PAGES)throw new IOException("PDF exceeds 400 pages; split it into parts");
+            for(int i=0;i<pages;i++)try(PdfRenderer.Page page=pdf.openPage(i)){
+                if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("Import cancelled");
                 StringBuilder text=new StringBuilder();
-                for(android.graphics.pdf.content.PdfPageTextContent content:page.getTextContents()){
+                if(Build.VERSION.SDK_INT>=35)for(android.graphics.pdf.content.PdfPageTextContent content:page.getTextContents()){
                     String v=content.getText();if(v!=null){if(chars+text.length()+v.length()+1>MAX_TEXT)throw new IOException("PDF has too much text; split it");text.append(v).append(' ');}
                 }
-                chars+=text.length();chunk(chunks,text.toString(),"Page "+(i+1));
+                boolean scanned=text.toString().trim().isEmpty();
+                if(progress!=null)progress.accept((scanned?"Offline OCR":"Extracting text")+" · page "+(i+1)+"/"+pages);
+                if(scanned){if(recognizer==null)recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);text.append(ocrPage(page,recognizer));}
+                if(chars+text.length()>MAX_TEXT)throw new IOException("PDF has too much text; split it");
+                chars+=text.length();chunk(chunks,text.toString(),"Page "+(i+1)+(scanned?" (OCR)":""));
             }
-        }
+        }finally{if(recognizer!=null)recognizer.close();}
         return chars;
     }
-    String importDocument(Uri uri)throws Exception{
+    String importDocument(Uri uri,java.util.function.Consumer<String> progress)throws Exception{
         if(uri==null||!"content".equals(uri.getScheme()))throw new IOException("Choose a file with Android's document picker");
-        ArrayList<JSONObject> existing=load();if(existing.size()>=MAX_DOCUMENTS)throw new IOException("Library is full (24 documents)");
-        int total=0;for(JSONObject doc:existing)total+=doc.optInt("chars");
         ContentResolver resolver=context.getContentResolver();String name="Document";long size=-1;
         try(Cursor c=resolver.query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
             if(c!=null&&c.moveToFirst()){if(!c.isNull(0))name=c.getString(0);if(!c.isNull(1))size=c.getLong(1);}
@@ -141,36 +221,46 @@ final class LocalDocuments {
         if(size>MAX_FILE)throw new IOException("Files must be 24 MB or smaller");
         String mime=resolver.getType(uri),lower=name.toLowerCase(Locale.ROOT);name=clean(name);if(name.length()>160)name=name.substring(0,160);
         JSONArray chunks=new JSONArray();int chars;
-        if("application/pdf".equals(mime)||lower.endsWith(".pdf"))chars=readPdf(uri,chunks);
+        if("application/pdf".equals(mime)||lower.endsWith(".pdf"))chars=readPdf(uri,chunks,progress);
         else if(lower.endsWith(".txt")||lower.endsWith(".md")||lower.endsWith(".markdown")||"text/plain".equals(mime)||"text/markdown".equals(mime)){
             String raw=readText(uri);chars=raw.length();if(chars>MAX_TEXT)throw new IOException("Text exceeds 500,000 characters; split it");chunk(chunks,raw,"Section");
         }else throw new IOException("Use PDF, UTF-8 TXT or Markdown");
-        if(chunks.length()==0)throw new IOException("No searchable text. Scanned PDFs need OCR before import.");
-        if(total+chars>MAX_TOTAL)throw new IOException("Library text limit reached; remove a document first");
+        if(chunks.length()==0)throw new IOException("No searchable text was found, including after offline OCR.");
         String id=UUID.randomUUID().toString();
-        try{save(new JSONObject().put("id",id).put("name",name).put("chars",chars).put("chunks",chunks));}
-        catch(Exception e){try{delete(id);}catch(Exception ignored){}throw e;}
+        storeDocument(new JSONObject().put("id",id).put("name",name).put("chars",chars).put("chunks",chunks));
         return name;
     }
     private static Map<String,Integer> tokens(String value){
         Map<String,Integer> map=new HashMap<>();Matcher m=TERMS.matcher(value.toLowerCase(Locale.ROOT));while(m.find()){String w=m.group();if(w.length()>1&&!STOP.contains(w))map.put(w,map.getOrDefault(w,0)+1);}return map;
     }
-    private static final class Match {JSONObject source;Map<String,Integer> words;double score;int length;Match(JSONObject source,Map<String,Integer> words,int length){this.source=source;this.words=words;this.length=length;}}
+    private static final class Match{
+        final String id;final int part;double score;Match(String id,int part){this.id=id;this.part=part;}
+    }
+    private static void keep(PriorityQueue<Match> top,Match item){
+        if(item==null)return;if(top.size()<64)top.add(item);else if(item.score>top.peek().score){top.poll();top.add(item);}
+    }
     JSONArray search(String query)throws Exception{
         Map<String,Integer> terms=tokens(query);if(terms.isEmpty())throw new IOException("Use a more specific document question");
-        ArrayList<Match> matches=new ArrayList<>();Map<String,Integer> df=new HashMap<>();int count=0,totalLength=0;
-        for(JSONObject doc:load()){
-            JSONArray rows=doc.getJSONArray("chunks");for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);String text=row.getString("text");Map<String,Integer> words=tokens(text);int length=0;for(int frequency:words.values())length+=frequency;count++;totalLength+=length;
-                Map<String,Integer> overlap=new HashMap<>();for(String term:terms.keySet())if(words.containsKey(term)){df.put(term,df.getOrDefault(term,0)+1);overlap.put(term,words.get(term));}
-                if(!overlap.isEmpty())matches.add(new Match(new JSONObject().put("id",doc.getString("id")).put("title",doc.getString("name")).put("location",row.getString("location")).put("excerpt",text),overlap,length));
+        PriorityQueue<Match> top=new PriorityQueue<>(Comparator.comparingDouble(m->m.score));
+        try(SQLiteDatabase db=database()){
+            Mac mac=termMac();List<String> tags=new ArrayList<>();for(String term:new TreeSet<>(terms.keySet())){tags.add(hash(mac,term));if(tags.size()==48)break;}
+            String[] args=tags.toArray(new String[0]);String placeholders=String.join(",",Collections.nCopies(args.length,"?"));
+            long count=0;double avg=1;
+            try(Cursor c=db.rawQuery("SELECT COUNT(*),COALESCE(AVG(len),1) FROM chunks",null)){if(c.moveToFirst()){count=c.getLong(0);avg=Math.max(1,c.getDouble(1));}}
+            Map<String,Double> idf=new HashMap<>();
+            try(Cursor c=db.rawQuery("SELECT term,COUNT(*) FROM postings WHERE term IN ("+placeholders+") GROUP BY term",args)){while(c.moveToNext()){long df=c.getLong(1);idf.put(c.getString(0),Math.log(1+(count-df+.5)/(df+.5)));}}
+            Match current=null;
+            try(Cursor c=db.rawQuery("SELECT p.doc,p.part,p.term,p.tf,c.len FROM postings p JOIN chunks c ON c.doc=p.doc AND c.part=p.part WHERE p.term IN ("+placeholders+") ORDER BY p.doc,p.part",args)){
+                while(c.moveToNext()){String id=c.getString(0);int part=c.getInt(1);if(current==null||!id.equals(current.id)||part!=current.part){keep(top,current);current=new Match(id,part);}
+                    double tf=c.getDouble(3),length=c.getDouble(4);current.score+=idf.getOrDefault(c.getString(2),0.0)*tf*2.2/(tf+1.2*(.25+.75*length/avg));}
+                keep(top,current);
             }
         }
-        if(matches.isEmpty())throw new IOException("No relevant text in your local library; try other search terms");
-        double avg=Math.max(1,totalLength/(double)Math.max(1,count));
-        for(Match m:matches)for(String term:m.words.keySet()){double tf=m.words.get(term),idf=Math.log(1+(count-df.get(term)+.5)/(df.get(term)+.5));m.score+=idf*tf*2.2/(tf+1.2*(.25+.75*m.length/avg));}
-        matches.sort((a,b)->Double.compare(b.score,a.score));JSONArray result=new JSONArray();Set<String> unique=new HashSet<>();
-        for(Match m:matches){if(!unique.add(m.source.optString("excerpt")))continue;result.put(m.source);if(result.length()>=3)break;}
-        return result;
+        ArrayList<Match> ranked=new ArrayList<>(top);ranked.sort((a,b)->Double.compare(b.score,a.score));JSONArray result=new JSONArray();Set<String> unique=new HashSet<>();
+        String lastId=null;JSONObject doc=null;
+        for(Match m:ranked){if(!m.id.equals(lastId)){doc=read(m.id);lastId=m.id;}if(doc==null)continue;JSONObject row=doc.getJSONArray("chunks").getJSONObject(m.part);String excerpt=row.getString("text");if(!unique.add(excerpt))continue;
+            result.put(new JSONObject().put("id",m.id).put("title",doc.getString("name")).put("location",row.getString("location")).put("excerpt",excerpt));if(result.length()==3)break;}
+        if(result.length()==0)throw new IOException("No relevant text in your local library; try other search terms");return result;
     }
     static String evidence(JSONArray sources){StringBuilder b=new StringBuilder();for(int i=0;i<sources.length();i++){JSONObject s=sources.optJSONObject(i);if(s!=null)b.append("[").append(i+1).append("] ").append(JSONObject.quote(s.optString("title"))).append(" ").append(JSONObject.quote(s.optString("location"))).append(": ").append(JSONObject.quote(s.optString("excerpt"))).append("\n");}return b.toString();}
     static JSONArray citationMetadata(JSONArray sources)throws JSONException{JSONArray list=new JSONArray();for(int i=0;i<sources.length();i++){JSONObject s=sources.getJSONObject(i);list.put(new JSONObject().put("title",s.getString("title")).put("location",s.getString("location")));}return list;}

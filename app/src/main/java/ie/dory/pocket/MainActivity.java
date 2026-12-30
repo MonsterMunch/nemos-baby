@@ -584,29 +584,37 @@ public final class MainActivity extends Activity {
     }
     private void importLocalDocuments(ArrayList<android.net.Uri> uris){
         if(uris.isEmpty()||libraryBusy||busy)return;
-        if(uris.size()>24){Toast.makeText(this,"Select up to 24 files at a time",Toast.LENGTH_LONG).show();return;}
         libraryBusy=true;controls();state("Indexing knowledge pack locally…",BrainView.LOAD);
         imageWorker.execute(()->{
-            int imported=0;ArrayList<String> failures=new ArrayList<>();
+            int imported=0,failed=0;ArrayList<String> failures=new ArrayList<>();LocalDocuments library=null;
             for(int i=0;i<uris.size()&&!closed;i++){
                 final int progressIndex=i+1;state("Indexing file "+progressIndex+" of "+uris.size(),BrainView.LOAD);
-                try{new LocalDocuments(this).importDocument(uris.get(i));imported++;}
-                catch(Exception e){failures.add("File "+progressIndex+": "+(e instanceof IOException?e.getMessage():"Could not import"));log("Document import failed: "+e.getClass().getSimpleName());}
+                try{if(library==null)library=new LocalDocuments(this);library.importDocument(uris.get(i),phase->state("File "+progressIndex+"/"+uris.size()+" · "+phase,BrainView.LOAD));imported++;}
+                catch(Exception e){failed++;if(failures.size()<30)failures.add("File "+progressIndex+": "+(e instanceof IOException?e.getMessage():"Could not import"));log("Document import failed: "+e.getClass().getSimpleName());}
             }
-            final int count=imported;runOnUiThread(()->{if(!closed){libraryBusy=false;controls();state(count+" document(s) indexed · offline",BrainView.IDLE);if(!failures.isEmpty())new AlertDialog.Builder(this).setTitle(count+" imported · "+failures.size()+" failed").setMessage(android.text.TextUtils.join("\n",failures)).setPositiveButton("OK",(d,w)->showDocumentLibrary()).show();else if(foreground)showDocumentLibrary();}});
+            final int count=imported,totalFailed=failed;runOnUiThread(()->{if(!closed){libraryBusy=false;controls();state(count+" document(s) indexed · offline",BrainView.IDLE);if(!failures.isEmpty())new AlertDialog.Builder(this).setTitle(count+" imported · "+totalFailed+" failed").setMessage(android.text.TextUtils.join("\n",failures)).setPositiveButton("OK",(d,w)->showDocumentLibrary()).show();else if(foreground)showDocumentLibrary();}});
         });
     }
-    private void showDocumentLibrary(){
+    private void showDocumentLibrary(){showDocumentLibrary(0);}
+    private void showDocumentLibrary(int requestedOffset){
         if(busy||listening||libraryBusy){Toast.makeText(this,"Finish the current operation first",Toast.LENGTH_SHORT).show();return;}
-        libraryBusy=true;controls();
+        libraryBusy=true;controls();state("Opening local document index…",BrainView.LOAD);
         imageWorker.execute(()->{
-            JSONArray list=null;try{list=new LocalDocuments(this).summaries();}catch(Exception e){log("Document library load failed: "+e.getClass().getSimpleName());}
-            final JSONArray docs=list;runOnUiThread(()->{if(closed)return;libraryBusy=false;controls();if(!foreground)return;
+            JSONArray list=null;int total=0,offset=0;try{LocalDocuments library=new LocalDocuments(this);total=library.count();offset=Math.min(requestedOffset,Math.max(0,((total-1)/40)*40));list=library.summaries(offset,40);}catch(Exception e){log("Document library load failed: "+e.getClass().getSimpleName());}
+            final JSONArray docs=list;final int all=total,page=offset;runOnUiThread(()->{if(closed)return;libraryBusy=false;controls();if(!foreground)return;
+                state(ready?"Ready · offline":"Local library available",BrainView.IDLE);
                 if(docs==null){Toast.makeText(this,"Encrypted library unavailable",Toast.LENGTH_LONG).show();return;}
-                LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));form.addView(text("Local documents · "+docs.length()+" of 24. PDF text (Android 15+), UTF-8 TXT and Markdown. Scanned PDFs need OCR first. Import multiple downloaded files as a knowledge pack; search never uses the network.",13,MUTED));
-                for(int i=0;i<docs.length();i++){JSONObject doc=docs.optJSONObject(i);if(doc==null)continue;LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.addView(text(doc.optString("name")+"\n"+doc.optInt("chunks")+" excerpts",14,TEXT),new LinearLayout.LayoutParams(0,-2,1));Button del=button("Delete",PANEL,0xffff8a8a);row.addView(del,new LinearLayout.LayoutParams(-2,dp(44)));form.addView(row);del.setOnClickListener(v->confirmDocumentDeletion(doc.optString("id"),doc.optString("name")));}
+                LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));
+                form.addView(text(all+" local documents · "+gb(getFilesDir().getUsableSpace())+" free storage\nPDF, TXT, Markdown. Scanned pages use offline Latin-script OCR. Search never uses the network.",13,MUTED));
+                LinearLayout navigation=new LinearLayout(this);navigation.setGravity(Gravity.CENTER_VERTICAL);
+                Button prev=button("‹ Previous",PANEL,ACCENT),next=button("Next ›",PANEL,ACCENT);
+                navigation.addView(prev,new LinearLayout.LayoutParams(0,dp(44),1));navigation.addView(text(all==0?"Empty":(page+1)+"–"+Math.min(page+40,all)+" / "+all,12,MUTED));navigation.addView(next,new LinearLayout.LayoutParams(0,dp(44),1));
+                prev.setEnabled(page>0);next.setEnabled(page+40<all);form.addView(navigation);
+                ArrayList<Button> deletes=new ArrayList<>();
+                for(int i=0;i<docs.length();i++){JSONObject doc=docs.optJSONObject(i);LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.addView(text(doc.optString("name")+"\n"+doc.optInt("chunks")+" excerpts",14,TEXT),new LinearLayout.LayoutParams(0,-2,1));Button del=button("Delete",PANEL,0xffff8a8a);row.addView(del,new LinearLayout.LayoutParams(-2,dp(44)));form.addView(row);deletes.add(del);}
                 ScrollView listView=new ScrollView(this);listView.addView(form);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Offline document library").setView(listView).setNegativeButton("Close",null).setNeutralButton("Clear all",(d,w)->confirmDocumentDeletion(null,null)).setPositiveButton("Import files",(d,w)->chooseLocalDocument()).create();
-                for(int i=1;i<form.getChildCount();i++){View child=form.getChildAt(i);if(child instanceof LinearLayout){View delete=((LinearLayout)child).getChildAt(1);final JSONObject doc=docs.optJSONObject(i-1);if(doc!=null)delete.setOnClickListener(v->{dialog.dismiss();confirmDocumentDeletion(doc.optString("id"),doc.optString("name"));});}}
+                prev.setOnClickListener(v->{dialog.dismiss();showDocumentLibrary(page-40);});next.setOnClickListener(v->{dialog.dismiss();showDocumentLibrary(page+40);});
+                for(int i=0;i<deletes.size();i++){final JSONObject doc=docs.optJSONObject(i);deletes.get(i).setOnClickListener(v->{dialog.dismiss();confirmDocumentDeletion(doc.optString("id"),doc.optString("name"));});}
                 dialog.show();
             });
         });
@@ -1131,7 +1139,7 @@ public final class MainActivity extends Activity {
     private void showOfflineReadiness(){
         if(libraryBusy||busy)return;
         libraryBusy=true;controls();imageWorker.execute(()->{
-            String docs;try{docs=new LocalDocuments(this).summaries().length()+" indexed documents";}catch(Exception e){docs="Library unavailable";}
+            String docs;try{docs=new LocalDocuments(this).count()+" indexed documents";}catch(Exception e){docs="Library unavailable";}
             final String summary=docs;runOnUiThread(()->{if(closed)return;libraryBusy=false;controls();
                 String value=(installedModel(variant)?"✓ Model cached":"✗ Model download required")+"\n"+(ready&&engine!=null&&engine.isAlive()?"✓ Local engine ready":"○ Local engine not running")+"\n"+(vaultReady?"✓ Chat vault available":"✗ Chat vault unavailable")+"\n"+summary+"\n"+(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED?"✓ Microphone permission":"○ Microphone permission not granted")+"\nTinyASR English is bundled; actual recognition not tested by this check.\n"+(networkAvailable()?"Internet currently available":"No validated internet connection")+"\n\nFor an actual offline check, enable airplane mode, turn off Wi-Fi and send a test question. Web search and updates require internet.";
                 new AlertDialog.Builder(this).setTitle("Offline readiness").setMessage(value).setNegativeButton("Close",null).setPositiveButton("Try offline prompt",(d,w)->{if(!busy){input.setText("What is 7 times 8? Answer in one sentence.");webNext=false;docsNext=false;controls();if(ready)ask();else boot();}}).show();
@@ -1192,7 +1200,7 @@ public final class MainActivity extends Activity {
                 }else{
                     JSONObject snapshot;try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("Cannot open backup");snapshot=PortableBackup.read(in,password);}
                     JSONArray incoming=snapshot.getJSONArray("chats"),docs=snapshot.getJSONArray("documents");
-                    if(incoming.length()>500||docs.length()>24)throw new IOException("Backup exceeds restore limits");
+                    if(incoming.length()>500)throw new IOException("Backup exceeds restore limits");
                     int successes=0,docCount=0,failed=0;restored=true;
                     for(int i=0;i<incoming.length();i++)try{
                         JSONObject chat=incoming.getJSONObject(i);JSONArray rows=chat.getJSONArray("messages");if(rows.length()>5000)throw new IOException("Chat exceeds restore limits");
@@ -1204,7 +1212,7 @@ public final class MainActivity extends Activity {
                     settings=snapshot.optJSONObject("settings");report="Restored "+successes+" chat(s) and "+docCount+" document(s). "+failed+" item(s) failed or exceeded limits. Existing data was retained.";
                 }
             }catch(javax.crypto.AEADBadTagException e){report="Wrong password or damaged backup. Nothing was restored.";}
-            catch(Exception e){report="Backup operation failed: "+e.getClass().getSimpleName()+(restored?" · some items may have been imported":"");}
+            catch(Exception e){report="Backup operation failed: "+(e instanceof IOException?e.getMessage():e.getClass().getSimpleName())+(restored?" · some items may have been imported":"");}
             finally{Arrays.fill(password,'\0');}
             final String resultText=report;final boolean refresh=restored;final JSONObject settingsData=settings;
             runOnUiThread(()->{if(closed)return;libraryBusy=false;backupBusy=false;if(refresh){if(settingsData!=null)restoreSettings(settingsData);loadChats();if(ready&&activeThreads!=configuredThreads(variant)){stopEngine();boot();}}controls();state(ready?"Ready · offline":"Backup operation finished",BrainView.IDLE);if(foreground)new AlertDialog.Builder(this).setTitle("Backup & restore").setMessage(resultText).setPositiveButton("OK",null).show();else Toast.makeText(this,resultText,Toast.LENGTH_LONG).show();});
