@@ -16,6 +16,12 @@ Run **NVIDIA Nemotron-Labs Dory 2.0 4B** or **Qwen2.5 1.5B** locally on your And
 
 [![SHARE ON WHATSAPP](https://img.shields.io/badge/SHARE-WHATSAPP-25D366?style=for-the-badge&logo=whatsapp&logoColor=white)](https://wa.me/?text=https%3A%2F%2Fgithub.com%2FMonsterMunch%2Fnemos-baby%2Freleases)
 
+## A prepper’s wet dream
+
+No signal? No cloud? No problem. Once the app and selected model are downloaded, local chat and bundled English dictation can run without internet. Keep your emergency plans, equipment manuals and reference guides on your phone.
+
+**Coming next:** [offline document RAG](https://github.com/MonsterMunch/nemos-baby/issues/55) — import your own reference documents, search them and get answers with citations, entirely on-device. This is planned, not yet shipped. Today you can paste text or extract text from screenshots locally.
+
 ## Available models
 
 | Model | Download | Status |
