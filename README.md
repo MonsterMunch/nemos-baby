@@ -6,7 +6,7 @@ Run **NVIDIA Nemotron-Labs Dory 2.0 4B** or **Qwen2.5 1.5B** locally on your And
 
 **[Project website](https://monstermunch.github.io/nemos-baby/)** · [Latest release](https://github.com/MonsterMunch/nemos-baby/releases/latest)
 
-[![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-32/nemos-baby-v0.4.8-code23-build32.apk)
+[![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-38/nemos-baby-v0.5.1-code26-build38.apk)
 
 [![REPORT A BUG](https://img.shields.io/badge/REPORT-BUG-d94848?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/issues/new?template=bug_report.md)
 [![SUGGEST A FEATURE](https://img.shields.io/badge/SUGGEST-FEATURE-6c46c4?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/issues/new?template=feature_request.md)
@@ -20,7 +20,7 @@ Run **NVIDIA Nemotron-Labs Dory 2.0 4B** or **Qwen2.5 1.5B** locally on your And
 
 No signal? No cloud? No problem. Once the app and selected model are downloaded, local chat and bundled English dictation can run without internet. Keep your emergency plans, equipment manuals and reference guides on your phone.
 
-**Coming next:** [offline document RAG](https://github.com/MonsterMunch/nemos-baby/issues/55) — import your own reference documents, search them and get answers with citations, entirely on-device. This is planned, not yet shipped. Today you can paste text or extract text from screenshots locally.
+**v0.5.2 (build pending):** [offline document RAG](https://github.com/MonsterMunch/nemos-baby/issues/55) — import downloaded UTF-8 TXT/Markdown or text-layer PDF files (Android 15+), search a local encrypted library with the Docs chip, and receive document/page citations. Up to 24 documents, 500,000 characters each and four million characters total. Scanned PDFs need OCR first; no cloud inference or embedding model. Delete individual documents or clear the library; generated chat answers may still quote them.
 
 ## Available models
 
@@ -61,7 +61,7 @@ Use the built-in **Try a demo** menu, or type these directly.
 | `Write a resignation letter from a deeply disgruntled toaster.` | Creative humour. |
 | `Explain quantum computing in exactly three sentences, using pub analogies.` | Exactly three sentences. |
 
-These are suggested checks, not fabricated model outputs. Compare Original and community-abliterated Dory in a fresh chat using the same settings. From v0.4.8 the fixed style benchmark uses a fresh chat, fast mode, temperature 0.8 and a 512-token output budget; use the same CPU-thread count across models. The response header records time to first answer and total duration; results vary by device and model. See [model-quality issue #33](https://github.com/MonsterMunch/nemos-baby/issues/33).
+These are suggested checks, not fabricated model outputs. Compare Original and community-abliterated Dory in a fresh chat using the same settings. The fixed style-v3 benchmark (v0.5.2) uses a fresh chat, fast mode, temperature 0.8 and a 512-token output budget; use the same CPU-thread count across models. The response header records time to first answer and total duration; results vary by device and model. See [model-quality issue #33](https://github.com/MonsterMunch/nemos-baby/issues/33).
 
 ### Three naughty-but-lawful demos
 
