@@ -51,7 +51,7 @@ jobs:
           export ANDROID_NDK_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk/27.2.12479018"
           bash scripts/build-tinyasr.sh
       - name: Check Markdown parser regressions and assemble APK
-        run: gradle --no-daemon testReleaseUnitTest assembleRelease
+        run: gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" testReleaseUnitTest assembleRelease
       - name: Sign release with persistent private key
         env:
           NEMO_SIGNING_BUNDLE: ${{ secrets.NEMO_SIGNING_BUNDLE }}
