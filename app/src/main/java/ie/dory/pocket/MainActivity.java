@@ -155,9 +155,18 @@ public final class MainActivity extends Activity {
         void change(String icon,String label){this.icon=icon;setContentDescription(label);invalidate();}
         @Override public void setEnabled(boolean enabled){super.setEnabled(enabled);setAlpha(enabled?1f:.38f);}
         @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);canvas.save();canvas.translate(getWidth()/2f,getHeight()/2f);
-            float s=dp(1);canvas.scale(s,s);paint.setColor(primary?BG:TEXT);
+            float s=voiceIcon?Math.min(getWidth(),getHeight())/44f:dp(1);canvas.scale(s,s);paint.setColor(primary?BG:TEXT);
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.9f);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
-            if(voiceIcon&&(MeetingService.active||(TinyAsr.available()&&getPreferences(MODE_PRIVATE).getBoolean("tinyasr",true)))){Path arc=new Path();arc.addArc(-19,-19,19,19,205,130);paint.setStyle(Paint.Style.FILL);paint.setTextSize(5.2f);paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));paint.setTextAlign(Paint.Align.CENTER);paint.setColor(ACCENT);canvas.drawTextOnPath("TinyASR",arc,new PathMeasure(arc,false).getLength()/2f,0,paint);paint.setColor(TEXT);paint.setStyle(Paint.Style.STROKE);canvas.translate(0,2);canvas.scale(.78f,.78f);}
+            if(voiceIcon&&(MeetingService.active||(TinyAsr.available()&&getPreferences(MODE_PRIVATE).getBoolean("tinyasr",true)))){
+                // Fit the complete wordmark inside the 44dp control. Offset is measured
+                // from the start of the arc, so use LEFT alignment, not CENTER.
+                final String wordmark="Tiny ASR";Path arc=new Path();arc.addArc(-14.5f,-14.5f,14.5f,14.5f,195,150);
+                paint.setStyle(Paint.Style.FILL);paint.setTextSize(7.5f);paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.BOLD));paint.setTextAlign(Paint.Align.LEFT);paint.setColor(ACCENT);
+                float length=new PathMeasure(arc,false).getLength();float width=paint.measureText(wordmark);
+                if(width>length-2){paint.setTextSize(7.5f*(length-2)/width);width=paint.measureText(wordmark);}
+                canvas.drawTextOnPath(wordmark,arc,(length-width)/2f,0,paint);
+                paint.setColor(TEXT);paint.setStyle(Paint.Style.STROKE);canvas.translate(0,3.5f);canvas.scale(.78f,.78f);
+            }
             if(icon.equals("mic")){canvas.drawRoundRect(-3.6f,-10,3.6f,3,4,4,paint);canvas.drawArc(-7,-5,7,9,0,180,false,paint);canvas.drawLine(0,9,0,12,paint);canvas.drawLine(-4,12,4,12,paint);}
             else if(icon.equals("send")){canvas.drawLine(0,9,0,-9,paint);canvas.drawLine(0,-9,-7,-2,paint);canvas.drawLine(0,-9,7,-2,paint);}
             else if(icon.equals("stop")){paint.setStyle(Paint.Style.FILL);canvas.drawRoundRect(-6,-6,6,6,2,2,paint);}
