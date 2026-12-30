@@ -30,11 +30,11 @@ No signal? No cloud? No problem. Once the app and selected model are downloaded,
 | [Community-abliterated Dory 2.0 4B](https://huggingface.co/javiermtinez/NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-GGUF) | 2.69 GB | Behaviour not independently verified |
 | [Qwen2.5 1.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) | 1.12 GB | Experimental; on-device validation pending |
 
-## Personal offline encyclopaedia (v0.5.6)
+## Personal offline encyclopaedia
 
 - Web → **Search & remember** saves search excerpts, links and dates as offline entries. Recent exact-query results (24 hours) are reused; older entries can be used offline. Long-press Web for a fresh search. **Do not save** skips the cache. Docs searches imported and remembered entries; sources are excerpts, not complete webpages or independently verified facts. Clear web data removes saved web entries as well as chat excerpts.
 - **Tools & settings → Watched folder** scans a user-granted folder and subfolders for new or changed PDFs/TXT/Markdown while the app is idle, using Android's folder picker. Android may restrict Downloads root access. Originals are not modified. Changes are detected by provider file ID, size and modification date; changed files create new entries.
-- Tap mic for dictation even during generation/downloads. Long-press mic for **Meeting transcription** (TinyASR, English): an explicit microphone foreground service with visible stop control, up to two hours, encrypted text snapshots approximately every ten seconds when text changes; no audio stored. Open saved meetings from the same menu, copy or add to encyclopaedia. Other apps can still occupy the mic, Android can terminate recording, and concurrent inference may slow transcription. Backups include saved meeting transcripts; live meetings should be stopped before export.
+- **Tap mic** for dictation; **hold mic** (or tap the visible Meeting shortcut) to immediately start TinyASR meeting transcription. Tap again to stop. Encrypted text checkpoints are saved locally, no audio file is kept. The transcript is automatically indexed in Encyclopaedia; the loaded model creates AI notes (topics, decisions, actions and open questions) section-by-section when idle. Pending work resumes after reopening the app; a loaded model is needed for AI notes. Open **Meetings** or **Encyclopaedia** directly from the chat drawer. Up to two hours; other apps can still occupy the mic, Android can terminate recording, and concurrent inference may slow transcription.
 
 ## Offline toolkit (v0.5.3)
 

@@ -54,7 +54,7 @@ final class ChatVault {
         finally{if(out!=null)target.failWrite(out);}
         if(active&&!id.equals(active())&&!prefs.edit().putString("active",id).commit())throw new IOException("Could not save active chat");
     }
-    private JSONObject read(String id)throws Exception {
+    JSONObject read(String id)throws Exception {
         SecretKey secret=key(id,false);if(secret==null)return null; // Deleted key: never recreate it for restore.
         byte[] all=file(id).readFully();if(all.length<29||(all[0]&255)!=12)throw new IOException("Invalid encrypted chat");
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");

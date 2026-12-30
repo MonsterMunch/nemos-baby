@@ -43,12 +43,12 @@ public final class MeetingService extends Service {
     }
     private void checkpoint(boolean done){
         if(vault==null||id==null||transcript.isEmpty())return;
-        if(!done&&transcript.equals(lastSaved))return;
-        try{JSONObject note=new JSONObject().put("id",id).put("title",title).put("updated",System.currentTimeMillis()).put("transcript",transcript).put("complete",done);vault.save(note,false);lastSaved=transcript;lastWrite=SystemClock.elapsedRealtime();}
+        if(!done&&!ending&&transcript.equals(lastSaved))return;
+        try{JSONObject note=new JSONObject().put("id",id).put("title",title).put("updated",System.currentTimeMillis()).put("transcript",transcript).put("complete",done);vault.save(note,false);getSharedPreferences("meeting-curation",MODE_PRIVATE).edit().putLong(id,0).commit();lastSaved=transcript;lastWrite=SystemClock.elapsedRealtime();}
         catch(Exception e){status="Meeting transcript could not be saved";}
     }
     private void stopRecording(){if(asr!=null&&!ending){finishing=true;status="Finalizing meeting…";asr.stop();}else stopSelf();}
-    private void finishMeeting(String message,boolean complete){ending=true;status=message;checkpoint(complete);asr=null;active=false;finishing=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
+    private void finishMeeting(String message,boolean complete){ending=true;status=transcript.isEmpty()?"No speech detected · no meeting saved":message+" · AI notes queued";checkpoint(complete);asr=null;active=false;finishing=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
     @Override public IBinder onBind(Intent i){return null;}
-    @Override public void onDestroy(){if(asr!=null){asr.cancel();checkpoint(false);asr=null;status="Meeting interrupted · partial transcript kept";}active=false;finishing=false;main.removeCallbacksAndMessages(null);stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+    @Override public void onDestroy(){if(asr!=null){asr.cancel();ending=true;checkpoint(false);asr=null;status="Meeting interrupted · partial transcript kept";}active=false;finishing=false;main.removeCallbacksAndMessages(null);stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }
