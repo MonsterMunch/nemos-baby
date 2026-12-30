@@ -6,7 +6,7 @@ Run **NVIDIA Nemotron-Labs Dory 2.0 4B** or **Qwen2.5 1.5B** locally on your And
 
 **[Project website](https://monstermunch.github.io/nemos-baby/)** · [Latest release](https://github.com/MonsterMunch/nemos-baby/releases/latest)
 
-[![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-45/nemos-baby-v0.5.8-code33-build45.apk)
+[![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-48/nemos-baby-v0.5.11-code36-build48.apk)
 
 [![REPORT A BUG](https://img.shields.io/badge/REPORT-BUG-d94848?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/issues/new?template=bug_report.md)
 [![SUGGEST A FEATURE](https://img.shields.io/badge/SUGGEST-FEATURE-6c46c4?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/issues/new?template=feature_request.md)
@@ -34,7 +34,7 @@ No signal? No cloud? No problem. Once the app and selected model are downloaded,
 
 - Web → **Search & remember** saves search excerpts, links and dates as offline entries. Recent exact-query results (24 hours) are reused; older entries can be used offline. Long-press Web for a fresh search. **Do not save** skips the cache. Docs searches imported and remembered entries; sources are excerpts, not complete webpages or independently verified facts. Clear web data removes saved web entries as well as chat excerpts.
 - **Tools & settings → Watched folder** scans a user-granted folder and subfolders for new or changed PDFs/TXT/Markdown while the app is idle, using Android's folder picker. Android may restrict Downloads root access. Originals are not modified. Changes are detected by provider file ID, size and modification date; changed files create new entries.
-- **Tap mic** for dictation; **hold mic** (or tap the visible Meeting shortcut) to immediately start TinyASR meeting transcription. Tap again to stop. Encrypted text checkpoints are saved locally, no audio file is kept. The transcript is automatically indexed in Encyclopaedia; the loaded model creates AI notes (topics, decisions, actions and open questions) section-by-section when idle. Pending work resumes after reopening the app; a loaded model is needed for AI notes. Open **Meetings** or **Encyclopaedia** directly from the chat drawer. Up to two hours; other apps can still occupy the mic, Android can terminate recording, and concurrent inference may slow transcription.
+- **Tap mic** for dictation; **hold mic** (or tap the visible Meeting shortcut) to immediately start TinyASR meeting transcription. Tap again to stop. Encrypted text checkpoints are saved locally, no audio file is kept. The transcript is automatically indexed in Encyclopaedia; the loaded model creates AI notes (topics, decisions, actions and open questions) section-by-section when idle. Pending work resumes after reopening the app; a loaded model is needed for AI notes. Tap the underlined **Meetings** shortcut beside the composer to open saved transcripts and AI notes; **Encyclopaedia** is in the chat drawer. Up to two hours; other apps can still occupy the mic, Android can terminate recording, and concurrent inference may slow transcription.
 
 ## Offline toolkit (v0.5.3)
 
