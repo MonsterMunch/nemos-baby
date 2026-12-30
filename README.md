@@ -6,7 +6,7 @@ Run **NVIDIA Nemotron-Labs Dory 2.0 4B** or **Qwen2.5 1.5B** locally on your And
 
 **[Project website](https://monstermunch.github.io/nemos-baby/)** · [Latest release](https://github.com/MonsterMunch/nemos-baby/releases/latest)
 
-[![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-38/nemos-baby-v0.5.1-code26-build38.apk)
+[![DOWNLOAD ANDROID APK](https://img.shields.io/badge/DOWNLOAD-ANDROID%20APK-168a66?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-39/nemos-baby-v0.5.2-code27-build39.apk)
 
 [![REPORT A BUG](https://img.shields.io/badge/REPORT-BUG-d94848?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/issues/new?template=bug_report.md)
 [![SUGGEST A FEATURE](https://img.shields.io/badge/SUGGEST-FEATURE-6c46c4?style=for-the-badge&logo=github&logoColor=white)](https://github.com/MonsterMunch/nemos-baby/issues/new?template=feature_request.md)
@@ -20,7 +20,7 @@ Run **NVIDIA Nemotron-Labs Dory 2.0 4B** or **Qwen2.5 1.5B** locally on your And
 
 No signal? No cloud? No problem. Once the app and selected model are downloaded, local chat and bundled English dictation can run without internet. Keep your emergency plans, equipment manuals and reference guides on your phone.
 
-**v0.5.2 (build pending):** [offline document RAG](https://github.com/MonsterMunch/nemos-baby/issues/55) — import downloaded UTF-8 TXT/Markdown or text-layer PDF files (Android 15+), search a local encrypted library with the Docs chip, and receive document/page citations. Up to 24 documents, 500,000 characters each and four million characters total. Scanned PDFs need OCR first; no cloud inference or embedding model. Delete individual documents or clear the library; generated chat answers may still quote them.
+**v0.5.2 (build 39):** [offline document RAG](https://github.com/MonsterMunch/nemos-baby/issues/55) — import downloaded UTF-8 TXT/Markdown or text-layer PDF files (Android 15+), search a local encrypted library with the Docs chip, and receive document/page citations. Up to 24 documents, 500,000 characters each and four million characters total. Scanned PDFs need OCR first; no cloud inference or embedding model. Delete individual documents or clear the library; generated chat answers may still quote them.
 
 ## Available models
 
@@ -32,7 +32,7 @@ No signal? No cloud? No problem. Once the app and selected model are downloaded,
 
 ## What you can do
 
-**New in v0.5.0 (when published):** One-shot Web search retrieves DuckDuckGo search excerpts and displays clickable source links. Only the next message is sent to the search provider; inference remains on-device. Search can be unavailable or blocked, and excerpts are not full-page verification. v0.5.1 adds Clear retrieved sources per reply and Clear retrieved web data in chat history; both preserve generated answers, which may still quote search information. The mic shows the active TinyASR or Android offline speech engine.
+**New in v0.5.0:** One-shot Web search retrieves DuckDuckGo search excerpts and displays clickable source links. Only the next message is sent to the search provider; inference remains on-device. Search can be unavailable or blocked, and excerpts are not full-page verification. v0.5.1 adds Clear retrieved sources per reply and Clear retrieved web data in chat history; both preserve generated answers, which may still quote search information. The mic shows the active TinyASR or Android offline speech engine.
 
 **New in v0.4.8:** Telegram TinyASR provides on-device English dictation with live partial text and a tap-to-finish microphone. The English-compatible INT4 pack and Silero VAD are bundled in the signed APK, with pinned SHA-256 verification at build time. No account or network speech service needed. Android offline recognition remains selectable in Voice settings. Physical-device validation pending.
 
@@ -78,7 +78,7 @@ These demonstrate tone and calibration; they do not certify every model behaviou
 
 ## Installation and updates
 
-**v0.4.8 (build 32) is available.** TinyASR English dictation with bundled voice pack, native ARM64 library and model payload verified; controlled style benchmark preset. Sixteen built-in demos, screenshot paste and optional offline OCR, encrypted conversations and deletion, chat recovery, foreground-generation protection, and user-initiated installation of downloaded updates. Native rendering supports headings, lists, emphasis, links, tables, code and checklists. New: built-in demos, Model Lab, experimental Qwen, CPU-thread controls, offline voice playback and stronger stream/download recovery. All 24 host policy checks and six Markdown parser tests passed; signed APK and native payload verified. Physical-device validation of this release is pending. Checks for new releases every 60 seconds while open, including mobile data. An automatic app-download setting is provided (enabled by default unless previously disabled); approved automatic model downloads are opt-in. Fast replies are the default, with optional reasoning. The update indicator reports download and installation status. Signed APK compiled successfully; device validation pending.
+**v0.5.2 (build 39) is available.** Offline document RAG, web search with deletion controls, chat renaming and TinyASR English dictation with bundled voice pack, native ARM64 library and model payload verified; controlled style benchmark preset. Sixteen built-in demos, screenshot paste and optional offline OCR, encrypted conversations and deletion, chat recovery, foreground-generation protection, and user-initiated installation of downloaded updates. Native rendering supports headings, lists, emphasis, links, tables, code and checklists. New: built-in demos, Model Lab, experimental Qwen, CPU-thread controls, offline voice playback and stronger stream/download recovery. All 24 host policy checks and six Markdown parser tests passed; signed APK and native payload verified. Physical-device validation of this release is pending. Checks for new releases every 60 seconds while open, including mobile data. An automatic app-download setting is provided (enabled by default unless previously disabled); approved automatic model downloads are opt-in. Fast replies are the default, with optional reasoning. The update indicator reports download and installation status. Signed APK compiled successfully; device validation pending.
 
 Tap the download button, install the signed APK and select a model. Model weights take 1.12–2.78 GB each. Once installed, chat works offline.
 
