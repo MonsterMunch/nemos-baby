@@ -71,10 +71,11 @@ jobs:
           "$tools/apksigner" verify --print-certs app-release.apk
       - name: Verify native payload
         run: |
+          unzip -Z1 app-release.apk | grep -E '(^assets/tinyasr/|^lib/arm64-v8a/)'
           unzip -l app-release.apk | grep 'lib/arm64-v8a/libdory.so'
           unzip -l app-release.apk | grep 'lib/arm64-v8a/libnemo_asr.so'
-          unzip -l app-release.apk | grep 'assets/tinyasr/en-es-it-pt.tzf.gz'
-          unzip -l app-release.apk | grep 'assets/tinyasr/silero_vad.onnx.gz'
+          unzip -l app-release.apk | grep 'assets/tinyasr/en-es-it-pt.tzf.pack'
+          unzip -l app-release.apk | grep 'assets/tinyasr/silero_vad.onnx.pack'
       - name: Record actual APK version
         run: |
           python3 -c 'import json; d=json.load(open("app/build/outputs/apk/release/output-metadata.json"))["elements"][0]; print(d["versionName"]); print(d["versionCode"])' > release-version.txt
