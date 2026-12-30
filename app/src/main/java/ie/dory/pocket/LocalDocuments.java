@@ -70,6 +70,22 @@ final class LocalDocuments {
     JSONArray summaries()throws Exception{
         JSONArray list=new JSONArray();for(JSONObject doc:load())list.put(new JSONObject().put("id",doc.getString("id")).put("name",doc.getString("name")).put("chars",doc.getInt("chars")).put("chunks",doc.getJSONArray("chunks").length()));return list;
     }
+    JSONArray exportIndex()throws Exception{
+        JSONArray result=new JSONArray();for(JSONObject doc:load())result.put(doc);return result;
+    }
+    int restoreIndex(JSONArray incoming)throws Exception{
+        ArrayList<JSONObject> existing=load();int total=0;for(JSONObject d:existing)total+=d.getInt("chars");
+        int count=0;
+        for(int i=0;i<incoming.length();i++){
+            JSONObject d=incoming.getJSONObject(i);int chars=d.getInt("chars");String name=d.getString("name");JSONArray chunks=d.getJSONArray("chunks");
+            if(existing.size()+count>=MAX_DOCUMENTS||total+chars>MAX_TOTAL)throw new IOException("Document library capacity reached");
+            if(chars<=0||chars>MAX_TEXT||name.length()>160||chunks.length()<1||chunks.length()>3000)throw new IOException("Invalid document snapshot");
+            long textSize=0;for(int j=0;j<chunks.length();j++){JSONObject c=chunks.getJSONObject(j);String value=c.getString("text");if(value.length()>600||c.getString("location").length()>160)throw new IOException("Invalid document excerpt");textSize+=value.length();}
+            if(textSize>MAX_TEXT*2L)throw new IOException("Excessive document excerpts");
+            String id=UUID.randomUUID().toString();try{save(new JSONObject().put("id",id).put("name",name).put("chars",chars).put("chunks",chunks));}catch(Exception e){try{delete(id);}catch(Exception ignored){}throw e;}total+=chars;count++;
+        }
+        return count;
+    }
     void delete(String id)throws Exception{keys.deleteEntry(PREFIX+valid(id));file(id).delete();}
     void clear()throws Exception{
         // Remove all document keys, including orphaned keys. Never touch the chat vault.

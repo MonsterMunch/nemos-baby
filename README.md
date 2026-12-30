@@ -30,6 +30,15 @@ No signal? No cloud? No problem. Once the app and selected model are downloaded,
 | [Community-abliterated Dory 2.0 4B](https://huggingface.co/javiermtinez/NVIDIA-Nemotron-Labs-Dory2.0-4B-abliterated-GGUF) | 2.69 GB | Behaviour not independently verified |
 | [Qwen2.5 1.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) | 1.12 GB | Experimental; on-device validation pending |
 
+## Offline toolkit (v0.5.3)
+
+- **Model catalogue** recommends a pinned model based on your phone's detected RAM and available storage. The catalogue currently contains three models; estimates are not compatibility guarantees. CPU inference only.
+- **Tools & settings → Phone dashboard** reports RAM, storage, CPU cores, battery level/temperature, Android thermal status and observed end-to-end tokens/sec when available (not per-app energy use).
+- **Knowledge packs:** select multiple TXT/Markdown/text-layer PDFs together or use the Android share sheet. Indexed text stays encrypted; the library limits still apply. Share plain text directly into the composer.
+- **Quick / Deep** composer control switches Dory reasoning; Qwen remains Quick-only. Download recovery retries transient direct-transfer failures with bounded backoff and retained partial bytes.
+- **Backup & restore:** portable password-encrypted AES-256-GCM backups (PBKDF2-HMAC-SHA256, 600,000 iterations) of chats, screenshots, indexed document text and selected preferences. Restore merges copies rather than replacing existing data. Models, original documents, update jobs and logs are excluded. Protect backups separately; deleting a chat does not erase an exported backup.
+- **Offline readiness** checks cached model, engine, library and microphone status, and offers a test prompt. It does not certify offline behaviour automatically.
+
 ## What you can do
 
 **New in v0.5.0:** One-shot Web search retrieves DuckDuckGo search excerpts and displays clickable source links. Only the next message is sent to the search provider; inference remains on-device. Search can be unavailable or blocked, and excerpts are not full-page verification. v0.5.1 adds Clear retrieved sources per reply and Clear retrieved web data in chat history; both preserve generated answers, which may still quote search information. The mic shows the active TinyASR or Android offline speech engine.

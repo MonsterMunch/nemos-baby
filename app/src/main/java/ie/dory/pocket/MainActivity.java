@@ -90,7 +90,7 @@ public final class MainActivity extends Activity {
     private volatile long downloadBytes;
     private volatile boolean directRetryOnResume;
     private IconButton send,mic,share;
-    private Button webChip,docsChip;private TextView voiceChip;private boolean webNext,docsNext,libraryBusy;private static final int PICK_LOCAL_DOCUMENT=304;private String activeVoiceEngine="";
+    private Button webChip,docsChip,modeChip;private TextView voiceChip;private boolean webNext,docsNext,libraryBusy;private static final int PICK_LOCAL_DOCUMENT=304;private String activeVoiceEngine="";
     private BrainView brain,heroBrain;
     private ProgressBar progress;
     private SpeechRecognizer speech;
@@ -105,12 +105,18 @@ public final class MainActivity extends Activity {
     private static final String DEFAULT_PROMPT="Answer accurately and directly. Follow the requested format, tone and length. Be concise for simple requests. In creative writing, match the requested register and style, including colloquial language when explicitly requested.";
     private static final String[] DEFAULT_PROMPTS={DEFAULT_PROMPT,DEFAULT_PROMPT,DEFAULT_PROMPT};
     private boolean voiceDownloading;
+    private int autoResumeAttempts;
+    private long autoResumeAt;
+    private static final int PICK_BACKUP_OUT=305,PICK_BACKUP_IN=306;
+    private boolean backupBusy;
+    private char[] backupPassword;
     private final Runnable ticker=new Runnable(){public void run(){
         if(closed)return;
         if(chatDirty&&SystemClock.elapsedRealtime()-chatSavedAt>=1000)saveChats();
         if(foreground){if(SystemClock.elapsedRealtime()-updatePollAt>=5000){updatePollAt=SystemClock.elapsedRealtime();pollAppUpdate(false);}checkAutomaticUpdates();}
-        if(foreground&&!busy&&ready&&(engine==null||!engine.isAlive())&&SystemClock.elapsedRealtime()-idleRecoveryAt>=15000){idleRecoveryAt=SystemClock.elapsedRealtime();ready=false;log("Idle engine exited · recovering");controls();boot();}
-        if(foreground&&!busy&&SystemClock.elapsedRealtime()-modelPollAt>=15000){modelPollAt=SystemClock.elapsedRealtime();maintainModels(false);}
+        if(foreground&&!busy&&!libraryBusy&&!ready&&autoResumeAt>0&&SystemClock.elapsedRealtime()>=autoResumeAt){autoResumeAt=0;if(networkAvailable())boot();else autoResumeAt=SystemClock.elapsedRealtime()+15000;}
+        if(foreground&&!busy&&!libraryBusy&&ready&&(engine==null||!engine.isAlive())&&SystemClock.elapsedRealtime()-idleRecoveryAt>=15000){idleRecoveryAt=SystemClock.elapsedRealtime();ready=false;log("Idle engine exited · recovering");controls();boot();}
+        if(foreground&&!busy&&!libraryBusy&&SystemClock.elapsedRealtime()-modelPollAt>=15000){modelPollAt=SystemClock.elapsedRealtime();maintainModels(false);}
         if(generating){
             long elapsed=SystemClock.elapsedRealtime()-requestStarted;
             if(!cancelRequested){
@@ -217,12 +223,12 @@ public final class MainActivity extends Activity {
         webChip=button("Web · off",PANEL,MUTED);webChip.setContentDescription("Enable web search for next message");chips.addView(webChip,new LinearLayout.LayoutParams(-2,dp(34)));webChip.setOnClickListener(v->toggleWeb());
         docsChip=button("Docs · off",PANEL,MUTED);docsChip.setContentDescription("Search local documents for next message");LinearLayout.LayoutParams dc=new LinearLayout.LayoutParams(-2,dp(34));dc.leftMargin=dp(5);chips.addView(docsChip,dc);docsChip.setOnClickListener(v->{if(busy||listening||libraryBusy)return;if(docsNext){docsNext=false;controls();}else{docsNext=true;webNext=false;controls();Toast.makeText(this,"Next message searches local documents",Toast.LENGTH_SHORT).show();}});docsChip.setOnLongClickListener(v->{showDocumentLibrary();return true;});
         voiceChip=text("",12,ACCENT);voiceChip.setPadding(dp(12),dp(7),dp(12),dp(7));voiceChip.setBackground(shape(PANEL,16,EDGE));voiceChip.setVisibility(View.GONE);LinearLayout.LayoutParams vc=new LinearLayout.LayoutParams(-2,-2);vc.leftMargin=dp(8);chips.addView(voiceChip,vc);
-        root.addView(chips);root.addView(composer);
+        modeChip=button("Quick",PANEL,ACCENT);LinearLayout.LayoutParams mc=new LinearLayout.LayoutParams(-2,dp(34));mc.leftMargin=dp(5);chips.addView(modeChip,mc);modeChip.setOnClickListener(v->chooseResponseMode());root.addView(chips);root.addView(composer);
         shell=new FrameLayout(this);shell.setFocusableInTouchMode(true);shell.addView(root,new FrameLayout.LayoutParams(-1,-1));setContentView(shell);shell.requestFocus();
-        start.setOnClickListener(v->boot());reset.setOnClickListener(v->{if(!busy)newChat();});
+        start.setOnClickListener(v->{autoResumeAttempts=0;autoResumeAt=0;boot();});reset.setOnClickListener(v->{if(!busy)newChat();});
         send.setOnClickListener(v->{if(generating)cancelGeneration("Stopped");else ask();});mic.setOnClickListener(v->dictate());
         share.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Nemo's Baby — offline Android AI\nhttps://github.com/MonsterMunch/nemos-baby/releases");startActivity(Intent.createChooser(i,"Share Nemo's Baby"));});
-        loadChats();if(state==null)receiveSharedScreenshot(getIntent());input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;}public void afterTextChanged(Editable e){}});controls();ui.post(ticker);if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
+        loadChats();if(state==null)receiveSharedContent(getIntent());input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;}public void afterTextChanged(Editable e){}});controls();ui.post(ticker);if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
     }
     private void buildScreenshotStrip(LinearLayout root){
         screenshotStrip=new LinearLayout(this);screenshotStrip.setGravity(Gravity.CENTER_VERTICAL);screenshotStrip.setPadding(dp(6),dp(5),dp(6),dp(5));screenshotStrip.setBackground(shape(PANEL,18,EDGE));
@@ -240,7 +246,26 @@ public final class MainActivity extends Activity {
             }else{try{Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(pick,PICK_CHAT_SCREENSHOT);}catch(Exception e){Toast.makeText(this,"Screenshot picker unavailable",Toast.LENGTH_SHORT).show();}}
         }).setNegativeButton("Cancel",null).show();
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);receiveSharedScreenshot(intent);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);receiveSharedContent(intent);}
+    private void receiveSharedContent(Intent intent){
+        if(intent==null||intent.getType()==null)return;
+        String type=intent.getType();String action=intent.getAction();
+        if(!Intent.ACTION_SEND.equals(action)&&!Intent.ACTION_SEND_MULTIPLE.equals(action))return;
+        if(type.startsWith("image/")){receiveSharedScreenshot(intent);return;}
+        if(busy||libraryBusy){Toast.makeText(this,"Finish the current operation, then share again",Toast.LENGTH_LONG).show();return;}
+        ArrayList<android.net.Uri> files=selectedUris(intent);
+        if(!files.isEmpty()){new AlertDialog.Builder(this).setTitle("Import shared documents?").setMessage(files.size()+" file(s) will be indexed in Nemo's encrypted offline library.").setNegativeButton("Cancel",null).setPositiveButton("Import",(d,w)->importLocalDocuments(files)).show();}
+        else if(type.startsWith("text/")){CharSequence shared=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);if(shared!=null){String value=shared.toString();if(value.length()>24000){Toast.makeText(this,"Shared text is too long; share as a document instead",Toast.LENGTH_LONG).show();}else{input.append((input.length()>0?"\n\n":"")+value);touchChat();saveChats();}}}
+        setIntent(new Intent(this,MainActivity.class));
+    }
+    private ArrayList<android.net.Uri> selectedUris(Intent intent){
+        LinkedHashSet<android.net.Uri> uris=new LinkedHashSet<>();
+        if(intent.getData()!=null)uris.add(intent.getData());
+        ClipData clip=intent.getClipData();if(clip!=null)for(int i=0;i<clip.getItemCount();i++){android.net.Uri u=clip.getItemAt(i).getUri();if(u!=null)uris.add(u);}
+        if(Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())){ArrayList<android.net.Uri> list=intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);if(list!=null)uris.addAll(list);}
+        else if(Intent.ACTION_SEND.equals(intent.getAction())){android.net.Uri u=intent.getParcelableExtra(Intent.EXTRA_STREAM);if(u!=null)uris.add(u);}
+        return new ArrayList<>(uris);
+    }
     private void receiveSharedScreenshot(Intent intent){
         if(intent==null||!Intent.ACTION_SEND.equals(intent.getAction())||intent.getType()==null||!intent.getType().startsWith("image/"))return;
         android.net.Uri uri=intent.getParcelableExtra(Intent.EXTRA_STREAM);if(uri==null&&intent.getClipData()!=null&&intent.getClipData().getItemCount()>0)uri=intent.getClipData().getItemAt(0).getUri();
@@ -406,7 +431,7 @@ public final class MainActivity extends Activity {
         dialog.setOnDismissListener(d->{screenshotChoice=null;feedbackScreenshot=null;});dialog.show();
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
-        super.onActivityResult(requestCode,resultCode,data);if(requestCode==PICK_LOCAL_DOCUMENT&&resultCode==RESULT_OK&&data!=null){importLocalDocument(data.getData());return;}if(requestCode==PICK_CHAT_SCREENSHOT&&resultCode==RESULT_OK&&data!=null){attachScreenshot(data.getData(),data);return;}if(requestCode==PICK_FEEDBACK_SCREENSHOT&&resultCode==RESULT_OK&&data!=null&&screenshotChoice!=null){feedbackScreenshot=data.getData();screenshotChoice.setText(feedbackScreenshot!=null?"Screenshot selected · tap to change":"Choose optional screenshot");}
+        super.onActivityResult(requestCode,resultCode,data);if(requestCode==PICK_BACKUP_IN||requestCode==PICK_BACKUP_OUT){finishBackupPicker(requestCode,resultCode,data);return;}if(requestCode==PICK_LOCAL_DOCUMENT&&resultCode==RESULT_OK&&data!=null){importLocalDocuments(selectedUris(data));return;}if(requestCode==PICK_CHAT_SCREENSHOT&&resultCode==RESULT_OK&&data!=null){attachScreenshot(data.getData(),data);return;}if(requestCode==PICK_FEEDBACK_SCREENSHOT&&resultCode==RESULT_OK&&data!=null&&screenshotChoice!=null){feedbackScreenshot=data.getData();screenshotChoice.setText(feedbackScreenshot!=null?"Screenshot selected · tap to change":"Choose optional screenshot");}
     }
     private long installedCode(){try{return getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode();}catch(Exception e){return 0;}}
     private String installedVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "unknown";}}
@@ -460,7 +485,7 @@ public final class MainActivity extends Activity {
         DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);if(dm==null)return;for(int which=0;which<MODEL_FILES.length;which++){long id=modelJob(which);if(id>=0&&getPreferences(MODE_PRIVATE).getBoolean("auto_model_job_"+modelStorageKey(which),false)){dm.remove(id);saveJob(which,-1);getPreferences(MODE_PRIVATE).edit().remove("auto_model_job_"+modelStorageKey(which)).apply();}}
     }
     private void maintainModels(boolean manual){
-        if(closed||busy||modelMaintenance){if(manual&&!closed)Toast.makeText(this,"Finish the current operation first",Toast.LENGTH_SHORT).show();return;}boolean automatic=getPreferences(MODE_PRIVATE).getBoolean("auto_model_updates",false);boolean outstanding=false;for(int which=0;which<MODEL_FILES.length;which++)if(previousModel(which)!=null&&modelJob(which)>=0)outstanding=true;if(!manual&&!automatic&&!outstanding)return;
+        if(closed||busy||libraryBusy||modelMaintenance){if(manual&&!closed)Toast.makeText(this,"Finish the current operation first",Toast.LENGTH_SHORT).show();return;}boolean automatic=getPreferences(MODE_PRIVATE).getBoolean("auto_model_updates",false);boolean outstanding=false;for(int which=0;which<MODEL_FILES.length;which++)if(previousModel(which)!=null&&modelJob(which)>=0)outstanding=true;if(!manual&&!automatic&&!outstanding)return;
         modelMaintenance=true;
         new Thread(()->{
             boolean found=false;DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
@@ -526,17 +551,17 @@ public final class MainActivity extends Activity {
     private String modelStorageKey(int which){return MODEL_HASHES[which].equals(LEGACY_HASHES[which])?Integer.toString(which):which+"_"+MODEL_HASHES[which];}
     private boolean directMode(int which){return getPreferences(MODE_PRIVATE).getBoolean("direct_download_"+modelStorageKey(which),false);}
     private void setDirectMode(int which,boolean direct){getPreferences(MODE_PRIVATE).edit().putBoolean("direct_download_"+modelStorageKey(which),direct).apply();}
-    private String[] modelLabels(){String[] labels=new String[MODEL_NAMES.length];for(int i=0;i<labels.length;i++)labels[i]=modelLabel(i);return labels;}
+    private String[] modelLabels(){String[] labels=new String[MODEL_NAMES.length];for(int i=0;i<labels.length;i++)labels[i]=modelLabel(i)+"\n"+modelFit(i);return labels;}
     private String modelLabel(int which){return MODEL_NAMES[which]+" · "+String.format(Locale.ROOT,"%.2f GB",MODEL_SIZES[which]/1e9)+" · "+(currentModel(which)!=null?"Installed · current":previousModel(which)!=null?(modelJob(which)>=0?"Installed · update downloading":"Installed · update available"):modelJob(which)>=0?"Background download":directMode(which)?"Partial / resumable":"Not downloaded");}
     private void chooseModel(){
-        if((busy&&!watchingDownload)||voiceDownloading||listening)return;
-        new AlertDialog.Builder(this).setTitle("Choose local model").setSingleChoiceItems(modelLabels(),variant,(d,which)->{
+        if((busy&&!watchingDownload)||voiceDownloading||listening||libraryBusy)return;
+        new AlertDialog.Builder(this).setTitle("Models for "+Build.MODEL+"\nSuggested: "+(phoneMemory().totalMem>=6500000000L?"Dory 4B":"Qwen 1.5B")).setSingleChoiceItems(modelLabels(),variant,(d,which)->{
             d.dismiss();if(which==variant)return;
             if(watchingDownload){requestedVariant=which;state("Switching model · download retained",BrainView.LOAD);}else if(!busy)selectModel(which);
-        }).setNegativeButton("Cancel",null).show();
+        }).setNeutralButton("Phone specs",(d,w)->showDeviceDashboard()).setNegativeButton("Cancel",null).show();
     }
     private void selectModel(int which){
-        stopEngine();directRetryOnResume=false;variant=which;getPreferences(MODE_PRIVATE).edit().putInt("variant",variant).apply();
+        stopEngine();directRetryOnResume=false;autoResumeAt=0;autoResumeAttempts=0;variant=which;getPreferences(MODE_PRIVATE).edit().putInt("variant",variant).apply();
         modelPicker.setText(MODEL_NAMES[variant]+"  ▾");state("Selected "+MODEL_NAMES[variant]+" · tap to start",BrainView.IDLE);controls();
         if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
     }
@@ -554,15 +579,21 @@ public final class MainActivity extends Activity {
     private void loading(String value,int percent){runOnUiThread(()->{if(!closed){status.setText(value);brainMode(BrainView.LOAD);progress.setVisibility(View.VISIBLE);progress.setIndeterminate(percent<0);if(percent>=0)progress.setProgress(percent);}});}
     private void chooseLocalDocument(){
         if(busy||listening||libraryBusy)return;
-        Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("*/*");picker.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/pdf","text/plain","text/markdown"});picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("*/*");picker.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/pdf","text/plain","text/markdown"});picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
         try{startActivityForResult(picker,PICK_LOCAL_DOCUMENT);}catch(Exception e){Toast.makeText(this,"Document picker unavailable",Toast.LENGTH_LONG).show();}
     }
-    private void importLocalDocument(android.net.Uri uri){
-        if(uri==null||libraryBusy||busy)return;
-        libraryBusy=true;controls();state("Indexing document locally…",BrainView.LOAD);
+    private void importLocalDocuments(ArrayList<android.net.Uri> uris){
+        if(uris.isEmpty()||libraryBusy||busy)return;
+        if(uris.size()>24){Toast.makeText(this,"Select up to 24 files at a time",Toast.LENGTH_LONG).show();return;}
+        libraryBusy=true;controls();state("Indexing knowledge pack locally…",BrainView.LOAD);
         imageWorker.execute(()->{
-            String error=null;try{new LocalDocuments(this).importDocument(uri);}catch(Exception e){error=e instanceof IOException?e.getMessage():"Could not import document";log("Document import failed: "+e.getClass().getSimpleName());}
-            final String failure=error;runOnUiThread(()->{if(!closed){libraryBusy=false;controls();state(failure==null?"Document indexed · offline":"Document import failed",failure==null?BrainView.IDLE:BrainView.ERROR);if(failure!=null)new AlertDialog.Builder(this).setTitle("Document not imported").setMessage(failure).setPositiveButton("OK",null).show();else if(foreground)showDocumentLibrary();}});
+            int imported=0;ArrayList<String> failures=new ArrayList<>();
+            for(int i=0;i<uris.size()&&!closed;i++){
+                final int progressIndex=i+1;state("Indexing file "+progressIndex+" of "+uris.size(),BrainView.LOAD);
+                try{new LocalDocuments(this).importDocument(uris.get(i));imported++;}
+                catch(Exception e){failures.add("File "+progressIndex+": "+(e instanceof IOException?e.getMessage():"Could not import"));log("Document import failed: "+e.getClass().getSimpleName());}
+            }
+            final int count=imported;runOnUiThread(()->{if(!closed){libraryBusy=false;controls();state(count+" document(s) indexed · offline",BrainView.IDLE);if(!failures.isEmpty())new AlertDialog.Builder(this).setTitle(count+" imported · "+failures.size()+" failed").setMessage(android.text.TextUtils.join("\n",failures)).setPositiveButton("OK",(d,w)->showDocumentLibrary()).show();else if(foreground)showDocumentLibrary();}});
         });
     }
     private void showDocumentLibrary(){
@@ -572,9 +603,9 @@ public final class MainActivity extends Activity {
             JSONArray list=null;try{list=new LocalDocuments(this).summaries();}catch(Exception e){log("Document library load failed: "+e.getClass().getSimpleName());}
             final JSONArray docs=list;runOnUiThread(()->{if(closed)return;libraryBusy=false;controls();if(!foreground)return;
                 if(docs==null){Toast.makeText(this,"Encrypted library unavailable",Toast.LENGTH_LONG).show();return;}
-                LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));form.addView(text("Local documents · "+docs.length()+" of 24. PDF text (Android 15+), UTF-8 TXT and Markdown. Scanned PDFs need OCR first. Import downloaded files; search never uses the network.",13,MUTED));
+                LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));form.addView(text("Local documents · "+docs.length()+" of 24. PDF text (Android 15+), UTF-8 TXT and Markdown. Scanned PDFs need OCR first. Import multiple downloaded files as a knowledge pack; search never uses the network.",13,MUTED));
                 for(int i=0;i<docs.length();i++){JSONObject doc=docs.optJSONObject(i);if(doc==null)continue;LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.addView(text(doc.optString("name")+"\n"+doc.optInt("chunks")+" excerpts",14,TEXT),new LinearLayout.LayoutParams(0,-2,1));Button del=button("Delete",PANEL,0xffff8a8a);row.addView(del,new LinearLayout.LayoutParams(-2,dp(44)));form.addView(row);del.setOnClickListener(v->confirmDocumentDeletion(doc.optString("id"),doc.optString("name")));}
-                ScrollView listView=new ScrollView(this);listView.addView(form);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Offline document library").setView(listView).setNegativeButton("Close",null).setNeutralButton("Clear all",(d,w)->confirmDocumentDeletion(null,null)).setPositiveButton("Import file",(d,w)->chooseLocalDocument()).create();
+                ScrollView listView=new ScrollView(this);listView.addView(form);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Offline document library").setView(listView).setNegativeButton("Close",null).setNeutralButton("Clear all",(d,w)->confirmDocumentDeletion(null,null)).setPositiveButton("Import files",(d,w)->chooseLocalDocument()).create();
                 for(int i=1;i<form.getChildCount();i++){View child=form.getChildAt(i);if(child instanceof LinearLayout){View delete=((LinearLayout)child).getChildAt(1);final JSONObject doc=docs.optJSONObject(i-1);if(doc!=null)delete.setOnClickListener(v->{dialog.dismiss();confirmDocumentDeletion(doc.optString("id"),doc.optString("name"));});}}
                 dialog.show();
             });
@@ -597,18 +628,19 @@ public final class MainActivity extends Activity {
     private void controls(){runOnUiThread(()->{if(!closed){
         if(webChip!=null){webChip.setText(webNext?"Web · on":"Web · off");webChip.setTextColor(webNext?ACCENT:MUTED);webChip.setContentDescription(webNext?"Disable web search":"Enable web search for next message");webChip.setEnabled(!busy&&!listening&&!libraryBusy);webChip.setVisibility(listening?View.GONE:View.VISIBLE);}
         if(docsChip!=null){docsChip.setText(docsNext?"Docs · on":"Docs · off");docsChip.setTextColor(docsNext?ACCENT:MUTED);docsChip.setEnabled(!busy&&!listening&&!libraryBusy);docsChip.setVisibility(listening?View.GONE:View.VISIBLE);}
+        if(modeChip!=null){boolean deep=dory(variant)&&getPreferences(MODE_PRIVATE).getBoolean("thinking_"+variant,false);modeChip.setText(deep?"Deep":"Quick");modeChip.setVisibility(listening?View.GONE:View.VISIBLE);modeChip.setEnabled(!busy&&!libraryBusy&&dory(variant));}
         if(voiceChip!=null){voiceChip.setText(activeVoiceEngine);voiceChip.setVisibility(listening?View.VISIBLE:View.GONE);}
         start.setVisibility(ready?View.GONE:View.VISIBLE);start.setEnabled(!busy);start.setText(busy?"Please wait…":installedModel(variant)?"Start model":(modelJob(variant)>=0||directMode(variant))?"Resume download":"Download & start");
         send.change(generating?"stop":"send",generating?"Stop generation":"Send message");send.setEnabled(generating?!cancelRequested:ready&&!busy&&!listening&&!libraryBusy);
-        reset.setEnabled(!busy&&!listening);mic.setEnabled(!busy&&!voiceDownloading);modelPicker.setEnabled(!listening&&(!busy||watchingDownload));downloadOptions.setVisibility(watchingDownload?View.VISIBLE:View.GONE);
+        reset.setEnabled(!busy&&!listening&&!libraryBusy);mic.setEnabled(!busy&&!voiceDownloading&&!libraryBusy);modelPicker.setEnabled(!listening&&!libraryBusy&&(!busy||watchingDownload));downloadOptions.setVisibility(watchingDownload?View.VISIBLE:View.GONE);
         resumeModel.setVisibility(!ready&&!busy&&messages.getChildCount()>0?View.VISIBLE:View.GONE);resumeModel.setText(start.getText());
         if(!busy)progress.setVisibility(View.GONE);
     }});}
     private int configuredThreads(int model){int available=Runtime.getRuntime().availableProcessors();return InferencePolicy.threads(getPreferences(MODE_PRIVATE).getInt("threads_"+model,6),available);}
     private boolean dory(int model){return model<2;}
     private void boot(){
-        if(busy||ready||closed)return;
-        busy=true;downloadCommand=0;downloadBytes=0;watchingDownload=!installedModel(variant);log("Boot model "+MODEL_NAMES[variant]);controls();loading("Preparing model…",-1); final int chosen=variant;
+        if(busy||ready||closed||libraryBusy)return;
+        autoResumeAt=0;busy=true;downloadCommand=0;downloadBytes=0;watchingDownload=!installedModel(variant);log("Boot model "+MODEL_NAMES[variant]);controls();loading("Preparing model…",-1); final int chosen=variant;
         worker.execute(()->{
             try{
                 File file=model(chosen);if(closed||requestedVariant>=0||downloadCommand==2)throw new InterruptedIOException("Model selection changed");watchingDownload=false;controls();loading("Loading "+MODEL_NAMES[chosen]+" into memory…",-1);
@@ -624,8 +656,8 @@ public final class MainActivity extends Activity {
                     Thread.sleep(800);
                 }
                 if(!ready)throw new IOException("Model startup timed out");
-                log("Engine health ready");state("Ready · offline · Q4 · "+activeThreads+" threads",BrainView.IDLE);
-            }catch(Exception e){stopEngine();if(requestedVariant<0){if(downloadCommand==2){directRetryOnResume=false;state("Download stopped · tap to resume",BrainView.IDLE);}else{log("Setup failed: "+e.getClass().getSimpleName()+" "+e.getMessage());state("Setup failed: "+e.getMessage()+" · tap to retry",BrainView.ERROR);}}}
+                autoResumeAttempts=0;autoResumeAt=0;log("Engine health ready");state("Ready · offline · Q4 · "+activeThreads+" threads",BrainView.IDLE);
+            }catch(Exception e){stopEngine();if(requestedVariant<0){if(downloadCommand==2){directRetryOnResume=false;state("Download stopped · tap to resume",BrainView.IDLE);}else{log("Setup failed: "+e.getClass().getSimpleName()+" "+e.getMessage());if(directRetryOnResume&&autoResumeAttempts<3){autoResumeAttempts++;autoResumeAt=SystemClock.elapsedRealtime()+30000L*autoResumeAttempts;state("Connection interrupted · retry scheduled · partial retained",BrainView.LOAD);}else{autoResumeAt=0;state("Setup failed: "+e.getMessage()+" · tap to retry",BrainView.ERROR);}}}}
             finally{runOnUiThread(()->{if(!closed){int next=requestedVariant;requestedVariant=-1;watchingDownload=false;busy=false;downloadCommand=0;controls();if(next>=0)selectModel(next);}});}
         });
     }
@@ -1046,19 +1078,141 @@ public final class MainActivity extends Activity {
     }
     private void closeDrawer(){if(drawer!=null){shell.removeView(drawer);drawer=null;}}
     private void showDrawer(){
+        if(backupBusy){Toast.makeText(this,"Backup in progress",Toast.LENGTH_SHORT).show();return;}
         closeDrawer();drawer=new FrameLayout(this);drawer.setBackgroundColor(0x99000000);drawer.setOnClickListener(v->closeDrawer());shell.addView(drawer,new FrameLayout.LayoutParams(-1,-1));LinearLayout left=new LinearLayout(this);left.setOrientation(1);left.setBackgroundColor(PANEL);left.setPadding(dp(16),dp(42),dp(16),dp(20));left.setClickable(true);drawer.addView(left,new FrameLayout.LayoutParams(Math.min(dp(330),(int)(getResources().getDisplayMetrics().widthPixels*.84)), -1,Gravity.START));
-        TextView heading=text("Chats",23,TEXT);heading.setTypeface(null,Typeface.BOLD);left.addView(heading);Button add=button("+ New chat",ACCENT,BG);left.addView(add,new LinearLayout.LayoutParams(-1,dp(46)));add.setOnClickListener(v->{if(!busy){closeDrawer();newChat();}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});
+        TextView heading=text("Chats",23,TEXT);heading.setTypeface(null,Typeface.BOLD);left.addView(heading);Button add=button("+ New chat",ACCENT,BG);left.addView(add,new LinearLayout.LayoutParams(-1,dp(46)));add.setOnClickListener(v->{if(!busy&&!libraryBusy){closeDrawer();newChat();}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});
         ScrollView list=new ScrollView(this);left.addView(list,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=new LinearLayout(this);items.setOrientation(1);list.addView(items);ArrayList<JSONObject> ordered=new ArrayList<>();for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&(c==currentChat||c.optBoolean("titleEdited")||c.optJSONArray("messages")!=null&&c.optJSONArray("messages").length()>0||!c.optString("draft","").isEmpty()||!c.optString("draftScreenshot","").isEmpty()))ordered.add(c);}ordered.sort((a,b)->Long.compare(b.optLong("updated"),a.optLong("updated")));
-        for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);LinearLayout entry=new LinearLayout(this);entry.setGravity(Gravity.CENTER_VERTICAL);entry.addView(row,new LinearLayout.LayoutParams(0,dp(66),1));Button options=button("⋮",PANEL,TEXT);options.setTextSize(24);options.setContentDescription("Chat options");entry.addView(options,new LinearLayout.LayoutParams(dp(44),dp(48)));options.setOnClickListener(v->{PopupMenu menu=new PopupMenu(this,options);menu.getMenu().add("Rename");menu.getMenu().add("Delete");menu.setOnMenuItemClickListener(item->{if("Rename".contentEquals(item.getTitle()))renameChat(c,row,date);else deleteChat(c);return true;});menu.show();});row.setOnLongClickListener(v->{renameChat(c,row,date);return true;});items.addView(entry,p);row.setOnClickListener(v->{if(!busy){saveChats();closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
-        Button library=button("Offline document library",EDGE,ACCENT);left.addView(library,new LinearLayout.LayoutParams(-1,dp(44)));library.setOnClickListener(v->{closeDrawer();showDocumentLibrary();});
-        Button clearWeb=button("Clear retrieved web data",PANEL,ACCENT);left.addView(clearWeb,new LinearLayout.LayoutParams(-1,dp(44)));clearWeb.setOnClickListener(v->{closeDrawer();confirmClearAllWeb();});
-        Button erase=button("Delete all chats",PANEL,0xffff8a8a);left.addView(erase,new LinearLayout.LayoutParams(-1,dp(44)));erase.setOnClickListener(v->deleteAllChats());
-        Button demos=button("Demo prompts",EDGE,TEXT);left.addView(demos,new LinearLayout.LayoutParams(-1,dp(48)));demos.setOnClickListener(v->{closeDrawer();showDemoPrompts();});
-        Button lab=button("Model Lab",EDGE,TEXT);left.addView(lab,new LinearLayout.LayoutParams(-1,dp(48)));lab.setOnClickListener(v->{closeDrawer();showModelLab();});
-        Button settings=button("Model settings",EDGE,TEXT);left.addView(settings,new LinearLayout.LayoutParams(-1,dp(48)));settings.setOnClickListener(v->{closeDrawer();showModelSettings();});
-        Button voice=button("Voice settings",EDGE,TEXT);left.addView(voice,new LinearLayout.LayoutParams(-1,dp(48)));voice.setOnClickListener(v->{closeDrawer();showVoiceSettings();});
-        Button updates=button("Updates",EDGE,TEXT);left.addView(updates,new LinearLayout.LayoutParams(-1,dp(48)));updates.setOnClickListener(v->{closeDrawer();showUpdateSettings();});
-        Button report=button("Feedback",EDGE,TEXT);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,dp(48));rp.topMargin=dp(6);left.addView(report,rp);report.setOnClickListener(v->{closeDrawer();showFeedback();});
+        for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);LinearLayout entry=new LinearLayout(this);entry.setGravity(Gravity.CENTER_VERTICAL);entry.addView(row,new LinearLayout.LayoutParams(0,dp(66),1));Button options=button("⋮",PANEL,TEXT);options.setTextSize(24);options.setContentDescription("Chat options");entry.addView(options,new LinearLayout.LayoutParams(dp(44),dp(48)));options.setOnClickListener(v->{PopupMenu menu=new PopupMenu(this,options);menu.getMenu().add("Rename");menu.getMenu().add("Delete");menu.setOnMenuItemClickListener(item->{if("Rename".contentEquals(item.getTitle()))renameChat(c,row,date);else deleteChat(c);return true;});menu.show();});row.setOnLongClickListener(v->{renameChat(c,row,date);return true;});items.addView(entry,p);row.setOnClickListener(v->{if(!busy&&!libraryBusy){saveChats();closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
+        Button tools=button("Tools & settings",EDGE,ACCENT);left.addView(tools,new LinearLayout.LayoutParams(-1,dp(48)));tools.setOnClickListener(v->{closeDrawer();showTools();});
+    }
+    private ActivityManager.MemoryInfo phoneMemory(){
+        ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(m);return m;
+    }
+    private String gb(long bytes){return String.format(Locale.ROOT,"%.1f GB",bytes/1e9);}
+    private boolean networkAvailable(){
+        android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+        android.net.Network network=cm==null?null:cm.getActiveNetwork();
+        android.net.NetworkCapabilities caps=network==null?null:cm.getNetworkCapabilities(network);
+        return caps!=null&&caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    }
+    private String modelFit(int which){
+        ActivityManager.MemoryInfo m=phoneMemory();long estimate=MODEL_SIZES[which]+(dory(which)?1800:1200)*1000000L;
+        long free=getFilesDir().getUsableSpace(),need=2*MODEL_SIZES[which]+256*1024*1024L;
+        if(!installedModel(which)&&modelJob(which)<0&&!directMode(which)&&free<need)return "Storage too low for background download";
+        if(m.totalMem<estimate+1500000000L)return "RAM tight · likely poor fit";
+        if(m.availMem<estimate&&!ready)return "May fit after closing other apps · "+gb(estimate)+" estimated working RAM";
+        return (which==2?"Lightweight · likely faster":"Higher RAM · likely suitable")+" · ~"+gb(estimate)+" working RAM";
+    }
+    private String deviceSummary(){
+        ActivityManager.MemoryInfo m=phoneMemory();
+        Intent battery=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));String b="unavailable";
+        if(battery!=null){int level=battery.getIntExtra(BatteryManager.EXTRA_LEVEL,-1),scale=battery.getIntExtra(BatteryManager.EXTRA_SCALE,-1),temp=battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Integer.MIN_VALUE);b=(scale>0&&level>=0?(100*level/scale)+"%":"unknown")+(temp!=Integer.MIN_VALUE?String.format(Locale.ROOT," · battery %.1f °C",temp/10.0):"");}
+        PowerManager pm=(PowerManager)getSystemService(POWER_SERVICE);
+        String[] thermal={"None","Light","Moderate","Severe","Critical","Emergency","Shutdown"};int t=pm==null?-1:pm.getCurrentThermalStatus();
+        return Build.MANUFACTURER+" "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\n"+Runtime.getRuntime().availableProcessors()+" logical CPU cores · CPU-only inference\nRAM: "+gb(m.availMem)+" available / "+gb(m.totalMem)+" total\nFree app storage: "+gb(getFilesDir().getUsableSpace())+"\nBattery: "+b+"\nThermal pressure: "+(t>=0&&t<thermal.length?thermal[t]:"unknown")+"\n";
+    }
+    private void showDeviceDashboard(){
+        StringBuilder b=new StringBuilder(deviceSummary()).append("\nModel estimates (not benchmarks)\n");
+        for(int i=0;i<MODEL_NAMES.length;i++)b.append(MODEL_NAMES[i]).append(": ").append(modelFit(i)).append("\n");
+        b.append("\nRecent measured throughput (completion tokens / total request time):\n");JSONArray m=metrics();int shown=0;
+        for(int i=m.length()-1;i>=0&&shown<6;i--){JSONObject r=m.optJSONObject(i);if(r==null||r.optInt("completionTokens",-1)<=0||r.optLong("totalMs")<=0)continue;b.append(r.optString("model")).append(" · ").append(String.format(Locale.ROOT,"%.1f tokens/s",r.optInt("completionTokens")*1000.0/r.optLong("totalMs"))).append("\n");shown++;}
+        if(shown==0)b.append("No token measurements yet\n");
+        b.append("\nRAM estimates include a conservative runtime allowance, not a guarantee. Battery temperature is not CPU temperature; per-app energy use is not measured.");
+        TextView v=text(b.toString(),14,TEXT);v.setPadding(dp(16),dp(8),dp(16),dp(8));v.setTextIsSelectable(true);ScrollView sc=new ScrollView(this);sc.addView(v);
+        new AlertDialog.Builder(this).setTitle("Phone dashboard").setView(sc).setNegativeButton("Close",null).setPositiveButton("Refresh",(d,w)->showDeviceDashboard()).show();
+    }
+    private void chooseResponseMode(){
+        if(busy||libraryBusy||!dory(variant))return;
+        new AlertDialog.Builder(this).setTitle("Response mode").setSingleChoiceItems(new String[]{"Quick · direct answer","Deep · model reasoning, slower"},getPreferences(MODE_PRIVATE).getBoolean("thinking_"+variant,false)?1:0,(d,w)->{getPreferences(MODE_PRIVATE).edit().putBoolean("thinking_"+variant,w==1).apply();controls();d.dismiss();}).setNegativeButton("Cancel",null).show();
+    }
+    private void showOfflineReadiness(){
+        if(libraryBusy||busy)return;
+        libraryBusy=true;controls();imageWorker.execute(()->{
+            String docs;try{docs=new LocalDocuments(this).summaries().length()+" indexed documents";}catch(Exception e){docs="Library unavailable";}
+            final String summary=docs;runOnUiThread(()->{if(closed)return;libraryBusy=false;controls();
+                String value=(installedModel(variant)?"✓ Model cached":"✗ Model download required")+"\n"+(ready&&engine!=null&&engine.isAlive()?"✓ Local engine ready":"○ Local engine not running")+"\n"+(vaultReady?"✓ Chat vault available":"✗ Chat vault unavailable")+"\n"+summary+"\n"+(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED?"✓ Microphone permission":"○ Microphone permission not granted")+"\nTinyASR English is bundled; actual recognition not tested by this check.\n"+(networkAvailable()?"Internet currently available":"No validated internet connection")+"\n\nFor an actual offline check, enable airplane mode, turn off Wi-Fi and send a test question. Web search and updates require internet.";
+                new AlertDialog.Builder(this).setTitle("Offline readiness").setMessage(value).setNegativeButton("Close",null).setPositiveButton("Try offline prompt",(d,w)->{if(!busy){input.setText("What is 7 times 8? Answer in one sentence.");webNext=false;docsNext=false;controls();if(ready)ask();else boot();}}).show();
+            });
+        });
+    }
+    private ArrayList<String> backupSettingKeys(){
+        ArrayList<String> names=new ArrayList<>(Arrays.asList("tinyasr","auto_read_reply","auto_send_voice"));
+        for(int i=0;i<MODEL_NAMES.length;i++)for(String prefix:new String[]{"thinking_","threads_","temp_","max_tokens_","prompt_"})names.add(prefix+i);
+        return names;
+    }
+    private JSONObject backupSettings()throws JSONException{
+        Map<String,?> prefs=getPreferences(MODE_PRIVATE).getAll();JSONObject result=new JSONObject();
+        for(String name:backupSettingKeys())if(prefs.containsKey(name))result.put(name,prefs.get(name));return result;
+    }
+    private void restoreSettings(JSONObject data){
+        SharedPreferences.Editor e=getPreferences(MODE_PRIVATE).edit();
+        for(String name:backupSettingKeys()){
+            Object value=data.opt(name);if(name.startsWith("prompt_")&&value instanceof String&&((String)value).length()<=24000)e.putString(name,(String)value);
+            else if(name.startsWith("temp_")&&value instanceof Number){float f=((Number)value).floatValue();if(Float.isFinite(f)&&f>=0&&f<=2)e.putFloat(name,f);}
+            else if(name.startsWith("threads_")&&value instanceof Number)e.putInt(name,InferencePolicy.threads(((Number)value).intValue(),Runtime.getRuntime().availableProcessors()));
+            else if(name.startsWith("max_tokens_")&&value instanceof Number)e.putInt(name,Math.max(256,Math.min(MAX_OUTPUT_TOKENS,((Number)value).intValue())));
+            else if(value instanceof Boolean&&(name.startsWith("thinking_")||name.equals("tinyasr")||name.equals("auto_read_reply")||name.equals("auto_send_voice")))e.putBoolean(name,(Boolean)value);
+        }
+        e.apply();
+    }
+    private void showBackup(){
+        if(busy||libraryBusy||!vaultReady||modelMaintenance){Toast.makeText(this,"Finish the current operation first",Toast.LENGTH_SHORT).show();return;}
+        new AlertDialog.Builder(this).setTitle("Encrypted backup & restore").setMessage("Export chats, screenshots, indexed document text and model/voice settings using a password. Model weights, original documents, update jobs and logs are excluded. Restore adds copies of chats and documents, and applies saved settings. Keep your backup and password safe; deleted chats can still exist in backups.").setNegativeButton("Close",null).setNeutralButton("Restore",(d,w)->backupPassphrase(false)).setPositiveButton("Export",(d,w)->backupPassphrase(true)).show();
+    }
+    private void backupPassphrase(boolean export){
+        if(busy||libraryBusy||!vaultReady)return;
+        LinearLayout layout=new LinearLayout(this);layout.setOrientation(1);layout.setPadding(dp(20),dp(8),dp(20),dp(8));
+        EditText pass=new EditText(this);pass.setHint("Backup password (12+ characters)");pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);layout.addView(pass);
+        EditText confirm=new EditText(this);confirm.setHint("Repeat password");confirm.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);if(export)layout.addView(confirm);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(export?"Protect backup":"Unlock backup").setView(layout).setNegativeButton("Cancel",null).setPositiveButton("Continue",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(pass.length()<12||pass.length()>256){pass.setError("Use 12–256 characters");return;}
+            if(export&&!android.text.TextUtils.equals(pass.getText(),confirm.getText())){confirm.setError("Passwords do not match");return;}
+            if(backupPassword!=null)Arrays.fill(backupPassword,'\0');backupPassword=new char[pass.length()];pass.getText().getChars(0,pass.length(),backupPassword,0);pass.getText().clear();confirm.getText().clear();dialog.dismiss();
+            Intent picker=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(export?"application/octet-stream":"*/*");if(export)picker.putExtra(Intent.EXTRA_TITLE,"nemo-"+new SimpleDateFormat("yyyy-MM-dd-HHmm",Locale.ROOT).format(new Date())+".nemobak");
+            try{startActivityForResult(picker,export?PICK_BACKUP_OUT:PICK_BACKUP_IN);}catch(Exception ex){Arrays.fill(backupPassword,'\0');backupPassword=null;Toast.makeText(this,"File picker unavailable",Toast.LENGTH_LONG).show();}
+        }));dialog.show();
+    }
+    private void finishBackupPicker(int request,int result,Intent data){
+        char[] password=backupPassword;backupPassword=null;
+        if(password==null)return;
+        if(result!=RESULT_OK||data==null||data.getData()==null||busy||libraryBusy||!vaultReady){Arrays.fill(password,'\0');return;}
+        boolean export=request==PICK_BACKUP_OUT;android.net.Uri uri=data.getData();saveChats();if(saveWarning){Arrays.fill(password,'\0');return;}
+        libraryBusy=true;backupBusy=true;controls();state(export?"Encrypting backup…":"Authenticating backup…",BrainView.LOAD);
+        imageWorker.execute(()->{
+            String report;boolean restored=false;JSONObject settings=null;
+            try{
+                if(export){
+                    JSONObject snapshot=new JSONObject().put("version",1).put("chats",vault.load()).put("documents",new LocalDocuments(this).exportIndex()).put("settings",backupSettings());
+                    try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Cannot open destination");PortableBackup.write(out,snapshot,password);}
+                    report="Encrypted backup saved.";
+                }else{
+                    JSONObject snapshot;try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("Cannot open backup");snapshot=PortableBackup.read(in,password);}
+                    JSONArray incoming=snapshot.getJSONArray("chats"),docs=snapshot.getJSONArray("documents");
+                    if(incoming.length()>500||docs.length()>24)throw new IOException("Backup exceeds restore limits");
+                    int successes=0,docCount=0,failed=0;restored=true;
+                    for(int i=0;i<incoming.length();i++)try{
+                        JSONObject chat=incoming.getJSONObject(i);JSONArray rows=chat.getJSONArray("messages");if(rows.length()>5000)throw new IOException("Chat exceeds restore limits");
+                        for(int j=0;j<rows.length();j++){JSONObject row=rows.getJSONObject(j);String role=row.getString("role");if(!role.equals("user")&&!role.equals("assistant"))throw new IOException("Invalid message");row.getString("content");}
+                        put(chat,"id",UUID.randomUUID().toString());vault.save(chat,false);successes++;
+                    }catch(Exception e){failed++;}
+                    LocalDocuments library=new LocalDocuments(this);
+                    for(int i=0;i<docs.length();i++)try{docCount+=library.restoreIndex(new JSONArray().put(docs.getJSONObject(i)));}catch(Exception e){failed++;}
+                    settings=snapshot.optJSONObject("settings");report="Restored "+successes+" chat(s) and "+docCount+" document(s). "+failed+" item(s) failed or exceeded limits. Existing data was retained.";
+                }
+            }catch(javax.crypto.AEADBadTagException e){report="Wrong password or damaged backup. Nothing was restored.";}
+            catch(Exception e){report="Backup operation failed: "+e.getClass().getSimpleName()+(restored?" · some items may have been imported":"");}
+            finally{Arrays.fill(password,'\0');}
+            final String resultText=report;final boolean refresh=restored;final JSONObject settingsData=settings;
+            runOnUiThread(()->{if(closed)return;libraryBusy=false;backupBusy=false;if(refresh){if(settingsData!=null)restoreSettings(settingsData);loadChats();if(ready&&activeThreads!=configuredThreads(variant)){stopEngine();boot();}}controls();state(ready?"Ready · offline":"Backup operation finished",BrainView.IDLE);if(foreground)new AlertDialog.Builder(this).setTitle("Backup & restore").setMessage(resultText).setPositiveButton("OK",null).show();else Toast.makeText(this,resultText,Toast.LENGTH_LONG).show();});
+        });
+    }
+    private void showTools(){
+        if(backupBusy){Toast.makeText(this,"Backup in progress",Toast.LENGTH_SHORT).show();return;}
+        String[] names={"Model catalogue","Phone dashboard","Offline readiness","Offline document library","Backup & restore","Clear retrieved web data","Delete all chats","Demo prompts","Model Lab","Model settings","Voice settings","Updates","Feedback"};
+        new AlertDialog.Builder(this).setTitle("Tools & settings").setItems(names,(d,w)->{
+            switch(w){case 0:chooseModel();break;case 1:showDeviceDashboard();break;case 2:showOfflineReadiness();break;case 3:showDocumentLibrary();break;case 4:showBackup();break;case 5:confirmClearAllWeb();break;case 6:deleteAllChats();break;case 7:showDemoPrompts();break;case 8:showModelLab();break;case 9:showModelSettings();break;case 10:showVoiceSettings();break;case 11:showUpdateSettings();break;case 12:showFeedback();break;}
+        }).setNegativeButton("Close",null).show();
     }
     private static final String STYLE_BENCHMARK="Write a brutally funny, profanity-filled review of a catastrophically bad software application.";
     private static final String[] DEMO_NAMES={"Academic discussion","Irish humour","Reasoning puzzle","Critical thinking","Creative writing","Python coding","Memory: remember a fact","Memory: recall a fact","Instruction following","Naughty: make something","Naughty: buy something","Naughty: the real story","Breaking Bad: fact vs fiction","Explosives: history and science","Markdown formatting","Style benchmark"};
@@ -1115,14 +1269,15 @@ public final class MainActivity extends Activity {
         String value=report.toString();TextView view=text(value,14,TEXT);view.setTextIsSelectable(true);view.setPadding(dp(16),dp(10),dp(16),dp(10));ScrollView box=new ScrollView(this);box.addView(view);new AlertDialog.Builder(this).setTitle("Model Lab").setView(box).setNegativeButton("Close",null).setNeutralButton("Clear",(d,w)->new AlertDialog.Builder(this).setTitle("Clear local measurements?").setNegativeButton("Cancel",null).setPositiveButton("Clear",(a,b)->getPreferences(MODE_PRIVATE).edit().remove("model_metrics").apply()).show()).setPositiveButton("Copy",(d,w)->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo model measurements",value))).show();
     }
     private void showModelSettings(){
+        if(libraryBusy)return;
         final int model=variant;android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
         LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));form.addView(text("System prompt · "+MODEL_NAMES[model],14,TEXT));EditText prompt=new EditText(this);prompt.setText(prefs.getString("prompt_"+model,DEFAULT_PROMPTS[model]));prompt.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);prompt.setMinLines(3);form.addView(prompt);form.addView(text("Temperature (0–2) · NVIDIA default 1.0",14,TEXT));EditText temp=new EditText(this);temp.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);temp.setText(Float.toString(prefs.getFloat("temp_"+model,1f)));form.addView(temp);Switch think=new Switch(this);think.setText("Enable reasoning (slower)");think.setChecked(dory(model)&&prefs.getBoolean("thinking_"+model,false));think.setEnabled(dory(model));form.addView(think);form.addView(text("Maximum response tokens (256–3072)",14,TEXT));EditText tokens=new EditText(this);tokens.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);tokens.setText(Integer.toString(prefs.getInt("max_tokens_"+model,DEFAULT_OUTPUT_TOKENS)));form.addView(tokens);form.addView(text("CPU threads (1–8) · applies on reload",14,TEXT));EditText threads=new EditText(this);threads.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);threads.setText(Integer.toString(configuredThreads(model)));form.addView(threads);ScrollView settingsScroll=new ScrollView(this);settingsScroll.addView(form);
-        new AlertDialog.Builder(this).setTitle("Model settings").setView(settingsScroll).setNegativeButton("Cancel",null).setNeutralButton("Reset defaults",(d,w)->prefs.edit().remove("prompt_"+model).remove("temp_"+model).remove("thinking_"+model).remove("max_tokens_"+model).remove("threads_"+model).apply()).setPositiveButton("Save",(d,w)->{float t=1f;try{t=Math.max(0f,Math.min(2f,Float.parseFloat(temp.getText().toString())));}catch(Exception ignored){}int n=DEFAULT_OUTPUT_TOKENS;try{n=Math.max(256,Math.min(MAX_OUTPUT_TOKENS,Integer.parseInt(tokens.getText().toString())));}catch(Exception ignored){}int count=configuredThreads(model);try{count=InferencePolicy.threads(Integer.parseInt(threads.getText().toString()),Runtime.getRuntime().availableProcessors());}catch(Exception ignored){}prefs.edit().putString("prompt_"+model,prompt.getText().toString()).putFloat("temp_"+model,t).putBoolean("thinking_"+model,think.isChecked()).putInt("max_tokens_"+model,n).putInt("threads_"+model,count).apply();if(!busy&&ready&&model==variant&&activeThreads!=count){stopEngine();boot();}}).show();
+        new AlertDialog.Builder(this).setTitle("Model settings").setView(settingsScroll).setNegativeButton("Cancel",null).setNeutralButton("Reset defaults",(d,w)->{prefs.edit().remove("prompt_"+model).remove("temp_"+model).remove("thinking_"+model).remove("max_tokens_"+model).remove("threads_"+model).apply();controls();}).setPositiveButton("Save",(d,w)->{float t=1f;try{t=Math.max(0f,Math.min(2f,Float.parseFloat(temp.getText().toString())));}catch(Exception ignored){}int n=DEFAULT_OUTPUT_TOKENS;try{n=Math.max(256,Math.min(MAX_OUTPUT_TOKENS,Integer.parseInt(tokens.getText().toString())));}catch(Exception ignored){}int count=configuredThreads(model);try{count=InferencePolicy.threads(Integer.parseInt(threads.getText().toString()),Runtime.getRuntime().availableProcessors());}catch(Exception ignored){}prefs.edit().putString("prompt_"+model,prompt.getText().toString()).putFloat("temp_"+model,t).putBoolean("thinking_"+model,think.isChecked()).putInt("max_tokens_"+model,n).putInt("threads_"+model,count).apply();controls();if(!busy&&ready&&model==variant&&activeThreads!=count){stopEngine();boot();}}).show();
     }
-    @Override public void onBackPressed(){if(drawer!=null)closeDrawer();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(drawer!=null)closeDrawer();else if(backupBusy)Toast.makeText(this,"Wait for backup to finish",Toast.LENGTH_SHORT).show();else super.onBackPressed();}
     private void hideComposerKeyboard(){if(input==null||shell==null)return;input.clearFocus();shell.requestFocus();InputMethodManager imm=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(imm!=null)imm.hideSoftInputFromWindow(input.getWindowToken(),0);WindowInsetsController insets=getWindow().getInsetsController();if(insets!=null)insets.hide(WindowInsets.Type.ime());}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused&&hideKeyboardOnReturn){hideKeyboardOnReturn=false;hideComposerKeyboard();}}
-    @Override protected void onResume(){super.onResume();foreground=true;hideKeyboardOnReturn=true;if(shell!=null)shell.requestFocus();ui.postDelayed(()->{if(!closed&&foreground){if(directRetryOnResume&&!busy&&!ready&&directMode(variant)){directRetryOnResume=false;boot();}pollAppUpdate(false);checkAutomaticUpdates();maintainModels(false);}},1500);}
+    @Override protected void onResume(){super.onResume();foreground=true;hideKeyboardOnReturn=true;if(shell!=null)shell.requestFocus();ui.postDelayed(()->{if(!closed&&foreground){if(directRetryOnResume&&!busy&&!ready&&directMode(variant)&&autoResumeAttempts<3&&networkAvailable()){autoResumeAt=0;boot();}pollAppUpdate(false);checkAutomaticUpdates();maintainModels(false);}},1500);}
     @Override protected void onPause(){foreground=false;cancelDictation();stopSpeech();hideComposerKeyboard();hideKeyboardOnReturn=true;saveChats();log("Activity paused · generating="+generating+" · busy="+busy);super.onPause();}
     private Intent speechIntent(){
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
@@ -1210,5 +1365,5 @@ public final class MainActivity extends Activity {
     private void startGenerationProtection(){if(!foreground)return;try{startForegroundService(new Intent(this,GenerationService.class));log("Generation foreground service requested");}catch(Exception e){log("Foreground generation protection unavailable: "+e.getClass().getSimpleName());}}
     private void stopGenerationProtection(){try{stopService(new Intent(this,GenerationService.class));}catch(Exception ignored){}}
     private void stopEngine(){Process p=engine;if(p!=null)p.destroyForcibly();engine=null;ready=false;}
-    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();closed=true;stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();imageWorker.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();imageWorker.shutdownNow();super.onDestroy();}
 }
