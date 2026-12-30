@@ -35,9 +35,10 @@ final class TinyAsr {
     void cancel(){cancelled=true;stopping=true;}
     void start(){new Thread(this::run,"nemo-tinyasr").start();}
     private File unpack(File dir,String name) throws IOException {
-        File dest=new File(dir,name),tmp=new File(dir,name+".tmp");
+        File dest=new File(dir,name);
         if(dest.isFile() && dest.length()>0)return dest;
-        try(InputStream in=new GZIPInputStream(context.getAssets().open("tinyasr/"+name+".gz"));
+        File tmp=File.createTempFile("tinyasr-", ".tmp", dir);
+        try(InputStream in=new GZIPInputStream(context.getAssets().open("tinyasr/"+name+".pack"));
             FileOutputStream out=new FileOutputStream(tmp)){
             byte[] b=new byte[32768];int n;long total=0;
             while((n=in.read(b))!=-1){if(cancelled)throw new InterruptedIOException();total+=n;if(total>128L*1024*1024)throw new IOException("Asset exceeds size limit");out.write(b,0,n);}
