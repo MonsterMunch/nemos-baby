@@ -729,7 +729,7 @@ public final class MainActivity extends Activity {
         TextView body=text("",16,TEXT);body.setLineSpacing(dp(2),1);body.setTextIsSelectable(true);if(user)body.setText(value);else renderMarkdown(body,value);body.setPadding(0,dp(5),0,0);card.addView(body);
         LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(user?-2:-1,-2);cp.gravity=user?Gravity.END:Gravity.START;cp.bottomMargin=dp(12);
         if(user)cp.leftMargin=dp(40);else cp.rightMargin=dp(22);messages.addView(card,cp);
-        Bubble bubble=new Bubble(body,meta,thought,timestamp);if(user){bubble.screenshot=new ImageView(this);bubble.screenshot.setAdjustViewBounds(true);bubble.screenshot.setMaxHeight(dp(190));bubble.screenshot.setVisibility(View.GONE);card.addView(bubble.screenshot,new LinearLayout.LayoutParams(-1,-2));}if(!user){bubble.sources=text("",12,ACCENT);bubble.sources.setPadding(0,dp(8),0,dp(5));bubble.sources.setVisibility(View.GONE);card.addView(bubble.sources);LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.START);Button copy=button("Copy",PANEL,MUTED);actions.addView(copy,new LinearLayout.LayoutParams(-2,dp(36)));copy.setOnClickListener(v->{String answer=bubble.record==null?"":bubble.record.optString("content","");if(!answer.isEmpty()&&!bubble.record.optBoolean("pending"))((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo reply",answer));});Button read=button("Read / stop",PANEL,MUTED);actions.addView(read,new LinearLayout.LayoutParams(-2,dp(36)));read.setOnClickListener(v->{if(tts!=null&&tts.isSpeaking()||ttsStarting){stopSpeech();return;}if(bubble.record!=null&&!bubble.record.optBoolean("pending"))speakReply(bubble.record.optString("content",""));});Button retry=button("Retry",PANEL,ACCENT);retry.setVisibility(View.GONE);bubble.retry=retry;actions.addView(retry,new LinearLayout.LayoutParams(-2,dp(36)));retry.setOnClickListener(v->retryLatest(bubble));card.addView(actions);}
+        Bubble bubble=new Bubble(body,meta,thought,timestamp);if(user){bubble.screenshot=new ImageView(this);bubble.screenshot.setAdjustViewBounds(true);bubble.screenshot.setMaxHeight(dp(190));bubble.screenshot.setVisibility(View.GONE);card.addView(bubble.screenshot,new LinearLayout.LayoutParams(-1,-2));}if(!user){bubble.sources=text("",12,ACCENT);bubble.sources.setTag(bubble);bubble.sources.setPadding(0,dp(8),0,dp(5));bubble.sources.setVisibility(View.GONE);card.addView(bubble.sources);LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.START);Button copy=button("Copy",PANEL,MUTED);actions.addView(copy,new LinearLayout.LayoutParams(-2,dp(36)));copy.setOnClickListener(v->{String answer=bubble.record==null?"":bubble.record.optString("content","");if(!answer.isEmpty()&&!bubble.record.optBoolean("pending"))((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo reply",answer));});Button read=button("Read / stop",PANEL,MUTED);actions.addView(read,new LinearLayout.LayoutParams(-2,dp(36)));read.setOnClickListener(v->{if(tts!=null&&tts.isSpeaking()||ttsStarting){stopSpeech();return;}if(bubble.record!=null&&!bubble.record.optBoolean("pending"))speakReply(bubble.record.optString("content",""));});Button retry=button("Retry",PANEL,ACCENT);retry.setVisibility(View.GONE);bubble.retry=retry;actions.addView(retry,new LinearLayout.LayoutParams(-2,dp(36)));retry.setOnClickListener(v->retryLatest(bubble));card.addView(actions);}
         scrollToBottom();return bubble;
     }
     private void displayWebSources(Bubble bubble,JSONArray sources){
@@ -741,7 +741,46 @@ public final class MainActivity extends Activity {
             int begin=links.length();links.append("["+(i+1)+"] "+source.optString("title","Source")+"\n");
             links.setSpan(new android.text.style.ClickableSpan(){@Override public void onClick(View v){openFeedbackUrl(url);}},begin,links.length()-1,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
+        int clearAt=links.length();links.append("Clear retrieved sources");
+        links.setSpan(new android.text.style.ClickableSpan(){@Override public void onClick(View v){confirmClearReplyWeb(bubble);}},clearAt,links.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         bubble.sources.setText(links);bubble.sources.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());bubble.sources.setVisibility(View.VISIBLE);
+    }
+    private boolean canClearWeb(){
+        if(busy||listening||imageImporting||ocrRunning||!vaultReady){Toast.makeText(this,"Finish the current operation first; chat storage must be available",Toast.LENGTH_SHORT).show();return false;}
+        return true;
+    }
+    private int clearStoredWeb(JSONObject chat,JSONObject only)throws Exception{
+        JSONArray rows=chat.optJSONArray("messages");if(rows==null)return 0;
+        IdentityHashMap<JSONObject,Object> removed=new IdentityHashMap<>();
+        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&(only==null||row==only)&&row.has("webSources")){removed.put(row,row.remove("webSources"));}}
+        if(removed.isEmpty())return 0;
+        try{if(chat==currentChat)put(chat,"draft",input.getText().toString());vault.save(chat,false);}
+        catch(Exception e){for(Map.Entry<JSONObject,Object> entry:removed.entrySet())put(entry.getKey(),"webSources",entry.getValue());throw e;}
+        return removed.size();
+    }
+    private void refreshVisibleWebSources(){
+        if(messages==null)return;
+        for(int i=0;i<messages.getChildCount();i++){View child=messages.getChildAt(i);if(!(child instanceof LinearLayout))continue;LinearLayout card=(LinearLayout)child;
+            for(int j=0;j<card.getChildCount();j++){Object tag=card.getChildAt(j).getTag();if(tag instanceof Bubble){Bubble bubble=(Bubble)tag;if(bubble.record!=null)displayWebSources(bubble,bubble.record.optJSONArray("webSources"));}}
+        }
+    }
+    private void confirmClearReplyWeb(Bubble bubble){
+        if(!canClearWeb()||currentChat==null||bubble.record==null)return;
+        JSONObject chat=currentChat,row=bubble.record;
+        new AlertDialog.Builder(this).setTitle("Clear retrieved sources?").setMessage("Removes saved web excerpts and links from this reply. Your generated answer stays, including any information or links it quoted. To remove the entire conversation, use Delete chat.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,w)->{
+            if(!canClearWeb())return;
+            try{clearStoredWeb(chat,row);refreshVisibleWebSources();Toast.makeText(this,"Retrieved sources cleared",Toast.LENGTH_SHORT).show();}
+            catch(Exception e){log("Clear web sources failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Could not save the change",Toast.LENGTH_LONG).show();}
+        }).show();
+    }
+    private void confirmClearAllWeb(){
+        if(!canClearWeb())return;
+        new AlertDialog.Builder(this).setTitle("Clear all retrieved web data?").setMessage("Removes saved web excerpts and source lists from every chat. Messages, generated answers and downloaded models stay. Search-provider records and links quoted in answers are not cleared.").setNegativeButton("Cancel",null).setPositiveButton("Clear all",(d,w)->{
+            if(!canClearWeb())return;
+            int cleared=0,failed=0;
+            for(int i=0;i<chats.length();i++){JSONObject chat=chats.optJSONObject(i);if(chat==null)continue;try{cleared+=clearStoredWeb(chat,null);}catch(Exception e){failed++;log("Clear web data failed: "+e.getClass().getSimpleName());}}
+            refreshVisibleWebSources();Toast.makeText(this,failed==0?"Cleared web data from "+cleared+" replies":"Cleared "+cleared+" replies; "+failed+" chats could not be saved",Toast.LENGTH_LONG).show();
+        }).show();
     }
     private Bubble bubble(boolean user,String value){
         if(currentChat==null)newChat();
@@ -951,6 +990,7 @@ public final class MainActivity extends Activity {
         TextView heading=text("Chats",23,TEXT);heading.setTypeface(null,Typeface.BOLD);left.addView(heading);Button add=button("+ New chat",ACCENT,BG);left.addView(add,new LinearLayout.LayoutParams(-1,dp(46)));add.setOnClickListener(v->{if(!busy){closeDrawer();newChat();}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});
         ScrollView list=new ScrollView(this);left.addView(list,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=new LinearLayout(this);items.setOrientation(1);list.addView(items);ArrayList<JSONObject> ordered=new ArrayList<>();for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&(c==currentChat||c.optBoolean("titleEdited")||c.optJSONArray("messages")!=null&&c.optJSONArray("messages").length()>0||!c.optString("draft","").isEmpty()||!c.optString("draftScreenshot","").isEmpty()))ordered.add(c);}ordered.sort((a,b)->Long.compare(b.optLong("updated"),a.optLong("updated")));
         for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);LinearLayout entry=new LinearLayout(this);entry.setGravity(Gravity.CENTER_VERTICAL);entry.addView(row,new LinearLayout.LayoutParams(0,dp(66),1));Button options=button("⋮",PANEL,TEXT);options.setTextSize(24);options.setContentDescription("Chat options");entry.addView(options,new LinearLayout.LayoutParams(dp(44),dp(48)));options.setOnClickListener(v->{PopupMenu menu=new PopupMenu(this,options);menu.getMenu().add("Rename");menu.getMenu().add("Delete");menu.setOnMenuItemClickListener(item->{if("Rename".contentEquals(item.getTitle()))renameChat(c,row,date);else deleteChat(c);return true;});menu.show();});row.setOnLongClickListener(v->{renameChat(c,row,date);return true;});items.addView(entry,p);row.setOnClickListener(v->{if(!busy){saveChats();closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
+        Button clearWeb=button("Clear retrieved web data",PANEL,ACCENT);left.addView(clearWeb,new LinearLayout.LayoutParams(-1,dp(44)));clearWeb.setOnClickListener(v->{closeDrawer();confirmClearAllWeb();});
         Button erase=button("Delete all chats",PANEL,0xffff8a8a);left.addView(erase,new LinearLayout.LayoutParams(-1,dp(44)));erase.setOnClickListener(v->deleteAllChats());
         Button demos=button("Demo prompts",EDGE,TEXT);left.addView(demos,new LinearLayout.LayoutParams(-1,dp(48)));demos.setOnClickListener(v->{closeDrawer();showDemoPrompts();});
         Button lab=button("Model Lab",EDGE,TEXT);left.addView(lab,new LinearLayout.LayoutParams(-1,dp(48)));lab.setOnClickListener(v->{closeDrawer();showModelLab();});

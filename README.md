@@ -24,7 +24,7 @@ Run **NVIDIA Nemotron-Labs Dory 2.0 4B** or **Qwen2.5 1.5B** locally on your And
 
 ## What you can do
 
-**New in v0.5.0 (when published):** One-shot Web search retrieves DuckDuckGo search excerpts and displays clickable source links. Only the next message is sent to the search provider; inference remains on-device. Search can be unavailable or blocked, and excerpts are not full-page verification. The mic shows the active TinyASR or Android offline speech engine.
+**New in v0.5.0 (when published):** One-shot Web search retrieves DuckDuckGo search excerpts and displays clickable source links. Only the next message is sent to the search provider; inference remains on-device. Search can be unavailable or blocked, and excerpts are not full-page verification. v0.5.1 adds Clear retrieved sources per reply and Clear retrieved web data in chat history; both preserve generated answers, which may still quote search information. The mic shows the active TinyASR or Android offline speech engine.
 
 **New in v0.4.8:** Telegram TinyASR provides on-device English dictation with live partial text and a tap-to-finish microphone. The English-compatible INT4 pack and Silero VAD are bundled in the signed APK, with pinned SHA-256 verification at build time. No account or network speech service needed. Android offline recognition remains selectable in Voice settings. Physical-device validation pending.
 
