@@ -305,13 +305,15 @@ final class LocalDocuments {
     void importMeetingEntry(String meetingId,String kind,String name,String value)throws Exception{
         importMeetingEntry(meetingId,kind,name,value,name.startsWith("DEMO ·")||value.startsWith("FICTIONAL DEMO"));
     }
-    void importMeetingEntry(String meetingId,String kind,String name,String value,boolean demo)throws Exception{
-        if(value.trim().isEmpty())return;
+    int importMeetingEntry(String meetingId,String kind,String name,String value,boolean demo)throws Exception{
+        if(value.trim().isEmpty())return 0;
+        int added=0;
         for(int at=0,part=1;at<value.length();part++){int end=Math.min(at+Math.min(MAX_TEXT,400000),value.length());if(end<value.length()&&Character.isHighSurrogate(value.charAt(end-1)))end--;
             String id=UUID.nameUUIDFromBytes(("nemo-meeting:"+meetingId+":"+kind+":"+part).getBytes(StandardCharsets.UTF_8)).toString();
             try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT id FROM docs WHERE id=?",new String[]{id})){if(c.moveToFirst()&&read(id)!=null){at=end;continue;}}
-            String text=value.substring(at,end);JSONArray chunks=new JSONArray();chunk(chunks,text,kind);storeDocument(new JSONObject().put("id",id).put("name",name+(value.length()>400000?" · part "+part:"")).put("chars",text.length()).put("chunks",chunks).put("origin","meeting:"+meetingId).put("demo",demo));at=end;
+            String text=value.substring(at,end);JSONArray chunks=new JSONArray();chunk(chunks,text,kind);storeDocument(new JSONObject().put("id",id).put("name",name+(value.length()>400000?" · part "+part:"")).put("chars",text.length()).put("chunks",chunks).put("origin","meeting:"+meetingId).put("demo",demo));added++;at=end;
         }
+        return added;
     }
     private static String clean(String s){return s.replaceAll("\\s+"," ").trim();}
     private static void chunk(JSONArray out,String text,String location)throws JSONException{

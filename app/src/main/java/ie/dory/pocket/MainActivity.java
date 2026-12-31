@@ -89,6 +89,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService diagnosticWriter=Executors.newSingleThreadExecutor();
     private static final Object CHAT_DELETE_LOCK=new Object();private final ExecutorService chatDeletionWorker=Executors.newSingleThreadExecutor();private boolean chatDeletionRunning;private long nextChatDeletion;
     private boolean deviceSelfTestRunning,deviceSelfTestRequested;
+    private long nextMeetingSourceSync;
     private static final int PICK_CURATION_REPORT=310;private long diagnosticSyncAt;private boolean diagnosticSyncRunning;private String diagnosticLastReport="";
     private final ExecutorService imageWorker=Executors.newSingleThreadExecutor();private static final int PICK_CHAT_SCREENSHOT=303;
     private Button start,reset,resumeModel,downloadOptions;
@@ -124,6 +125,7 @@ public final class MainActivity extends Activity {
         if(foreground&&pendingDemoCleanup!=null)runPendingDemoCleanup();
         if(foreground&&pendingKnowledgeAction!=null){if(canRunKnowledgeAction()){Runnable action=pendingKnowledgeAction;pendingKnowledgeAction=null;action.run();}else if(!ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextCurationBoot){nextCurationBoot=SystemClock.elapsedRealtime()+30000;boot();}}
         if(foreground&&SystemClock.elapsedRealtime()>=diagnosticSyncAt){diagnosticSyncAt=SystemClock.elapsedRealtime()+120000;syncCurationReport(false);}
+        if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!demoWritePending&&SystemClock.elapsedRealtime()>=nextMeetingSourceSync&&MeetingSourceIndex.pending(this)){nextMeetingSourceSync=SystemClock.elapsedRealtime()+60000;syncMeetingSources(false);}
         if(foreground&&pendingOfflineTest&&ready&&!busy&&!libraryBusy)runOfflineSelfTest();
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!deviceSelfTestRunning&&(deviceSelfTestRequested||(getPreferences(MODE_PRIVATE).getBoolean("auto_selftest",true)&&!getString(R.string.app_build_number).equals(getPreferences(MODE_PRIVATE).getString("selftest_version","")))))runDeviceSelfTest();
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextMeetingCuration){nextMeetingCuration=SystemClock.elapsedRealtime()+3000;curateNextMeeting();}
@@ -845,10 +847,19 @@ public final class MainActivity extends Activity {
         });
     }
     private void showLibraryManagement(int page){
-        String[] items={"Refresh entries","Browse by category","Semantic search settings","Entity candidates","Local AI evidence enrichment","Weekly ambiguity reminder","Clear all indexed documents"};
-        new AlertDialog.Builder(this).setTitle("Manage library").setItems(items,(d,w)->{switch(w){case 0:showDocumentLibrary(page);break;case 1:new AlertDialog.Builder(this).setTitle("Knowledge categories").setItems(LocalDocuments.CATEGORIES,(x,y)->showCategory(LocalDocuments.CATEGORIES[y],0)).setNegativeButton("Close",null).show();break;case 2:showSemanticSettings();break;case 3:showEntityCandidates();break;case 4:showModelEvidenceSettings();break;case 5:boolean enabled=!getPreferences(MODE_PRIVATE).getBoolean("weekly_entity_review",false);getPreferences(MODE_PRIVATE).edit().putBoolean("weekly_entity_review",enabled).apply();Toast.makeText(this,enabled?"Weekly reminder enabled":"Weekly reminder disabled",Toast.LENGTH_SHORT).show();showDocumentLibrary(page);break;case 6:confirmDocumentDeletion(null,null);break;}}).setNegativeButton("Back",(d,w)->showDocumentLibrary(page)).show();
+        String[] items={"Refresh entries","Browse by category","Semantic search settings","Entity candidates","Local AI evidence enrichment","Weekly ambiguity reminder","Clear all indexed documents","Sync saved meeting sources (no AI generation)"};
+        new AlertDialog.Builder(this).setTitle("Manage library").setItems(items,(d,w)->{switch(w){case 0:showDocumentLibrary(page);break;case 1:new AlertDialog.Builder(this).setTitle("Knowledge categories").setItems(LocalDocuments.CATEGORIES,(x,y)->showCategory(LocalDocuments.CATEGORIES[y],0)).setNegativeButton("Close",null).show();break;case 2:showSemanticSettings();break;case 3:showEntityCandidates();break;case 4:showModelEvidenceSettings();break;case 5:boolean enabled=!getPreferences(MODE_PRIVATE).getBoolean("weekly_entity_review",false);getPreferences(MODE_PRIVATE).edit().putBoolean("weekly_entity_review",enabled).apply();Toast.makeText(this,enabled?"Weekly reminder enabled":"Weekly reminder disabled",Toast.LENGTH_SHORT).show();showDocumentLibrary(page);break;case 6:confirmDocumentDeletion(null,null);break;case 7:syncMeetingSources(true);break;}}).setNegativeButton("Back",(d,w)->showDocumentLibrary(page)).show();
     }
     private volatile String knowledgeStage="";private volatile boolean modelEvidenceRunning;private long nextModelEvidence;
+    private void syncMeetingSources(boolean manual){
+        if(busy||libraryBusy||MeetingService.active||entityIndexRunning||demoWritePending){if(manual)Toast.makeText(this,"Source sync waits for the current operation",Toast.LENGTH_SHORT).show();return;}
+        libraryBusy=true;controls();knowledgeStage="Indexing saved meeting sources · no AI generation";
+        imageWorker.execute(()->{
+            int added=-1;try{added=MeetingSourceIndex.reconcile(this,manual);log("Meeting sources reconciled · new indexed documents="+added);}
+            catch(Exception e){log("Meeting source sync deferred · "+e.getClass().getSimpleName());}
+            final int count=added;runOnUiThread(()->{knowledgeStage="";libraryBusy=false;nextEntityIndex=0;if(closed)return;controls();if(manual){Toast.makeText(this,count<0?"Meeting source sync deferred":count+" new meeting sources indexed · graph follows",Toast.LENGTH_LONG).show();showDocumentLibrary();}});
+        });
+    }
     private void maintainEntityIndex(){
         if(input!=null&&input.length()>0)return;entityIndexRunning=true;knowledgeReader.execute(()->{
             int indexed=0;try{LocalDocuments library=new LocalDocuments(this);indexed=library.indexEntityBatch(2,phase->knowledgeStage=phase);int linked=library.indexGraphBatch(4,phase->knowledgeStage=phase);if(indexed>0||linked>0)log("Entity resolution · lexical discovery · sources="+indexed+" · encrypted graph and temporal evidence indexed="+linked+" · pending questions="+library.pendingEntityQuestions());indexed+=linked;}catch(Exception e){log("Entity discovery deferred · "+e.getClass().getSimpleName());}finally{knowledgeStage="";}final int count=indexed;runOnUiThread(()->{entityIndexRunning=false;if(count>0)nextEntityIndex=SystemClock.elapsedRealtime()+15000;});
@@ -1671,7 +1682,7 @@ public final class MainActivity extends Activity {
                     }catch(Exception e){failed++;}
                     LocalDocuments library=new LocalDocuments(this);
                     for(int i=0;i<docs.length();i++)try{docCount+=library.restoreIndex(new JSONArray().put(docs.getJSONObject(i)));}catch(Exception e){failed++;}
-                    JSONArray meetings=snapshot.optJSONArray("meetings");if(meetings!=null){ChatVault mv=new ChatVault(this,true);mv.load();for(int i=0;i<meetings.length();i++)try{JSONObject note=meetings.getJSONObject(i);if(note.getString("transcript").length()>500000||note.getString("title").length()>160)throw new IOException("Meeting too large");put(note,"id",UUID.randomUUID().toString());mv.save(note,false);meetCount++;}catch(Exception e){failed++;}}
+                    JSONArray meetings=snapshot.optJSONArray("meetings");if(meetings!=null){ChatVault mv=new ChatVault(this,true);mv.load();for(int i=0;i<meetings.length();i++)try{JSONObject note=meetings.getJSONObject(i);if(note.getString("transcript").length()>500000||note.getString("title").length()>160)throw new IOException("Meeting too large");put(note,"id",UUID.randomUUID().toString());mv.save(note,false);MeetingSourceIndex.enqueue(this,note.getString("id"));meetCount++;}catch(Exception e){failed++;}}
                     settings=snapshot.optJSONObject("settings");report="Restored "+successes+" chat(s), "+docCount+" document(s) and "+meetCount+" meeting(s). "+failed+" item(s) failed or exceeded limits. Existing data was retained.";
                 }
             }catch(javax.crypto.AEADBadTagException e){report="Wrong password or damaged backup. Nothing was restored.";}
@@ -1728,7 +1739,7 @@ public final class MainActivity extends Activity {
             for(int i=0;i<existing.length();i++){JSONObject item=existing.optJSONObject(i);if(item!=null&&isKnownDemo(item))present.add(item.optString("transcript"));}
             SharedPreferences.Editor q=getSharedPreferences("meeting-curation",MODE_PRIVATE).edit();
             for(int i=0;i<titles.length;i++){if(present.contains(transcripts[i]))continue;String id=UUID.randomUUID().toString();long now=System.currentTimeMillis()+i;
-                JSONObject note=new JSONObject().put("id",id).put("title",titles[i]).put("titleEdited",true).put("created",now).put("updated",now).put("complete",true).put("demo",true).put("transcript",transcripts[i]);vault.save(note,false);q.putLong(id,Long.MIN_VALUE+i);saved++;}
+                JSONObject note=new JSONObject().put("id",id).put("title",titles[i]).put("titleEdited",true).put("created",now).put("updated",now).put("complete",true).put("demo",true).put("transcript",transcripts[i]);vault.save(note,false);MeetingSourceIndex.enqueue(this,id);q.putLong(id,Long.MIN_VALUE+i);saved++;}
             if(!q.commit())throw new IOException("Demo queue save failed");success=true;log("Demo series ensured · created="+saved+" · already present="+present.size());
         }catch(Exception e){log("Demo meeting failed · "+e.getClass().getSimpleName());}
         final int count=saved;final boolean ok=success;runOnUiThread(()->{demoWritePending=false;if(closed||!foreground)return;if(ok){if(count>0)nextMeetingCuration=0;Toast.makeText(this,count==0?"All three demo meetings already exist":count+" demo meeting(s) added",Toast.LENGTH_SHORT).show();showSavedMeetings();}else Toast.makeText(this,"Could not create demo meetings · try Refresh",Toast.LENGTH_LONG).show();});});
