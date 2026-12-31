@@ -29,7 +29,7 @@ jobs:
           test -f release/app-release.apk
           VERSION="$(sed -n '1p' release/release-version.txt)"
           CODE="$(sed -n '2p' release/release-version.txt)"
-          [[ "$VERSION" =~ ^[0-9]+$ && "$VERSION" = "$RUN" && "$CODE" =~ ^[0-9]+$ && "$RUN" =~ ^[0-9]+$ ]]
+          [[ "$VERSION" =~ ^[0-9]+$ && "$VERSION" = "$RUN" && "$CODE" =~ ^[0-9]+$ && "$CODE" = "$RUN" && "$RUN" =~ ^[0-9]+$ ]]
           APK="nemos-baby-version$RUN.apk"
           LEGACY="nemos-baby-v0.0.$RUN-code$CODE-build$RUN.apk"
           cp release/app-release.apk "release/$LEGACY"

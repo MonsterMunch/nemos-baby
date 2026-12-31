@@ -113,6 +113,8 @@ jobs:
       - name: Record actual APK version
         run: |
           python3 -c 'import json; d=json.load(open("app/build/outputs/apk/release/output-metadata.json"))["elements"][0]; print(d["versionName"]); print(d["versionCode"])' > release-version.txt
+          test "$(sed -n '1p' release-version.txt)" = "$GITHUB_RUN_NUMBER"
+          test "$(sed -n '2p' release-version.txt)" = "$GITHUB_RUN_NUMBER"
       - uses: actions/upload-artifact@v4
         with:
           name: Nemos-Baby-Android
