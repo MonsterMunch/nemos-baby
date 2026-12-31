@@ -12,12 +12,17 @@ final class MeetingSourceIndex {
     private static final String PREFS="meeting-source-index-v1";
     private static final String MIGRATED="_reconciled";
     static void enqueue(Context context,String id)throws IOException {
-        if(!context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().putBoolean(id,true).commit())
+        enqueue(context.getSharedPreferences(PREFS,Context.MODE_PRIVATE),id);
+    }
+    static void enqueue(SharedPreferences prefs,String id)throws IOException{
+        if(!prefs.edit().putBoolean(id,true).commit())
             throw new IOException("Meeting source queue persistence failed");
     }
     static boolean pending(Context context){
         SharedPreferences p=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
-        return !p.getBoolean(MIGRATED,false)||p.getAll().size()>1;
+        return pending(p);
+    }
+    static boolean pending(SharedPreferences p){return !p.getBoolean(MIGRATED,false)||p.getAll().size()>1;
     }
     static int index(LocalDocuments lib,JSONObject note)throws Exception{
         String id=note.getString("id"),title=note.optString("title","Meeting");
@@ -36,6 +41,9 @@ final class MeetingSourceIndex {
         SharedPreferences p=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
         ChatVault vault=new ChatVault(context,true);
         LocalDocuments lib=new LocalDocuments(context);
+        return reconcile(p,vault,lib,manual);
+    }
+    static int reconcile(SharedPreferences p,ChatVault vault,LocalDocuments lib,boolean manual)throws Exception{
         int added=0;
         if(manual||!p.getBoolean(MIGRATED,false)){
             JSONArray notes=vault.load();

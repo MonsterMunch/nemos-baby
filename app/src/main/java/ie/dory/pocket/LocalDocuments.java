@@ -41,11 +41,13 @@ final class LocalDocuments {
     private boolean reconciled;private SecretKey indexKey;
     private static final Pattern TERMS=Pattern.compile("[\\p{L}\\p{N}]+");
     private static final Set<String> STOP=new HashSet<>(Arrays.asList("the","a","an","and","or","of","in","on","to","for","is","are","it","what","how","do","does","i","me","my","can","could","you","with","from","about","please","tell","this","that","as","be","by","at","should","would"));
-    private final Context context;private final File dir,base;private final KeyStore keys;private final boolean qa;private final String documentPrefix,indexAlias;
+    private final Context context;private final File dir,base;private final KeyStore keys;private final boolean qa,qaSemantic;private final String documentPrefix,indexAlias;
     LocalDocuments(Context ctx)throws Exception{this(ctx,false);}
     static LocalDocuments isolatedAcceptance(Context ctx)throws Exception{return new LocalDocuments(ctx,true);}
-    private LocalDocuments(Context ctx,boolean acceptance)throws Exception{
-        context=ctx.getApplicationContext();qa=acceptance;base=qa?new File(context.getFilesDir(),"acceptance-sandbox"):context.getFilesDir();documentPrefix=qa?"nemo.acceptance.document.v1.":PREFIX;indexAlias=qa?"nemo.acceptance.index.hmac.v2":INDEX_KEY;dir=new File(base,"document-vault");
+    static LocalDocuments isolatedSemanticAcceptance(Context ctx)throws Exception{return new LocalDocuments(ctx,true,true);}
+    private LocalDocuments(Context ctx,boolean acceptance)throws Exception{this(ctx,acceptance,false);}
+    private LocalDocuments(Context ctx,boolean acceptance,boolean semantic)throws Exception{
+        context=ctx.getApplicationContext();qa=acceptance;qaSemantic=acceptance&&semantic;base=qa?new File(context.getFilesDir(),"acceptance-sandbox"):context.getFilesDir();documentPrefix=qa?"nemo.acceptance.document.v1.":PREFIX;indexAlias=qa?"nemo.acceptance.index.hmac.v2":INDEX_KEY;dir=new File(base,"document-vault");
         if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Document vault unavailable");
         keys=KeyStore.getInstance("AndroidKeyStore");keys.load(null);
     }
@@ -288,7 +290,7 @@ final class LocalDocuments {
     void clear()throws Exception{synchronized(LocalDocuments.class){
         ArrayList<String> aliases=Collections.list(keys.aliases());for(String alias:aliases)if(alias.startsWith(documentPrefix)||alias.equals(indexAlias))keys.deleteEntry(alias);
         for(String id:ids())file(id).delete();
-        File index=new File(base,"document-index-v2.db");if(index.exists()&&!SQLiteDatabase.deleteDatabase(index))throw new IOException("Could not remove index");reconciled=false;indexKey=null;if(!qa)VectorCrypto.reset(context);
+        File index=new File(base,"document-index-v2.db");if(index.exists()&&!SQLiteDatabase.deleteDatabase(index))throw new IOException("Could not remove index");reconciled=false;indexKey=null;VectorCrypto.reset(context,qa);
     }}
     boolean folderSeen(String signature)throws Exception{
         try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT 1 FROM folder_seen WHERE signature=?",new String[]{hash(termMac(),signature)})){return c.moveToFirst();}
@@ -847,23 +849,23 @@ final class LocalDocuments {
     }
     private static final int VECTOR_LIMIT=20000;
     int[] semanticCounts()throws Exception{try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT (SELECT COUNT(*) FROM semantic_vectors),(SELECT COUNT(*) FROM chunks)",null)){return c.moveToFirst()?new int[]{c.getInt(0),c.getInt(1)}:new int[]{0,0};}}
-    void clearSemantic()throws Exception{try(SQLiteDatabase db=database()){db.delete("semantic_vectors",null,null);}VectorCrypto.reset(context);}
+    void clearSemantic()throws Exception{try(SQLiteDatabase db=database()){db.delete("semantic_vectors",null,null);}VectorCrypto.reset(context,qa);}
     int indexSemanticBatch(int limit)throws Exception{
         if(!SemanticEncoder.ready(context)||dir.getUsableSpace()<RESERVE+4L*1024*1024)return 0;
         int[] counts=semanticCounts();int allowance=Math.min(limit,VECTOR_LIMIT-counts[0]);if(allowance<=0||counts[0]>=counts[1])return 0;
         ArrayList<Match> pending=new ArrayList<>();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT c.doc,c.part FROM chunks c LEFT JOIN semantic_vectors v ON c.doc=v.doc AND c.part=v.part WHERE v.doc IS NULL ORDER BY c.doc,c.part LIMIT ?",new String[]{String.valueOf(allowance)})){while(c.moveToNext())pending.add(new Match(c.getString(0),c.getInt(1)));}
-        if(pending.isEmpty())return 0;VectorCrypto crypto=new VectorCrypto(context);int completed=0;try(SemanticEncoder encoder=new SemanticEncoder(context);SQLiteDatabase db=database()){String last="";JSONObject doc=null;for(Match m:pending){if(Thread.currentThread().isInterrupted())break;if(!last.equals(m.id)){doc=read(m.id);last=m.id;}if(doc==null)continue;String text=doc.getJSONArray("chunks").getJSONObject(m.part).getString("text");float[] vector=encoder.encode(text);db.execSQL("INSERT OR REPLACE INTO semantic_vectors(doc,part,vector) SELECT doc,part,? FROM chunks WHERE doc=? AND part=?",new Object[]{crypto.encrypt(m.id,m.part,vector),m.id,m.part});completed++;}}
+        if(pending.isEmpty())return 0;VectorCrypto crypto=new VectorCrypto(context,qa);int completed=0;try(SemanticEncoder encoder=new SemanticEncoder(context);SQLiteDatabase db=database()){String last="";JSONObject doc=null;for(Match m:pending){if(Thread.currentThread().isInterrupted())break;if(!last.equals(m.id)){doc=read(m.id);last=m.id;}if(doc==null)continue;String text=doc.getJSONArray("chunks").getJSONObject(m.part).getString("text");float[] vector=encoder.encode(text);db.execSQL("INSERT OR REPLACE INTO semantic_vectors(doc,part,vector) SELECT doc,part,? FROM chunks WHERE doc=? AND part=?",new Object[]{crypto.encrypt(m.id,m.part,vector),m.id,m.part});completed++;}}
         return completed;
     }
     JSONArray searchHybrid(String query,int limit)throws Exception{return searchHybrid(query,limit,stage->{});}
     JSONArray searchHybrid(String query,int limit,java.util.function.Consumer<String> stage)throws Exception{
         stage.accept("BM25 · keyword retrieval");JSONArray lexical=new JSONArray();try{lexical=search(query,30);}catch(IOException ignored){}
-        if(qa||!context.getSharedPreferences("semantic-model",0).getBoolean("enabled",true)||!SemanticEncoder.ready(context))return graphFuse(query,lexical,new JSONArray(),limit,stage);
+        if((qa&&!qaSemantic)||(!qa&&!context.getSharedPreferences("semantic-model",0).getBoolean("enabled",true))||!SemanticEncoder.ready(context))return graphFuse(query,lexical,new JSONArray(),limit,stage);
         JSONArray semantic=new JSONArray();
         try{
             if(semanticCounts()[0]==0)return graphFuse(query,lexical,new JSONArray(),limit,stage);
             stage.accept("MiniLM · embedding query");float[] wanted;try(SemanticEncoder encoder=new SemanticEncoder(context)){wanted=encoder.encode(query);}stage.accept("Vector search · cosine similarity");
-            VectorCrypto crypto=new VectorCrypto(context);PriorityQueue<Match> top=new PriorityQueue<>(Comparator.comparingDouble(m->m.score));
+            VectorCrypto crypto=new VectorCrypto(context,qa);PriorityQueue<Match> top=new PriorityQueue<>(Comparator.comparingDouble(m->m.score));
             try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT doc,part,vector FROM semantic_vectors LIMIT "+VECTOR_LIMIT,null)){while(c.moveToNext()){Match m=new Match(c.getString(0),c.getInt(1));try{float[] v=crypto.decrypt(m.id,m.part,c.getBlob(2));double score=0;for(int j=0;j<v.length;j++)score+=(double)v[j]*wanted[j];if(score>=.20){m.score=score;keep(top,m);}}catch(GeneralSecurityException ignored){}}}
             ArrayList<Match> ranked=new ArrayList<>(top);ranked.sort((a,b)->Double.compare(b.score,a.score));for(Match m:ranked){JSONObject doc=read(m.id);if(doc==null)continue;JSONObject part=doc.getJSONArray("chunks").getJSONObject(m.part);JSONObject hit=new JSONObject().put("id",m.id).put("part",m.part).put("title",doc.getString("name")).put("location",part.getString("location")).put("excerpt",part.getString("text")).put("similarity",m.score);if(WebRetrieval.safeLink(part.optString("url")))hit.put("url",part.getString("url"));semantic.put(hit);}
         }catch(Exception e){android.util.Log.w("NemoSemantic","Semantic search deferred: "+e.getClass().getSimpleName());}
