@@ -16,13 +16,15 @@ final class KnowledgeEvidence {
     private static final Pattern OLD_BUDGET=Pattern.compile("(?i)\\b(?:not the|original(?:ly proposed)?|reduced from|previous(?:ly proposed)?)\\s+("+MONEY+")\\b");
     private static final Pattern NEW_SUPPLIER=Pattern.compile("(?i:\\b(?:we selected|selected supplier is|supplier selected:)\\s+)([\\p{Lu}][\\p{L}\\p{M}'’\\-]*(?:\\s+[\\p{Lu}][\\p{L}\\p{M}'’\\-]*){0,3})");
     private static final Pattern PREF_SUPPLIER=Pattern.compile("(?i:\\bpreferred supplier is\\s+(?:fictional\\s+)?)([\\p{Lu}][\\p{L}\\p{M}'’\\-]*(?:\\s+[\\p{Lu}][\\p{L}\\p{M}'’\\-]*){0,3})");
-    private static final Pattern PREDICATE=Pattern.compile("(?i)^(works (?:for|with)|reports to|manages|owns|supplies|is part of|is located in|joined|selected|chairs|leads|coordinates|supports|founded|employs|uses|partnered with|is based in|has hired)$");
+    private static final Pattern PRICE_REPLACE=Pattern.compile("(?i)\\b(?:price|rate|fee)\\s+(?:of\\s+)?("+MONEY+")\\s+(?:from|effective)\\s+("+DATE+")[^.!?;]{0,50}?\\b(?:replacing|instead of)\\s+("+MONEY+")");
+    private static final Pattern PRICE=Pattern.compile("(?i)(?:\\b(?:price|rate|fee)\\s+(?:of |is |at |remains )?("+MONEY+")|("+MONEY+")\\s+[^.!?;]{0,35}?\\bprice\\b)");
+    private static final Pattern PREDICATE=Pattern.compile("(?i)^(works (?:for|with)|reports to|manages|owns|supplies|is part of|is located in|joined|selected|chairs|leads|coordinates|supports|founded|employs|uses|partnered with|is based in|has hired|buys from|purchases from|sells to|sources from|owns|is owned by|contains|produces|requires|depends on|converts into|is a type of|is a form of|causes|leads to|is harvested in|is grown in|is supplied by|is headquartered in|is located in|is converted into|is derived from|is used in|is an example of|is associated with)$");
     static final class Claim {
         final String topic,property,value,status,date,quote;final int start,end;
         Claim(String t,String p,String v,String status,String date,String q,int a,int b){topic=t;property=p;value=v;this.status=status;this.date=date;quote=q;start=a;end=b;}
     }
     static String topic(String title,String first){
-        Matcher m=PROJECT_TITLE.matcher(title);if(m.find())return m.group();m=PROJECT.matcher(first);return m.find()?m.group():"";
+        Matcher m=PROJECT_TITLE.matcher(title);if(m.find())return m.group();m=PROJECT.matcher(first);if(m.find())return m.group();String cleaned=title.replaceFirst("(?i)^DEMO · ","");int divider=cleaned.indexOf(" · ");return divider>0?cleaned.substring(0,divider):cleaned;
     }
     static String firstDate(String text){Matcher m=DATE_PATTERN.matcher(text);return m.find()?m.group():"";}
     static String predicate(String between){String s=between.trim();return PREDICATE.matcher(s).matches()?s:"";}
@@ -32,6 +34,11 @@ final class KnowledgeEvidence {
     }
     static List<Claim> extract(String topic,String text){
         List<Claim> out=new ArrayList<>();if(topic.isEmpty())return out;
+        Matcher replacement=PRICE_REPLACE.matcher(text);while(replacement.find()){
+            Claim old=claim(topic,"Price",replacement.group(3),"Explicitly superseded",text,replacement.start(),replacement.end());out.add(old);
+            Claim next=claim(topic,"Price",replacement.group(1),"Explicit replacement · unverified",text,replacement.start(),replacement.end());out.add(new Claim(next.topic,next.property,next.value,next.status,replacement.group(2),next.quote,next.start,next.end));
+        }
+        Matcher pricing=PRICE.matcher(text);while(pricing.find()){boolean covered=false;for(Claim c:out)if(pricing.start()>=c.start&&pricing.end()<=c.end){covered=true;break;}if(!covered)out.add(claim(topic,"Price",pricing.group(1)!=null?pricing.group(1):pricing.group(2),"Source assertion · unverified",text,pricing.start(),pricing.end()));}
         Matcher move=MOVE.matcher(text);while(move.find()){out.add(claim(topic,"Launch date",move.group(1),"Explicitly superseded",text,move.start(),move.end()));out.add(claim(topic,"Launch date",move.group(2),"Explicit replacement · unverified",text,move.start(),move.end()));}
         Matcher launch=LAUNCH.matcher(text);while(launch.find())out.add(claim(topic,"Launch date",launch.group(1),"Source assertion · unverified",text,launch.start(),launch.end()));
         Matcher budget=BUDGET.matcher(text);while(budget.find()){String value=budget.group(1)!=null?budget.group(1):budget.group(2);out.add(claim(topic,"Budget",value,"Source assertion · unverified",text,budget.start(),budget.end()));}
@@ -42,7 +49,7 @@ final class KnowledgeEvidence {
         return out;
     }
     static String normalizedValue(String property,String value){
-        String v=value.toLowerCase(Locale.ROOT).replaceAll("\\s+"," ").trim();if("Budget".equals(property))v=v.replace(",","").replace(" ","");
+        String v=value.toLowerCase(Locale.ROOT).replaceAll("\\s+"," ").trim();if("Budget".equals(property)||"Price".equals(property))v=v.replace(",","").replace(" ","");
         return v;
     }
 

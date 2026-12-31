@@ -460,6 +460,19 @@ final class LocalDocuments {
         storeImported(new JSONObject().put("id",id).put("name",name).put("chars",chars).put("chunks",chunks));
         return name;
     }
+    /** Tutorial fixtures go through the production PDF/UTF-8 extraction code, not a canned document. */
+    String importTutorialAsset(String origin,String asset,String title,java.util.function.Consumer<String> progress)throws Exception{
+        String id=UUID.nameUUIDFromBytes(("nemo-knowledge:"+origin+":asset-v1").getBytes(StandardCharsets.UTF_8)).toString();
+        if(hasKnowledgeEntry(origin,"asset-v1"))return id;
+        File temp=File.createTempFile("orak-tutorial-",asset.endsWith(".pdf")?".pdf":".txt",context.getCacheDir());
+        try{
+            try(InputStream input=context.getAssets().open(asset);OutputStream output=new FileOutputStream(temp)){byte[] buffer=new byte[8192];int n,total=0;while((n=input.read(buffer))!=-1){total+=n;if(total>MAX_FILE)throw new IOException("Tutorial asset exceeds size limit");output.write(buffer,0,n);}}
+            Uri uri=Uri.fromFile(temp);JSONArray chunks=new JSONArray();int chars;
+            if(asset.endsWith(".pdf"))chars=readPdf(uri,chunks,progress);else{String raw=readText(uri);chars=raw.length();if(chars>MAX_TEXT)throw new IOException("Tutorial text too long");chunk(chunks,raw,"Section");}
+            if(chunks.length()==0)throw new IOException("Tutorial fixture contains no searchable text");
+            storeDocument(new JSONObject().put("id",id).put("name","DEMO · "+title).put("origin",origin).put("demo",true).put("chars",chars).put("chunks",chunks));return id;
+        }finally{temp.delete();}
+    }
     private static Map<String,Integer> tokens(String value){
         Map<String,Integer> map=new HashMap<>();Matcher m=TERMS.matcher(value.toLowerCase(Locale.ROOT));while(m.find()){String w=m.group();if(w.length()>1&&!STOP.contains(w))map.put(w,map.getOrDefault(w,0)+1);}return map;
     }
@@ -797,6 +810,16 @@ final class LocalDocuments {
             JSONObject h=hits.getJSONObject(i);try(Cursor c=db.rawQuery("SELECT rowid FROM entity_mentions WHERE doc=? AND part=? ORDER BY span_start LIMIT 5",new String[]{h.getString("id"),String.valueOf(h.optInt("part"))})){while(c.moveToNext()&&seeds.size()<16)seeds.add(c.getLong(0));}
         }return seeds;
     }
+    /** Matching words suggest evidence to inspect, never a canonical identity merge. */
+    private Set<Long> spellingLinks(SQLiteDatabase db,Identities ids,long row)throws Exception{
+        Set<Long> result=new LinkedHashSet<>();
+        try(Cursor c=db.rawQuery("SELECT n.rowid FROM entity_mentions m JOIN entity_mentions n ON m.tag=n.tag AND m.doc<>n.doc WHERE m.rowid=? AND n.rowid<>m.rowid ORDER BY n.rowid LIMIT 12",new String[]{Long.toString(row)})){
+            while(c.moveToNext()){long candidate=c.getLong(0);if(ids.root(row)==ids.root(candidate))continue;boolean rejected=false;
+                for(long[] pair:ids.different){long a=ids.root(pair[0]),b=ids.root(pair[1]);if((a==ids.root(row)&&b==ids.root(candidate))||(b==ids.root(row)&&a==ids.root(candidate))){rejected=true;break;}}
+                if(!rejected)result.add(candidate);
+            }
+        }return result;
+    }
     private Set<Long> adjacent(SQLiteDatabase db,long row)throws Exception{
         Set<Long> out=new LinkedHashSet<>();String key=Long.toString(row);
         try(Cursor c=db.rawQuery("SELECT b FROM graph_relations WHERE a=? UNION SELECT a FROM graph_relations WHERE b=? LIMIT 12",new String[]{key,key})){while(c.moveToNext())out.add(c.getLong(0));}try(Cursor c=db.rawQuery("SELECT b FROM graph_edges WHERE a=? UNION SELECT a FROM graph_edges WHERE b=? LIMIT 16",new String[]{key,key})){while(c.moveToNext()&&out.size()<16)out.add(c.getLong(0));}return out;
@@ -824,21 +847,32 @@ final class LocalDocuments {
         JSONArray out=new JSONArray();try(SQLiteDatabase db=database()){Identities ids=identities(db);JSONObject center=graphNode(db,ids,row);if(center==null)return out;
             out.put(center.put("relationship","Selected mention"));Set<Long> seen=new HashSet<>();seen.add(row);
             for(long member:ids.members(row)){if(seen.add(member)){JSONObject m=graphNode(db,ids,member);if(m!=null&&m.optBoolean("demo")==center.optBoolean("demo"))out.put(m.put("relationship","User-confirmed identity"));}if(out.length()>=16)break;}
+            for(long next:spellingLinks(db,ids,row)){if(!seen.add(next))continue;JSONObject m=graphNode(db,ids,next);if(m!=null&&m.optBoolean("demo")==center.optBoolean("demo"))out.put(m.put("relationship","Matching wording across sources · identity not confirmed"));if(out.length()>=16)break;}
             for(long member:ids.members(row)){for(long next:adjacent(db,member)){if(!seen.add(next))continue;JSONObject m=graphNode(db,ids,next);if(m!=null&&m.optBoolean("demo")==center.optBoolean("demo"))out.put(m.put("relationship",edgeEvidence(db,member,next)));if(out.length()>=20)return out;}}
         }return out;
     }}
-    private JSONArray graphExpand(String query,JSONArray initial,boolean demo,java.util.function.Consumer<String> stage)throws Exception{synchronized(LocalDocuments.class){
+    private static final class GraphStep {
+        final long row;final int depth;final String path;
+        GraphStep(long row,int depth,String path){this.row=row;this.depth=depth;this.path=path;}
+    }
+    JSONArray graphExpand(String query,JSONArray initial,boolean demo,java.util.function.Consumer<String> stage)throws Exception{synchronized(LocalDocuments.class){
         JSONArray result=new JSONArray();try(SQLiteDatabase db=database()){
             Set<Long> seeds=graphSeeds(db,query,initial,demo);if(seeds.isEmpty())return result;
-            stage.accept("GraphRAG · traversing local evidence graph");
-            Identities ids=identities(db);ArrayDeque<long[]> todo=new ArrayDeque<>();Set<Long> visited=new HashSet<>();Set<String> passages=new HashSet<>();
+            stage.accept("GraphRAG · traversing source evidence");
+            Identities ids=identities(db);ArrayDeque<GraphStep> todo=new ArrayDeque<>();Set<Long> visited=new HashSet<>();Set<String> passages=new HashSet<>();
             Set<String> initialKeys=new HashSet<>();for(int i=0;i<initial.length();i++){JSONObject h=initial.getJSONObject(i);initialKeys.add(h.getString("id")+":"+h.optInt("part"));}
-            for(long seed:seeds)todo.add(new long[]{seed,0});
-            while(!todo.isEmpty()&&visited.size()<64&&result.length()<24){long[] item=todo.remove();long row=item[0],depth=item[1];if(!visited.add(row))continue;
+            for(long seed:seeds)todo.add(new GraphStep(seed,0,""));
+            while(!todo.isEmpty()&&visited.size()<96&&result.length()<24){GraphStep step=todo.remove();long row=step.row;int depth=step.depth;if(!visited.add(row))continue;
                 JSONObject m=graphNode(db,ids,row);if(m==null||m.optBoolean("demo")!=demo)continue;
+                String node=m.optString("label")+" ["+m.optString("title")+" · "+m.optString("location")+"]";
+                String path=step.path.isEmpty()?node:step.path+node;
                 String key=m.getString("id")+":"+m.optInt("part");
-                if((depth>0||!initialKeys.contains(key))&&passages.add(key)){JSONObject doc=read(m.getString("id"));if(doc!=null){JSONObject chunk=doc.getJSONArray("chunks").getJSONObject(m.optInt("part"));JSONObject hit=new JSONObject().put("id",m.getString("id")).put("part",m.optInt("part")).put("title",m.optString("title")).put("location",m.optString("location")).put("excerpt",m.optString("excerpt")).put("graphDepth",depth).put("retrieval","GraphRAG source passage");if(WebRetrieval.safeLink(chunk.optString("url")))hit.put("url",chunk.getString("url"));result.put(hit);}}
-                if(depth<2){for(long alias:ids.members(row))if(!visited.contains(alias)&&todo.size()<96)todo.addFirst(new long[]{alias,depth+1});for(long next:adjacent(db,row))if(!visited.contains(next)&&todo.size()<96)todo.addLast(new long[]{next,depth+1});}
+                if((depth>0||!initialKeys.contains(key))&&passages.add(key)){JSONObject doc=read(m.getString("id"));if(doc!=null){JSONObject chunk=doc.getJSONArray("chunks").getJSONObject(m.optInt("part"));JSONObject hit=new JSONObject().put("id",m.getString("id")).put("part",m.optInt("part")).put("title",m.optString("title")).put("location",m.optString("location")).put("excerpt",m.optString("excerpt")).put("graphDepth",depth).put("graphPath",path).put("retrieval","GraphRAG source passage");if(WebRetrieval.safeLink(chunk.optString("url")))hit.put("url",chunk.getString("url"));result.put(hit);}}
+                if(depth<4){
+                    for(long alias:ids.members(row))if(!visited.contains(alias)&&todo.size()<144)todo.addLast(new GraphStep(alias,depth+1,path+" → confirmed identity → "));
+                    for(long next:adjacent(db,row))if(!visited.contains(next)&&todo.size()<144)todo.addLast(new GraphStep(next,depth+1,path+" → "+edgeEvidence(db,row,next)+" → "));
+                    for(long next:spellingLinks(db,ids,row))if(!visited.contains(next)&&todo.size()<144)todo.addLast(new GraphStep(next,depth+1,path+" → matching wording, not confirmed identity → "));
+                }
             }
         }return result;
     }}
@@ -877,6 +911,6 @@ final class LocalDocuments {
     }
 
     private static JSONArray limitHits(JSONArray hits,int limit)throws IOException{if(hits.length()==0)throw new IOException("No relevant text in your local library; try different search terms");JSONArray result=new JSONArray();for(int i=0;i<Math.min(hits.length(),Math.max(1,Math.min(30,limit)));i++)result.put(hits.opt(i));return result;}
-    static String evidence(JSONArray sources){StringBuilder b=new StringBuilder();for(int i=0;i<sources.length();i++){JSONObject s=sources.optJSONObject(i);if(s!=null)b.append("[").append(i+1).append("] ").append(JSONObject.quote(s.optString("title"))).append(" ").append(JSONObject.quote(s.optString("location"))).append(": ").append(JSONObject.quote(s.optString("excerpt"))).append("\n");}return b.toString();}
+    static String evidence(JSONArray sources){StringBuilder b=new StringBuilder();for(int i=0;i<sources.length();i++){JSONObject s=sources.optJSONObject(i);if(s!=null)b.append("[").append(i+1).append("] ").append(JSONObject.quote(s.optString("title"))).append(" ").append(JSONObject.quote(s.optString("location"))).append(": ").append(JSONObject.quote(s.optString("excerpt"))).append("\n");if(s!=null&&s.has("graphPath")){String path=s.optString("graphPath");b.append("Candidate graph path (not proof of identity or truth): ").append(JSONObject.quote(path.substring(0,Math.min(500,path.length())))).append("\n");}}return b.toString();}
     static JSONArray citationMetadata(JSONArray sources)throws JSONException{JSONArray list=new JSONArray();for(int i=0;i<sources.length();i++){JSONObject s=sources.getJSONObject(i);JSONObject item=new JSONObject().put("title",s.getString("title")).put("location",s.getString("location"));if(WebRetrieval.safeLink(s.optString("url")))item.put("url",s.getString("url"));list.put(item);}return list;}
 }

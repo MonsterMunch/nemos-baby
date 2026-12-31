@@ -66,10 +66,28 @@ final class GuidedDemo {
             return ids.size();
         }
     }
+    static final String AUDIO_ORIGIN=PREFIX+"decoded-audio";
+    static final String AUDIO_REFERENCE="Our fictional Maison Ridicule coffee kiosk will charge twenty five euro for a vanilla latte. We hope the high price signals exclusivity. Orchid Trading supplies vanilla from Marava Farms in Madagascar. I will check the costs by the eighth of January.";
+    static Set<String> importAssets(LocalDocuments lib,Consumer<String> stage)throws Exception{
+        Set<String> ids=new LinkedHashSet<>();
+        ids.add(lib.importTutorialAsset(PREFIX+"pricing-pdf","tutorial/maison-pricing.pdf","Fictional pricing memo (PDF)",stage));
+        ids.add(lib.importTutorialAsset(PREFIX+"supplier-text","tutorial/maison-supplier.txt","Fictional supplier record (TXT)",stage));return ids;
+    }
+    static void connect(LocalDocuments lib,Set<String> ids,Consumer<String> stage)throws Exception{
+        lib.indexEntityBatch(ids.size(),stage,ids);for(int i=0;i<(ids.size()+9)/10;i++)lib.indexGraphBatch(ids.size(),stage,ids);
+    }
+    static short[] audio(Context context)throws Exception{
+        try(java.io.InputStream in=new java.util.zip.GZIPInputStream(context.getAssets().open("tutorial/maison-meeting.pcm.gz"));java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+            byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(out.size()+n>4*1024*1024)throw new java.io.IOException("Audio fixture exceeds limit");out.write(b,0,n);}byte[] bytes=out.toByteArray();if(bytes.length==0||bytes.length%2!=0)throw new java.io.IOException("Invalid PCM fixture");short[] pcm=new short[bytes.length/2];java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm);return pcm;
+        }
+    }
+    static JSONObject transcribe(Context context)throws Exception{return TinyAsr.transcribePcm(context,audio(context));}
     static void remove(Context context)throws Exception{
         ChatVault vault=new ChatVault(context,true);LocalDocuments lib=new LocalDocuments(context);
         synchronized(LocalDocuments.class){
             for(String[] ref:REFERENCES)lib.deleteOrigin(PREFIX+ref[0]);
+            for(String page:TutorialWikipedia.PAGES)lib.deleteOrigin(TutorialWikipedia.origin(page));
+            lib.deleteOrigin(PREFIX+"pricing-pdf");lib.deleteOrigin(PREFIX+"supplier-text");lib.deleteOrigin(AUDIO_ORIGIN);
             for(int i=0;i<MEETINGS.length;i++){String id=meetingId(i);JSONObject note=vault.read(id);if(note!=null&&!note.optBoolean("tutorial"))throw new java.io.IOException("Unexpected sample meeting identity");lib.deleteOrigin("meeting:"+id);
                 for(String prefs:new String[]{"meeting-curation","meeting-curation-errors","meeting-curation-attempts","meeting-source-index-v1"})if(!context.getSharedPreferences(prefs,0).edit().remove(id).commit())throw new java.io.IOException("Tutorial queue cleanup failed");
                 if(note!=null&&!vault.delete(id))throw new java.io.IOException("Tutorial meeting deletion failed");
