@@ -10,17 +10,24 @@ final class PhoneSelfTest {
     interface Inference { String run() throws Exception; }
     private interface Check { boolean run() throws Exception; }
     private final StringBuilder report=new StringBuilder();
+    private final java.util.function.Consumer<String> progress;
+    private PhoneSelfTest(java.util.function.Consumer<String> progress){this.progress=progress;}
+    private void publish(){progress.accept(report.toString());}
     private void check(String name,Check check){
         long start=SystemClock.elapsedRealtime();
+        progress.accept(report.toString()+name+": RUNNING\n");
         try{record(name,check.run()?"PASS":"FAIL",start);}
         catch(Exception e){record(name,"FAIL ("+e.getClass().getSimpleName()+")",start);}
     }
-    private void record(String name,String result,long start){report.append(name).append(": ").append(result).append(" · ").append(SystemClock.elapsedRealtime()-start).append("ms\n");}
+    private void record(String name,String result,long start){report.append(name).append(": ").append(result).append(" · ").append(SystemClock.elapsedRealtime()-start).append("ms\n");publish();}
     static String run(Context context,Inference inference){
-        PhoneSelfTest test=new PhoneSelfTest();test.exercise(context,inference);return test.report.toString();
+        return run(context,inference,value->{});
+    }
+    static String run(Context context,Inference inference,java.util.function.Consumer<String> progress){
+        PhoneSelfTest test=new PhoneSelfTest(progress);test.exercise(context,inference);test.publish();return test.report.toString();
     }
     private static void fixtures(LocalDocuments lib)throws Exception{
-        lib.importMeetingEntry("qa-launch","transcript","DEMO · Project Lantern launch",DemoMeeting.TRANSCRIPT,true);
+        MeetingSourceIndex.index(lib,new JSONObject().put("id","qa-launch").put("title","DEMO · Project Lantern launch").put("demo",true).put("transcript",DemoMeeting.TRANSCRIPT));
         lib.importMeetingEntry("qa-supplier","transcript","DEMO · Project Lantern supplier review",DemoMeeting.SUPPLIER_REVIEW,true);
         lib.importMeetingEntry("qa-pilot","transcript","DEMO · Project Lantern pilot review",DemoMeeting.PILOT_REVIEW,true);
     }

@@ -89,6 +89,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService diagnosticWriter=Executors.newSingleThreadExecutor();
     private static final Object CHAT_DELETE_LOCK=new Object();private final ExecutorService chatDeletionWorker=Executors.newSingleThreadExecutor();private boolean chatDeletionRunning;private long nextChatDeletion;
     private boolean deviceSelfTestRunning,deviceSelfTestRequested;
+    private String liveSelfTestReport="";private LinearLayout selfTestRows;private TextView selfTestSummary;
     private long nextMeetingSourceSync;
     private static final int PICK_CURATION_REPORT=310;private long diagnosticSyncAt;private boolean diagnosticSyncRunning;private String diagnosticLastReport="";
     private final ExecutorService imageWorker=Executors.newSingleThreadExecutor();private static final int PICK_CHAT_SCREENSHOT=303;
@@ -125,7 +126,7 @@ public final class MainActivity extends Activity {
         if(foreground&&pendingDemoCleanup!=null)runPendingDemoCleanup();
         if(foreground&&pendingKnowledgeAction!=null){if(canRunKnowledgeAction()){Runnable action=pendingKnowledgeAction;pendingKnowledgeAction=null;action.run();}else if(!ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextCurationBoot){nextCurationBoot=SystemClock.elapsedRealtime()+30000;boot();}}
         if(foreground&&SystemClock.elapsedRealtime()>=diagnosticSyncAt){diagnosticSyncAt=SystemClock.elapsedRealtime()+120000;syncCurationReport(false);}
-        if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!demoWritePending&&SystemClock.elapsedRealtime()>=nextMeetingSourceSync&&MeetingSourceIndex.pending(this)){nextMeetingSourceSync=SystemClock.elapsedRealtime()+60000;syncMeetingSources(false);}
+        if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!demoWritePending&&SystemClock.elapsedRealtime()>=nextMeetingSourceSync&&MeetingSourceIndex.pending(MainActivity.this)){nextMeetingSourceSync=SystemClock.elapsedRealtime()+60000;syncMeetingSources(false);}
         if(foreground&&pendingOfflineTest&&ready&&!busy&&!libraryBusy)runOfflineSelfTest();
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!deviceSelfTestRunning&&(deviceSelfTestRequested||(getPreferences(MODE_PRIVATE).getBoolean("auto_selftest",true)&&!getString(R.string.app_build_number).equals(getPreferences(MODE_PRIVATE).getString("selftest_version","")))))runDeviceSelfTest();
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextMeetingCuration){nextMeetingCuration=SystemClock.elapsedRealtime()+3000;curateNextMeeting();}
@@ -214,7 +215,7 @@ public final class MainActivity extends Activity {
         share=new IconButton("share","Share download link",false);header.addView(share,new LinearLayout.LayoutParams(dp(42),dp(42)));
         reset=button("New",PANEL,TEXT);reset.setContentDescription("New chat");LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-2,dp(42));rp.leftMargin=dp(6);header.addView(reset,rp);root.addView(header);
         LinearLayout statusRow=new LinearLayout(this);statusRow.setGravity(Gravity.CENTER_VERTICAL);
-        status=text("Dory · on-device",12,ACCENT);status.setPadding(dp(4),dp(6),dp(4),dp(8));statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));status.setOnClickListener(v->{if(!curationTask.isEmpty()||runnableCurationCount("meeting-curation")>0)showCurationProgress();else if(!busy&&!ready)boot();});
+        status=text("Dory · on-device",12,ACCENT);status.setPadding(dp(4),dp(6),dp(4),dp(8));statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));status.setOnClickListener(v->{if(deviceSelfTestRunning||deviceSelfTestRequested){showDeviceSelfTests();return;}if(!curationTask.isEmpty()||runnableCurationCount("meeting-curation")>0)showCurationProgress();else if(!busy&&!ready)boot();});
         Button report=button("Feedback",PANEL,TEXT);report.setContentDescription("Report a bug or suggest a feature");statusRow.addView(report,new LinearLayout.LayoutParams(-2,dp(36)));report.setOnClickListener(v->showFeedback());
         Button logs=button("Logs",PANEL,TEXT);statusRow.addView(logs,new LinearLayout.LayoutParams(-2,dp(36)));logs.setOnClickListener(v->showLogs());
         updateButton=button("Update",PANEL,TEXT);LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-2,dp(36));up.leftMargin=dp(5);statusRow.addView(updateButton,up);updateButton.setOnClickListener(v->{if(!pollAppUpdate(true))showUpdateSettings();});root.addView(statusRow);
@@ -438,27 +439,48 @@ public final class MainActivity extends Activity {
         sync.setOnClickListener(v->{dialog.dismiss();manageCurationReport();});selfTest.setOnClickListener(v->{dialog.dismiss();showDeviceSelfTests();});raw.setOnClickListener(v->{dialog.dismiss();showRawLogs();});dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().setLayout(-1,(int)(getResources().getDisplayMetrics().heightPixels*.82f));
     }
     private void runDeviceSelfTest(){
-        deviceSelfTestRunning=true;deviceSelfTestRequested=false;libraryBusy=true;controls();state("Device self-tests · isolated fictional data",BrainView.THINK);
+        deviceSelfTestRunning=true;deviceSelfTestRequested=false;liveSelfTestReport="";refreshSelfTestDashboard();libraryBusy=true;controls();state("Device self-tests · isolated fictional data",BrainView.THINK);
         final String version=getString(R.string.app_build_number);final int model=variant;
         final PhoneSelfTest.Inference inference=ready&&engine!=null&&engine.isAlive()?()->summarizeKnowledgeSection("What is 7 times 8? Reply with only the number.",model,"Answer with only the number.",16,30000L):null;
         worker.execute(()->{
             String result;
-            try{result=PhoneSelfTest.run(this,inference);}catch(Exception failure){result="Self-test runner: FAIL ("+failure.getClass().getSimpleName()+")";}
+            try{result=PhoneSelfTest.run(this,inference,report->runOnUiThread(()->{liveSelfTestReport=report;refreshSelfTestDashboard();}));}catch(Exception failure){result="Self-test runner: FAIL ("+failure.getClass().getSimpleName()+")";}
             final String report=result;
             runOnUiThread(()->{
                 getPreferences(MODE_PRIVATE).edit().putString("selftest_version",version).putString("selftest_report",report).putLong("selftest_time",System.currentTimeMillis()).commit();
-                deviceSelfTestRunning=false;libraryBusy=false;diagnosticSyncAt=0;
+                deviceSelfTestRunning=false;libraryBusy=false;liveSelfTestReport=report;refreshSelfTestDashboard();diagnosticSyncAt=0;
                 if(closed)return;log("Built-in device checks completed · version="+version);controls();state(ready?"Ready · offline":"Start model",BrainView.IDLE);
             });
         });
     }
+    private String currentSelfTestReport(){
+        return deviceSelfTestRunning?liveSelfTestReport:getPreferences(MODE_PRIVATE).getString("selftest_report","");
+    }
+    private void refreshSelfTestDashboard(){
+        if(selfTestRows==null||selfTestSummary==null)return;
+        String report=currentSelfTestReport();int passed=0,failed=0,blocked=0;
+        selfTestRows.removeAllViews();
+        for(String line:report.split("\\R")){
+            if(line.trim().isEmpty())continue;int colon=line.indexOf(": ");String name=colon<0?line:line.substring(0,colon),result=colon<0?"":line.substring(colon+2);
+            int color=MUTED;if(result.startsWith("PASS")){passed++;color=MEETING_DONE;}else if(result.startsWith("FAIL")){failed++;color=MEETING_DEFERRED;}else if(result.startsWith("BLOCKED")){blocked++;color=MEETING_QUEUED;}else if(result.startsWith("RUNNING"))color=MEETING_RUNNING;
+            LinearLayout row=new LinearLayout(this);row.setOrientation(1);row.setPadding(dp(12),dp(9),dp(12),dp(9));row.setBackground(shape(PANEL,12,EDGE));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,0,0,dp(6));selfTestRows.addView(row,lp);row.addView(text(name,14,TEXT));row.addView(text(result,13,color));
+        }
+        String statusText=deviceSelfTestRunning?"Running on this phone":deviceSelfTestRequested?"Queued until idle":"Last run · version "+getPreferences(MODE_PRIVATE).getString("selftest_version","none");
+        selfTestSummary.setText(statusText+"\n"+passed+" passed  ·  "+failed+" failed  ·  "+blocked+" blocked");
+        selfTestSummary.setTextColor(failed>0?MEETING_DEFERRED:deviceSelfTestRunning?MEETING_RUNNING:passed>0?MEETING_DONE:MUTED);
+        if(report.isEmpty())selfTestRows.addView(text("No completed checks yet.",14,MUTED));
+    }
     private void showDeviceSelfTests(){
-        android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        SharedPreferences prefs=getPreferences(MODE_PRIVATE);
         LinearLayout body=new LinearLayout(this);body.setOrientation(1);body.setPadding(dp(16),dp(8),dp(16),dp(8));
+        selfTestSummary=text("",16,TEXT);body.addView(selfTestSummary);
         CheckBox auto=new CheckBox(this);auto.setText("Run automatically once per version");auto.setChecked(prefs.getBoolean("auto_selftest",true));auto.setOnCheckedChangeListener((b,value)->prefs.edit().putBoolean("auto_selftest",value).apply());body.addView(auto);
-        String report=(deviceSelfTestRunning?"Running now\n":deviceSelfTestRequested?"Queued until idle\n":"")+"Last result · version "+prefs.getString("selftest_version","none")+"\n"+prefs.getString("selftest_report","No checks completed yet.");
-        TextView result=text(report,14,TEXT);result.setTextIsSelectable(true);ScrollView scroll=new ScrollView(this);scroll.addView(result);body.addView(scroll,new LinearLayout.LayoutParams(-1,dp(360)));
-        new AlertDialog.Builder(this).setTitle("Device self-tests").setView(body).setNegativeButton("Close",null).setNeutralButton("Copy",(d,w)->copyFeedback(report)).setPositiveButton("Run now",(d,w)->{if(!deviceSelfTestRunning){deviceSelfTestRequested=true;Toast.makeText(this,"Device checks queued until idle",Toast.LENGTH_SHORT).show();}}).show();
+        selfTestRows=new LinearLayout(this);selfTestRows.setOrientation(1);ScrollView scroll=new ScrollView(this);scroll.addView(selfTestRows);body.addView(scroll,new LinearLayout.LayoutParams(-1,dp(360)));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Device self-tests").setView(body).setNegativeButton("Close",null).setNeutralButton("Copy report",null).setPositiveButton("Run now",null).create();
+        dialog.setOnDismissListener(x->{selfTestRows=null;selfTestSummary=null;});dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(x->copyFeedback("ORAK device self-tests · version "+prefs.getString("selftest_version",getString(R.string.app_build_number))+"\n"+currentSelfTestReport()));
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(x->{if(!deviceSelfTestRunning){deviceSelfTestRequested=true;refreshSelfTestDashboard();}});
+        refreshSelfTestDashboard();
     }
     private void manageCurationReport(){
         String uri=getPreferences(MODE_PRIVATE).getString("curation_report_uri","");
