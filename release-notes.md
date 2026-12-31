@@ -1,5 +1,13 @@
 # What's new
 
+- Learn ORAK opens a nine-exercise interactive campaign, Maison Ridicule / The Psychology of Luxury. Sample data includes 3 fictional meetings, fictional pricing and supplier records, and attributed original factual reference notes on economics, ownership, reported news and vanilla. The earlier Project Lantern fixtures remain separate.
+- Each exercise offers an editable spoken or typed question, real local retrieval/inference, source inspection, revealable expected checkpoints and persistent self-reported review progress.
+- Sample loading is opt-in and idempotent, indexes only campaign sources and does not queue model-generated summaries. Explicit removal targets campaign records only. Tutorial chat history can be deleted separately.
+- Graph and timeline examples query the existing graph with demo scope; relation extraction remains heuristic with optional model-backed evidence, not a guarantee of complete arbitrary-topic relationships. Attributed reference notes are not downloaded Wikipedia pages. Live recording, web research and importing your own files are guided practice activities, not simulated successes.
+- Added isolated tutorial import, scope, graph and cleanup checks (not run in this development pass).
+
+## Prior release
+
 - Saved meeting transcripts are indexed independently of optional AI notes. A one-time source-only reconciliation fills missing meeting entries, and new recordings enter a durable source queue. Graph and semantic indexing follow without re-running meeting summaries.
 - Device self-tests open from the active status and show live colour-coded pass, fail, blocked and running results. The isolated meeting fixture uses the production source indexing helper.
 - Local curation uses cancellable streaming HTTP calls, retaining phase-specific source-free failure diagnostics and existing checkpoints.

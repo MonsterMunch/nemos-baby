@@ -496,9 +496,11 @@ final class LocalDocuments {
     private static final int ENTITY_LIMIT=50000;
     /** Local candidate index: HMAC spelling keys and source offsets only; labels remain in encrypted documents. */
     int indexEntityBatch(int maxDocs)throws Exception{return indexEntityBatch(maxDocs,stage->{});}
-    int indexEntityBatch(int maxDocs,java.util.function.Consumer<String> stage)throws Exception{synchronized(LocalDocuments.class){
+    int indexEntityBatch(int maxDocs,java.util.function.Consumer<String> stage)throws Exception{return indexEntityBatch(maxDocs,stage,null);}
+    int indexEntityBatch(int maxDocs,java.util.function.Consumer<String> stage,Collection<String> only)throws Exception{synchronized(LocalDocuments.class){
+        if(only!=null&&only.isEmpty())return 0;
         if(dir.getUsableSpace()<RESERVE+4L*1024*1024)return 0;
-        ArrayList<String> pending=new ArrayList<>();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT id FROM docs WHERE id NOT IN (SELECT doc FROM entity_v2_scanned) ORDER BY id LIMIT ?",new String[]{String.valueOf(Math.max(1,Math.min(20,maxDocs)))})){while(c.moveToNext())pending.add(c.getString(0));}
+        ArrayList<String> pending=new ArrayList<>();ArrayList<String> args=new ArrayList<>();String scope="";if(only!=null){args.addAll(only);scope=" AND id IN ("+String.join(",",Collections.nCopies(only.size(),"?"))+")";}args.add(String.valueOf(Math.max(1,Math.min(20,maxDocs))));try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT id FROM docs WHERE id NOT IN (SELECT doc FROM entity_v2_scanned)"+scope+" ORDER BY id LIMIT ?",args.toArray(new String[0]))){while(c.moveToNext())pending.add(c.getString(0));}
         int processed=0;try(SQLiteDatabase db=database()){
             int count=0;try(Cursor c=db.rawQuery("SELECT COUNT(*) FROM entity_mentions",null)){if(c.moveToFirst())count=c.getInt(0);}
             Mac mac=termMac();for(String id:pending){if(count>=ENTITY_LIMIT||Thread.currentThread().isInterrupted())break;JSONObject doc=read(id);if(doc==null)continue;String name=doc.optString("name");String origin=doc.optString("origin");JSONArray parts=doc.optJSONArray("chunks");if(parts==null)continue;boolean demo=demoDocument(doc);stage.accept("Entity extraction · "+name);
@@ -608,11 +610,13 @@ final class LocalDocuments {
     /** Incremental graph projection; directed relation/claim payloads encrypted with source key.
      * Only opaque row pointers, keyed topic hashes and passage indexes remain queryable. */
     int indexGraphBatch(int maxDocs)throws Exception{return indexGraphBatch(maxDocs,stage->{});}
-    int indexGraphBatch(int maxDocs,java.util.function.Consumer<String> stage)throws Exception{synchronized(LocalDocuments.class){
+    int indexGraphBatch(int maxDocs,java.util.function.Consumer<String> stage)throws Exception{return indexGraphBatch(maxDocs,stage,null);}
+    int indexGraphBatch(int maxDocs,java.util.function.Consumer<String> stage,Collection<String> only)throws Exception{synchronized(LocalDocuments.class){
+        if(only!=null&&only.isEmpty())return 0;
         int count=0;if(dir.getUsableSpace()<RESERVE+4L*1024*1024)return count;
         try(SQLiteDatabase db=database()){
             ArrayList<String> pending=new ArrayList<>();
-            try(Cursor c=db.rawQuery("SELECT doc FROM entity_v2_scanned WHERE doc NOT IN (SELECT doc FROM graph_v2_scanned) ORDER BY doc LIMIT ?",new String[]{String.valueOf(Math.max(1,Math.min(10,maxDocs)))})){while(c.moveToNext())pending.add(c.getString(0));}
+            ArrayList<String> args=new ArrayList<>();String scope="";if(only!=null){args.addAll(only);scope=" AND doc IN ("+String.join(",",Collections.nCopies(only.size(),"?"))+")";}args.add(String.valueOf(Math.max(1,Math.min(10,maxDocs))));try(Cursor c=db.rawQuery("SELECT doc FROM entity_v2_scanned WHERE doc NOT IN (SELECT doc FROM graph_v2_scanned)"+scope+" ORDER BY doc LIMIT ?",args.toArray(new String[0]))){while(c.moveToNext())pending.add(c.getString(0));}
             for(String id:pending){
                 JSONObject doc=read(id);if(doc==null)continue;JSONArray chunks=doc.getJSONArray("chunks");if(chunks.length()==0)continue;
                 String topic=KnowledgeEvidence.topic(doc.optString("name"),chunks.getJSONObject(0).optString("text"));boolean demo=demoDocument(doc);stage.accept("Knowledge graph · "+doc.optString("name"));

@@ -231,7 +231,7 @@ public final class MainActivity extends Activity {
         heroTitle=text("What’s on your mind?",24,TEXT);heroTitle.setGravity(Gravity.CENTER);heroTitle.setTypeface(null,Typeface.BOLD);hero.addView(heroTitle);
         TextView subtitle=text("Your conversations stay on this phone.",13,MUTED);subtitle.setGravity(Gravity.CENTER);subtitle.setPadding(0,dp(8),0,dp(14));hero.addView(subtitle);
         start=button("Download & start",ACCENT,BG);hero.addView(start,new LinearLayout.LayoutParams(dp(220),dp(48)));
-        Button demo=button("Try a demo",PANEL,ACCENT);LinearLayout.LayoutParams demoParams=new LinearLayout.LayoutParams(dp(220),dp(44));demoParams.topMargin=dp(8);hero.addView(demo,demoParams);demo.setOnClickListener(v->showDemoPrompts());
+        Button demo=button("Learn ORAK",PANEL,ACCENT);LinearLayout.LayoutParams demoParams=new LinearLayout.LayoutParams(dp(220),dp(44));demoParams.topMargin=dp(8);hero.addView(demo,demoParams);demo.setOnClickListener(v->showDemoPrompts());
         body.addView(hero,new LinearLayout.LayoutParams(-1,-2));
         chatViewport=new FrameLayout(this);chatViewport.setVisibility(View.GONE);
         scroll=new ScrollView(this){
@@ -868,7 +868,7 @@ public final class MainActivity extends Activity {
                 form.addView(text(all+" sources · private, on-device",13,MUTED));form.addView(text(coverage,13,ACCENT));
                 EditText question=new EditText(this);question.setHint("Ask about your meetings, chats or documents");question.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);question.setMinLines(2);question.setText(libraryPrefill());question.selectAll();addVoiceField(form,question);
                 LinearLayout actions=new LinearLayout(this);Button ask=button("Ask AI",ACCENT,BG),find=button("Find sources",PANEL,ACCENT);actions.addView(ask,new LinearLayout.LayoutParams(0,dp(46),1));actions.addView(find,new LinearLayout.LayoutParams(0,dp(46),1));form.addView(actions);
-                Button demoQuestion=button("Try: What changed in Project Lantern? · DEMO",PANEL,MEETING_DEMO);form.addView(demoQuestion,new LinearLayout.LayoutParams(-1,dp(44)));demoQuestion.setOnClickListener(v->{question.setText("What changed across the Project Lantern demo meetings?");question.setSelection(question.length());});
+                Button demoQuestion=button("Learn with sample knowledge",PANEL,MEETING_DEMO);form.addView(demoQuestion,new LinearLayout.LayoutParams(-1,dp(44)));
                 boolean weekly=getPreferences(MODE_PRIVATE).getBoolean("weekly_entity_review",false);boolean due=weekly&&pendingQuestions>0&&System.currentTimeMillis()-getPreferences(MODE_PRIVATE).getLong("last_entity_review",0)>=7L*24*60*60*1000;
                 Button review=button("Answer questions · "+pendingQuestions+" pending"+(due?" · review due":""),PANEL,pendingQuestions>0?MEETING_QUEUED:MEETING_DONE);form.addView(review,new LinearLayout.LayoutParams(-1,dp(48)));review.setOnClickListener(v->showEntityReview(false));
                 LinearLayout shortcuts=new LinearLayout(this);Button graph=button("Explore graph",PANEL,ACCENT),manage=button("Manage library",PANEL,MUTED);shortcuts.addView(graph,new LinearLayout.LayoutParams(0,dp(44),1));shortcuts.addView(manage,new LinearLayout.LayoutParams(0,dp(44),1));form.addView(shortcuts);graph.setOnClickListener(v->showGraphSearch());
@@ -877,7 +877,7 @@ public final class MainActivity extends Activity {
                 ArrayList<Button> deletes=new ArrayList<>();
                 for(int i=0;i<docs.length();i++){JSONObject doc=docs.optJSONObject(i);LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);TextView entry=text(doc.optString("name")+"\n"+doc.optString("category")+" · "+doc.optInt("chunks")+" excerpts"+(doc.optString("topics").isEmpty()?"":"\n"+doc.optString("topics")),14,TEXT);entry.setPadding(dp(4),dp(6),dp(4),dp(6));entry.setOnClickListener(v->showKnowledgeEntry(doc.optString("id")));row.addView(entry,new LinearLayout.LayoutParams(0,-2,1));Button del=button("Delete",PANEL,0xffff8a8a);row.addView(del,new LinearLayout.LayoutParams(-2,dp(44)));form.addView(row);deletes.add(del);}
                 ScrollView listView=new ScrollView(this);listView.addView(form);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Offline encyclopaedia").setView(listView).setNegativeButton("Close",null).setPositiveButton("Import files",(d,w)->chooseLocalDocument()).create();
-                ask.setOnClickListener(v->{String q=question.getText().toString().trim();if(q.isEmpty()){question.setError("Ask a question");return;}dialog.dismiss();askLocalKnowledge(q);});find.setOnClickListener(v->{String q=question.getText().toString().trim();if(q.isEmpty()){question.setError("Enter search terms");return;}dialog.dismiss();performLibrarySearch(q);});manage.setOnClickListener(v->{dialog.dismiss();showLibraryManagement(page);});prev.setOnClickListener(v->{dialog.dismiss();showDocumentLibrary(page-40);});next.setOnClickListener(v->{dialog.dismiss();showDocumentLibrary(page+40);});
+                demoQuestion.setOnClickListener(v->{dialog.dismiss();showGuidedExamples();});ask.setOnClickListener(v->{String q=question.getText().toString().trim();if(q.isEmpty()){question.setError("Ask a question");return;}dialog.dismiss();askLocalKnowledge(q);});find.setOnClickListener(v->{String q=question.getText().toString().trim();if(q.isEmpty()){question.setError("Enter search terms");return;}dialog.dismiss();performLibrarySearch(q);});manage.setOnClickListener(v->{dialog.dismiss();showLibraryManagement(page);});prev.setOnClickListener(v->{dialog.dismiss();showDocumentLibrary(page-40);});next.setOnClickListener(v->{dialog.dismiss();showDocumentLibrary(page+40);});
                 for(int i=0;i<deletes.size();i++){final JSONObject doc=docs.optJSONObject(i);deletes.get(i).setOnClickListener(v->{dialog.dismiss();confirmDocumentDeletion(doc.optString("id"),doc.optString("name"));});}
                 dialog.show();
             });
@@ -989,13 +989,13 @@ public final class MainActivity extends Activity {
         EditText query=new EditText(this);query.setSingleLine(true);query.setHint("Name, project or concept");query.setText(lastGraphQuery.isEmpty()?suggestedKnowledgeTerm:lastGraphQuery);query.selectAll();addVoiceField(form,query);
         String[] types={"All types","Name","Project","Organisation","Speaker label","Person","Place","Concept"};Spinner type=new Spinner(this);type.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,types));form.addView(text("Entity type",13,MUTED));form.addView(type);
         String[] ages={"Any observation date","Last 7 days","Last 30 days","Last 90 days"};Spinner date=new Spinner(this);date.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,ages));form.addView(text("Indexed date (not event date)",13,MUTED));form.addView(date);
-        CheckBox demo=new CheckBox(this);demo.setText("Fictional demo evidence only");demo.setChecked(lastGraphDemo);form.addView(demo);Button demoExample=button("Project Lantern · DEMO",PANEL,MEETING_DEMO);form.addView(demoExample);demoExample.setOnClickListener(v->{query.setText("Project Lantern");demo.setChecked(true);});
+        CheckBox demo=new CheckBox(this);demo.setText("Tutorial/demo evidence only");demo.setChecked(lastGraphDemo);form.addView(demo);Button demoExample=button("Maison Ridicule · DEMO",PANEL,MEETING_DEMO);form.addView(demoExample);demoExample.setOnClickListener(v->{query.setText("Maison Ridicule");demo.setChecked(true);});
         new AlertDialog.Builder(this).setTitle("Knowledge graph").setView(form).setNegativeButton("Close",null).setNeutralButton("Timeline",(d,w)->showClaimTimeline(query.getText().toString().trim(),demo.isChecked())).setPositiveButton("Explore",(d,w)->showGraphNodes(query.getText().toString().trim(),type.getSelectedItemPosition()-1,(new int[]{0,7,30,90})[date.getSelectedItemPosition()],demo.isChecked())).show();
     }
     private void showGraphNodes(String query){showGraphNodes(query,-1,0,query.toLowerCase(Locale.ROOT).contains("demo"));}
     private void showGraphNodes(String query,int kind,int days,boolean demo){
         lastGraphQuery=query;lastGraphDemo=demo;
-        knowledgeReader.execute(()->{JSONArray rows=null;try{LocalDocuments lib=new LocalDocuments(this);lib.indexEntityBatch(2);lib.indexGraphBatch(4);rows=lib.graphNodes(query,kind,days,demo);log("Knowledge graph explorer · source nodes loaded="+rows.length());}catch(Exception e){log("Graph browse deferred · "+e.getClass().getSimpleName());}final JSONArray found=rows;runOnUiThread(()->{
+        knowledgeReader.execute(()->{JSONArray rows=null;try{LocalDocuments lib=new LocalDocuments(this);if(!demo){lib.indexEntityBatch(2);lib.indexGraphBatch(4);}rows=lib.graphNodes(query,kind,days,demo);log("Knowledge graph explorer · source nodes loaded="+rows.length());}catch(Exception e){log("Graph browse deferred · "+e.getClass().getSimpleName());}final JSONArray found=rows;runOnUiThread(()->{
             if(closed||!foreground)return;if(found==null){Toast.makeText(this,"Knowledge graph unavailable",Toast.LENGTH_SHORT).show();return;}
             String[] labels=new String[found.length()];for(int i=0;i<labels.length;i++){JSONObject m=found.optJSONObject(i);labels[i]=graphLabel(m)+" · "+m.optString("kind")+"\n"+m.optString("title")+" · "+m.optString("location")+(m.optLong("observedAt")>0?" · "+new Date(m.optLong("observedAt")):"");}
             AlertDialog.Builder d=new AlertDialog.Builder(this).setTitle((demo?"DEMO · ":"")+"Knowledge graph · "+labels.length+" mentions").setNegativeButton("Close",null).setNeutralButton("Timeline",(x,w)->showClaimTimeline(query,demo)).setPositiveButton("Search",(x,w)->showGraphSearch());if(labels.length==0)d.setMessage("No indexed source mentions match yet. Try another filter or allow background indexing to finish.");else d.setItems(labels,(x,w)->showGraphNode(found.optJSONObject(w).optLong("row")));d.show();
@@ -1003,7 +1003,7 @@ public final class MainActivity extends Activity {
     }
     private void showClaimTimeline(String query,boolean demo){
         lastGraphQuery=query;lastGraphDemo=demo;
-        knowledgeReader.execute(()->{JSONArray rows=null;try{LocalDocuments lib=new LocalDocuments(this);lib.indexEntityBatch(2);lib.indexGraphBatch(4);rows=lib.claimTimeline((demo?"demo ":"")+query);log("Temporal knowledge · source claims loaded="+rows.length());}catch(Exception e){log("Temporal knowledge deferred · "+e.getClass().getSimpleName());}final JSONArray claims=rows;runOnUiThread(()->{
+        knowledgeReader.execute(()->{JSONArray rows=null;try{LocalDocuments lib=new LocalDocuments(this);if(!demo){lib.indexEntityBatch(2);lib.indexGraphBatch(4);}rows=lib.claimTimeline((demo?"demo ":"")+query);log("Temporal knowledge · source claims loaded="+rows.length());}catch(Exception e){log("Temporal knowledge deferred · "+e.getClass().getSimpleName());}final JSONArray claims=rows;runOnUiThread(()->{
             if(closed||!foreground)return;if(claims==null){Toast.makeText(this,"Timeline unavailable",Toast.LENGTH_SHORT).show();return;}
             LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(16),dp(8),dp(16),dp(8));
             form.addView(text("Source assertions, not verified facts. Event dates are quoted separately from indexing dates. Historical and conflicting evidence is retained.",13,MUTED));
@@ -1589,7 +1589,7 @@ public final class MainActivity extends Activity {
         left.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets bars=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(dp(16)+bars.left,dp(12)+bars.top,dp(16)+bars.right,dp(12)+bars.bottom);return i;});left.requestApplyInsets();hideComposerKeyboard();
         TextView heading=text("Chats",23,TEXT);heading.setTypeface(null,Typeface.BOLD);left.addView(heading);Button add=button("+ New chat",ACCENT,BG);left.addView(add,new LinearLayout.LayoutParams(-1,dp(46)));add.setOnClickListener(v->{if(!busy&&!libraryBusy){closeDrawer();newChat();}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});
         LinearLayout shortcuts=new LinearLayout(this);shortcuts.setGravity(Gravity.CENTER_VERTICAL);LinearLayout.LayoutParams shortcutRow=new LinearLayout.LayoutParams(-1,dp(48));shortcutRow.topMargin=dp(8);shortcutRow.bottomMargin=dp(8);left.addView(shortcuts,shortcutRow);
-        Button demos=button("Demo prompts",EDGE,ACCENT);shortcuts.addView(demos,new LinearLayout.LayoutParams(0,-1,1));demos.setOnClickListener(v->{closeDrawer();showDemoPrompts();});
+        Button demos=button("Learn ORAK",EDGE,ACCENT);shortcuts.addView(demos,new LinearLayout.LayoutParams(0,-1,1));demos.setOnClickListener(v->{closeDrawer();showDemoPrompts();});
         Button tools=button("Tools & settings",EDGE,ACCENT);LinearLayout.LayoutParams toolParams=new LinearLayout.LayoutParams(0,-1,1);toolParams.leftMargin=dp(6);shortcuts.addView(tools,toolParams);tools.setOnClickListener(v->{closeDrawer();showTools();});
         LinearLayout libraryShortcuts=new LinearLayout(this);left.addView(libraryShortcuts,new LinearLayout.LayoutParams(-1,dp(44)));Button encyclopedia=button("Encyclopaedia",EDGE,ACCENT);libraryShortcuts.addView(encyclopedia,new LinearLayout.LayoutParams(0,-1,1));encyclopedia.setOnClickListener(v->{closeDrawer();showDocumentLibrary();});Button meetings=button("Meetings",EDGE,ACCENT);LinearLayout.LayoutParams meetingParams=new LinearLayout.LayoutParams(0,-1,1);meetingParams.leftMargin=dp(6);libraryShortcuts.addView(meetings,meetingParams);meetings.setOnClickListener(v->{closeDrawer();showSavedMeetings();});
         ScrollView list=new ScrollView(this);list.setFillViewport(true);list.setVerticalScrollBarEnabled(true);left.addView(list,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=new LinearLayout(this);items.setOrientation(1);list.addView(items);ArrayList<JSONObject> ordered=new ArrayList<>();for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&!chatDeletePending(c.optString("id"))&&(c==currentChat||c.optBoolean("titleEdited")||c.optJSONArray("messages")!=null&&c.optJSONArray("messages").length()>0||!c.optString("draft","").isEmpty()||!c.optString("draftScreenshot","").isEmpty()))ordered.add(c);}ordered.sort((a,b)->Long.compare(b.optLong("updated"),a.optLong("updated")));
@@ -2232,7 +2232,7 @@ public final class MainActivity extends Activity {
     private void showAppearance(){new AlertDialog.Builder(this).setTitle("Appearance").setSingleChoiceItems(new String[]{"Original theme","AMOLED black"},getPreferences(MODE_PRIVATE).getBoolean("amoled",false)?1:0,(d,w)->{if(busy||libraryBusy||MeetingService.active){Toast.makeText(this,"Finish current operation first",Toast.LENGTH_SHORT).show();return;}getPreferences(MODE_PRIVATE).edit().putBoolean("amoled",w==1).commit();saveChats();d.dismiss();recreate();}).setNegativeButton("Close",null).show();}
     private void showTools(){
         if(backupBusy){Toast.makeText(this,"Backup in progress",Toast.LENGTH_SHORT).show();return;}
-        String[] names={"Model catalogue","Phone dashboard","Offline readiness","Offline document library","Backup & restore","Clear retrieved web data","Delete all chats","Demo prompts","Model Lab","Model settings","Voice settings","Updates","Feedback","Meeting transcription","Watched folder","Cumulative intelligence","Appearance"};
+        String[] names={"Model catalogue","Phone dashboard","Offline readiness","Offline document library","Backup & restore","Clear retrieved web data","Delete all chats","Learn ORAK","Model Lab","Model settings","Voice settings","Updates","Feedback","Meeting transcription","Watched folder","Cumulative intelligence","Appearance"};
         LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(16),dp(8),dp(16),0);
         EditText search=new EditText(this);search.setSingleLine(true);search.setHint("Search settings…");form.addView(search);
         ListView list=new ListView(this);form.addView(list,new LinearLayout.LayoutParams(-1,dp(300)));TextView empty=text("No matching settings",14,MUTED);form.addView(empty);
@@ -2266,7 +2266,80 @@ public final class MainActivity extends Activity {
         "Show a Markdown example with a heading, bold and italic text, bullet and numbered lists, a blockquote, a three-column table, a checklist, inline code and a fenced Python code block.",
         STYLE_BENCHMARK
     };
-    private void showDemoPrompts(){
+
+    private void showDemoPrompts(){showGuidedExamples();}
+    private SharedPreferences tutorialPrefs(){return getSharedPreferences("orak-tutorial-maison-v1",MODE_PRIVATE);}
+    private LinearLayout tutorialBody(){LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(12),dp(18),dp(16));return form;}
+    private void tutorialAction(LinearLayout form,String heading,String explanation,int color,Runnable action){
+        Button b=button(heading,PANEL,color);LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.topMargin=dp(9);form.addView(b,params);b.setOnClickListener(v->action.run());TextView help=text(explanation,13,MUTED);help.setPadding(dp(8),dp(3),dp(8),dp(6));form.addView(help);
+    }
+    private void showGuidedExamples(){
+        LinearLayout form=tutorialBody();ScrollView scroll=new ScrollView(this);scroll.addView(form);
+        SharedPreferences prefs=tutorialPrefs();int reviewed=0;for(int i=0;i<GuidedDemo.EXAMPLES.length;i++)if(prefs.getBoolean("reviewed:"+i,false))reviewed++;
+        form.addView(text("Maison Ridicule",23,MEETING_DEMO));form.addView(text("The psychology of luxury",17,TEXT));
+        form.addView(text("Investigate a fictional luxury empire selling €30,000 handbags and €25 coffee. Connect real economics and attributed news with fictional meetings, pricing and supplier records. All sample sources are separated from your personal knowledge.",15,TEXT));
+        form.addView(text(reviewed+" / "+GuidedDemo.EXAMPLES.length+" exercises reviewed · self-reported, not AI accuracy tests",13,reviewed==GuidedDemo.EXAMPLES.length?MEETING_DONE:ACCENT));
+        ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(GuidedDemo.EXAMPLES.length);progress.setProgress(reviewed);form.addView(progress,new LinearLayout.LayoutParams(-1,dp(10)));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Learn ORAK").setView(scroll).setNegativeButton("Close",null).create();
+        tutorialAction(form,"Prepare sample knowledge","11 sample sources: 8 attributed or fictional documents and 3 fictional meeting transcripts. Local indexing; no model or network required.",MEETING_DEMO,()->{dialog.dismiss();runTutorialData(false,()->showGuidedExamples());});
+        for(int i=0;i<GuidedDemo.EXAMPLES.length;i++){final int lesson=i;GuidedDemo.Example e=GuidedDemo.EXAMPLES[i];boolean done=prefs.getBoolean("reviewed:"+i,false);tutorialAction(form,(done?"✓ ":"")+e.section+" · "+e.title,e.source,done?MEETING_DONE:ACCENT,()->{dialog.dismiss();showTutorialLesson(lesson);});}
+        tutorialAction(form,"Explore the graph and timeline","Follow connected entities or compare dated evidence. Graph relationships are heuristic evidence, not verified facts.",MEETING_DEMO,()->{dialog.dismiss();showTutorialGraph();});
+        tutorialAction(form,"Practice all the tools","Learn model downloads, offline use, voice, real recordings, imports, research, verification, backups and diagnostics.",ACCENT,()->{dialog.dismiss();showTutorialTools();});
+        tutorialAction(form,"Remove tutorial samples","Only this campaign's source documents and sample meetings; older demos and personal sources remain. Tutorial chat history can be deleted separately.",MEETING_DEFERRED,()->{dialog.dismiss();new AlertDialog.Builder(this).setTitle("Remove Maison Ridicule samples?").setMessage("This removes the tutorial's original source records and graph evidence, and resets lesson progress. Personal chats and documents are not removed.").setNegativeButton("Cancel",(d,w)->showGuidedExamples()).setPositiveButton("Remove",(d,w)->runTutorialData(true,()->showGuidedExamples())).show();});
+        dialog.show();
+    }
+    private void showTutorialLesson(int lesson){
+        GuidedDemo.Example example=GuidedDemo.EXAMPLES[lesson];LinearLayout form=tutorialBody();ScrollView scroll=new ScrollView(this);scroll.addView(form);
+        form.addView(text(example.section,13,MEETING_DEMO));form.addView(text("Try asking ORAK",17,TEXT));EditText question=new EditText(this);question.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);question.setMinLines(3);question.setText(example.question);addVoiceField(form,question);
+        form.addView(text("Expected checkpoints (reveal before or after asking)",13,MUTED));TextView expected=text(example.expected+"\n\nEvidence: "+example.source,15,TEXT);expected.setVisibility(View.GONE);
+        Button reveal=button("Reveal expected checkpoints",PANEL,MEETING_QUEUED);form.addView(reveal);form.addView(expected);reveal.setOnClickListener(v->{boolean showing=expected.getVisibility()==View.VISIBLE;expected.setVisibility(showing?View.GONE:View.VISIBLE);reveal.setText(showing?"Reveal expected checkpoints":"Hide expected checkpoints");});
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(example.title).setView(scroll).setNegativeButton("Back",(d,w)->showGuidedExamples()).create();
+        tutorialAction(form,"Ask ORAK","Runs real local inference with demo-only retrieved evidence. A downloaded local model is required.",ACCENT,()->{String q=question.getText().toString().trim();if(q.isEmpty()){question.setError("Enter a question");return;}dialog.dismiss();runTutorialData(false,()->askLocalKnowledge("Using demo sources only: "+q));});
+        tutorialAction(form,"Find evidence","Inspect actual search results and source excerpts without an LLM. Semantic search uses MiniLM if available.",MEETING_DEMO,()->{dialog.dismiss();runTutorialData(false,()->performLibrarySearch(example.search));});
+        tutorialAction(form,"Mark reviewed and continue","Mark only after comparing ORAK's answer with the evidence. This is a learning checkpoint, not an automated pass.",MEETING_DONE,()->{tutorialPrefs().edit().putBoolean("reviewed:"+lesson,true).apply();dialog.dismiss();if(lesson+1<GuidedDemo.EXAMPLES.length)showTutorialLesson(lesson+1);else showGuidedExamples();});
+        dialog.show();
+    }
+    private void runTutorialData(boolean remove,Runnable after){
+        if(busy||libraryBusy||listening||MeetingService.active||entityIndexRunning||demoWritePending||deviceSelfTestRunning){Toast.makeText(this,"Another operation is active. Try again when idle; your tutorial progress is saved.",Toast.LENGTH_LONG).show();return;}
+        demoWritePending=true;libraryBusy=true;controls();state(remove?"Removing tutorial samples":"Preparing tutorial samples",BrainView.THINK);
+        imageWorker.execute(()->{boolean success=false;int count=0;
+            try{if(remove){GuidedDemo.remove(this);tutorialPrefs().edit().clear().commit();}else count=GuidedDemo.prepare(this,phase->{knowledgeStage=phase;state(phase,BrainView.THINK);});success=true;log("Tutorial samples "+(remove?"removed":"prepared · "+count));}
+            catch(Exception e){log("Tutorial data operation failed · "+e.getClass().getSimpleName());}
+            final boolean ok=success;final int sources=count;knowledgeStage="";runOnUiThread(()->{demoWritePending=false;libraryBusy=false;if(closed)return;controls();state(ready?"Ready · offline":"Start model",BrainView.IDLE);if(!foreground)return;
+                if(ok){Toast.makeText(this,remove?"Tutorial samples removed":sources+" tutorial sources available",Toast.LENGTH_SHORT).show();after.run();}
+                else new AlertDialog.Builder(this).setTitle("Tutorial data incomplete").setMessage("Retry the operation. Existing sample records are not duplicated. See Logs for the error type.").setPositiveButton("Back",(d,w)->showGuidedExamples()).show();
+            });
+        });
+    }
+    private void showTutorialGraph(){
+        LinearLayout form=tutorialBody();ScrollView scroll=new ScrollView(this);scroll.addView(form);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Explore relationships").setView(scroll).setNegativeButton("Back",(d,w)->showGuidedExamples()).create();
+        tutorialAction(form,"Vanilla · general knowledge","Inspect actual connections between vanilla, pollination and curing. A missing edge is a limitation, not an invented relationship.",MEETING_DEMO,()->{dialog.dismiss();runTutorialData(false,()->showGraphNodes("Vanilla planifolia",-1,0,true));});
+        tutorialAction(form,"Maison Ridicule · supply chain","Explore source-linked connections across meetings and documents.",MEETING_DEMO,()->{dialog.dismiss();runTutorialData(false,()->showGraphNodes("Maison Ridicule",-1,0,true));});
+        tutorialAction(form,"Coffee price timeline","Compare observations and dated claims. Do not treat the indexing date as an event date.",MEETING_DEMO,()->{dialog.dismiss();runTutorialData(false,()->showClaimTimeline("Maison Ridicule",true));});
+        tutorialAction(form,"Identity review","Inspect ambiguous names, confirm or reject a proposed identity and undo. The existing review inbox also contains your own entries.",ACCENT,()->{dialog.dismiss();runTutorialData(false,()->showEntityReview(false));});
+        dialog.show();
+    }
+    private void showTutorialTools(){
+        LinearLayout form=tutorialBody();ScrollView scroll=new ScrollView(this);scroll.addView(form);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Practice ORAK features").setView(scroll).setNegativeButton("Back",(d,w)->showGuidedExamples()).create();
+        tutorialAction(form,"Local model catalogue","Choose a downloaded model or explicitly download one; models differ in speed and quality.",ACCENT,()->{dialog.dismiss();chooseModel();});
+        tutorialAction(form,"Offline readiness","Inspect model and voice pack availability before going offline.",ACCENT,()->{dialog.dismiss();showOfflineReadiness();});
+        tutorialAction(form,"General chat examples","Run the existing local model demonstrations and compare responses.",ACCENT,()->{dialog.dismiss();showClassicDemoPrompts();});
+        tutorialAction(form,"Saved sample meetings","Read transcripts. Optional AI notes use the selected model when explicitly queued; raw sources are already searchable.",MEETING_DEMO,()->{dialog.dismiss();runTutorialData(false,()->showSavedMeetings());});
+        tutorialAction(form,"Voice dictation and live meeting","Tap the mic for dictation or hold to record; stop to save the transcript. Recording requires your explicit action.",ACCENT,()->{dialog.dismiss();showMeetingControls();});
+        tutorialAction(form,"Add a document","Import a PDF, EPUB or text file using the file picker. Select your own file; the sample references are already imported.",ACCENT,()->{dialog.dismiss();chooseLocalDocument();});
+        tutorialAction(form,"Web research","Enable Web in a chat and ask about a public source such as Veblen goods. Web research needs connectivity; turn it off for local-only use.",ACCENT,()->{dialog.dismiss();new AlertDialog.Builder(this).setTitle("Web research · optional").setMessage("In the main chat, enable Web and ask: What is a Veblen good? Compare the cited webpage with the local demo reference. No request is sent until you press Send.").setNegativeButton("Back",(d,w)->showTutorialTools()).setPositiveButton("Prefill chat",(d,w)->{if(busy||libraryBusy){Toast.makeText(this,"Finish the current operation",Toast.LENGTH_SHORT).show();return;}newChat();input.setText("What is a Veblen good? Cite a public source.");}).show();});
+        tutorialAction(form,"Semantic search","MiniLM embeddings are optional. Inspect the model pack, then compare keyword and hybrid retrieval.",ACCENT,()->{dialog.dismiss();showSemanticSettings();});
+        tutorialAction(form,"Encrypted library and evidence","Search, inspect source documents, or manage individual entries.",ACCENT,()->{dialog.dismiss();showDocumentLibrary();});
+        tutorialAction(form,"Processing progress","Inspect queue counts, checkpoint progress and model output when curation is active.",ACCENT,()->{dialog.dismiss();showCurationProgress();});
+        tutorialAction(form,"Cumulative intelligence settings","Control background chat curation and see what is genuinely queued.",ACCENT,()->{dialog.dismiss();showKnowledgeSettings();});
+        tutorialAction(form,"Backup and restore","Inspect encrypted backup and recovery controls. Do not restore over data just for practice.",ACCENT,()->{dialog.dismiss();showBackup();});
+        tutorialAction(form,"Device self-tests","Run isolated synthetic fixture checks. Green passes, red fails, blocked checks remain explicit.",MEETING_DONE,()->{dialog.dismiss();showDeviceSelfTests();});
+        tutorialAction(form,"Model Lab and device metrics","Inspect performance measurements, model settings and resource use.",ACCENT,()->{dialog.dismiss();showModelLab();});
+        tutorialAction(form,"Updates and diagnostics","Inspect update status or logs. Installation still requires Android approval.",ACCENT,()->{dialog.dismiss();showUpdateSettings();});
+        dialog.show();
+    }
+
+    private void showClassicDemoPrompts(){
         if(busy){Toast.makeText(this,"Finish or stop the current operation before a demo.",Toast.LENGTH_SHORT).show();return;}
         new AlertDialog.Builder(this).setTitle("Try a demo").setItems(DEMO_NAMES,(d,which)->{
             String prompt=DEMO_PROMPTS[which];boolean followup=which==3||which==7;
