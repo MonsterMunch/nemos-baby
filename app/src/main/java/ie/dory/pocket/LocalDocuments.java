@@ -284,6 +284,10 @@ final class LocalDocuments {
     void deleteAllChatEntries()throws Exception{
         for(String id:ids()){JSONObject doc=read(id);if(doc!=null&&doc.optString("origin").startsWith("chat:"))delete(id);}
     }
+    boolean hasKnowledgeEntry(String origin,String part)throws Exception{synchronized(LocalDocuments.class){
+        String id=UUID.nameUUIDFromBytes(("nemo-knowledge:"+origin+":"+part).getBytes(StandardCharsets.UTF_8)).toString();
+        try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT id FROM docs WHERE id=?",new String[]{id})){return c.moveToFirst()&&read(id)!=null;}
+    }}
     void importKnowledgeEntry(String origin,String part,String name,String value,String url)throws Exception{importKnowledgeEntry(origin,part,name,value,url,false);}
     void importKnowledgeEntry(String origin,String part,String name,String value,String url,boolean demo)throws Exception{
         if(value.trim().isEmpty())return;if(value.length()>MAX_TEXT)throw new IOException("Knowledge entry too long");
