@@ -62,22 +62,29 @@ final class WebRetrieval {
             throw new IOException("Web search unavailable. Enable Web to retry, or retry offline.");
         }catch(Exception e){throw new IOException("Web search unavailable. Enable Web to retry, or retry offline.");}
     }
+    static String canonical(String value){
+        try{URI u=new URI(value);if(!safeLink(value))return value;return new URI(u.getScheme().toLowerCase(Locale.ROOT),null,u.getHost().toLowerCase(Locale.ROOT),u.getPort(),u.getPath().isEmpty()?"/":u.getPath(),u.getQuery(),null).normalize().toASCIIString();}catch(Exception e){return value;}
+    }
+    private static java.util.List<java.net.InetAddress> publicAddresses(String host)throws java.net.UnknownHostException{
+        if(host==null||host.indexOf('.')<0||host.endsWith(".local")||host.endsWith(".internal"))throw new java.net.UnknownHostException("Not a public host");
+        java.net.InetAddress[] addresses=java.net.InetAddress.getAllByName(host);
+        for(java.net.InetAddress address:addresses){if(address.isAnyLocalAddress()||address.isLoopbackAddress()||address.isLinkLocalAddress()||address.isSiteLocalAddress()||address.isMulticastAddress()||address instanceof java.net.Inet6Address)throw new java.net.UnknownHostException("Non-public address");byte[] ip=address.getAddress();int a=ip[0]&255,b=ip[1]&255;if(a==0||a==100&&b>=64&&b<=127||a==169&&b==254||a==192&&b==0||a==198&&(b==18||b==19)||a>=224)throw new java.net.UnknownHostException("Reserved address");}
+        return java.util.Arrays.asList(addresses);
+    }
     private static boolean publicPage(String value){
         try{URI uri=new URI(value);if(!safeLink(value)||!"https".equalsIgnoreCase(uri.getScheme())||(uri.getPort()!=-1&&uri.getPort()!=443))return false;
-            String host=uri.getHost();if(host.indexOf('.')<0||host.endsWith(".local")||host.endsWith(".internal"))return false;
-            for(java.net.InetAddress address:java.net.InetAddress.getAllByName(host)){
-                if(address.isAnyLocalAddress()||address.isLoopbackAddress()||address.isLinkLocalAddress()||address.isSiteLocalAddress()||address.isMulticastAddress()||address instanceof java.net.Inet6Address)return false;
-                byte[] ip=address.getAddress();int a=ip[0]&255,b=ip[1]&255;if(a==0||a==100&&b>=64&&b<=127||a==169&&b==254||a==192&&b==0||a==198&&(b==18||b==19)||a>=224)return false;
-            }return true;
+            return !publicAddresses(uri.getHost()).isEmpty();
         }catch(Exception e){return false;}
     }
     /** Bounded public HTTPS HTML only; never follow redirects or execute JavaScript. */
     static void fetchPages(JSONArray results){
         for(int i=0;i<Math.min(3,results.length());i++){JSONObject source=results.optJSONObject(i);if(source==null)continue;
             try{String url=source.optString("url");if(!publicPage(url))continue;
-                org.jsoup.Connection.Response response=Jsoup.connect(url).userAgent("NemosBaby Android").timeout(6500).maxBodySize(1024*1024).followRedirects(false).ignoreHttpErrors(true).execute();
-                if(response.statusCode()!=200||response.contentType()==null||!response.contentType().toLowerCase(Locale.ROOT).contains("html"))continue;
-                Document doc=response.parse();doc.select("script,style,nav,footer,header,aside,iframe,form,noscript,svg").remove();
+                okhttp3.OkHttpClient client=new okhttp3.OkHttpClient.Builder().dns(WebRetrieval::publicAddresses).proxy(java.net.Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).callTimeout(6500,java.util.concurrent.TimeUnit.MILLISECONDS).build();
+                Document doc;try(okhttp3.Response response=client.newCall(new okhttp3.Request.Builder().url(url).header("User-Agent","NemosBaby Android").build()).execute()){
+                    okhttp3.ResponseBody body=response.body();String type=response.header("Content-Type","");if(response.code()!=200||body==null||!type.toLowerCase(Locale.ROOT).contains("html"))continue;
+                    java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();try(java.io.InputStream in=body.byteStream()){byte[] buffer=new byte[8192];int n;while((n=in.read(buffer))!=-1){if(data.size()+n>1024*1024)break;data.write(buffer,0,n);}}doc=Jsoup.parse(new java.io.ByteArrayInputStream(data.toByteArray()),null,url);
+                }doc.select("script,style,nav,footer,header,aside,iframe,form,noscript,svg").remove();
                 Element main=doc.selectFirst("article, main, [role=main]");if(main==null)main=doc.body();if(main==null)continue;
                 String body=cap(main.text(),80000);if(body.length()<100)continue;source.put("pageText",body);source.put("pageFetched",true);source.put("pagePreview",cap(body,320));
             }catch(Exception ignored){}

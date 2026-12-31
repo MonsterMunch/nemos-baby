@@ -167,9 +167,29 @@ final class LocalDocuments {
         }
     }
     int count()throws Exception{try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT COUNT(*) FROM docs",null)){return c.moveToFirst()?c.getInt(0):0;}}
+    static final String[] CATEGORIES={"All","Chats","Meetings","Web research","Confirmed knowledge","Imported documents"};
+    static String category(JSONObject doc){
+        String origin=doc.optString("origin");if(doc.optString("name").startsWith("Confirmed · "))return "Confirmed knowledge";if(origin.startsWith("chat:"))return "Chats";if(origin.startsWith("meeting:"))return "Meetings";if(origin.startsWith("web:")||origin.startsWith("wiki:")||doc.has("webQuery"))return "Web research";if(origin.startsWith("confirmed:"))return "Confirmed knowledge";return "Imported documents";
+    }
+    private static String topics(JSONObject doc){
+        Map<String,Integer> words=tokens(doc.optString("name"));JSONArray chunks=doc.optJSONArray("chunks");if(chunks!=null)for(int i=0;i<Math.min(3,chunks.length());i++){JSONObject part=chunks.optJSONObject(i);if(part!=null)for(Map.Entry<String,Integer> word:tokens(part.optString("text")).entrySet())if(word.getKey().length()>3)words.merge(word.getKey(),word.getValue(),Integer::sum);}
+        ArrayList<String> ranked=new ArrayList<>(words.keySet());ranked.removeIf(w->w.length()<4||Arrays.asList("meeting","transcript","conversation","unverified","section","notes","curated","user","response","source","retrieved").contains(w));ranked.sort((x,y)->{int cmp=Integer.compare(words.get(y),words.get(x));return cmp==0?x.compareTo(y):cmp;});return String.join(" · ",ranked.subList(0,Math.min(4,ranked.size())));
+    }
+    JSONArray browseCategory(String category,int offset,int limit)throws Exception{
+        JSONArray list=new JSONArray();int skipped=0;try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT id FROM docs ORDER BY id",null)){
+            while(c.moveToNext()&&list.length()<limit){JSONObject doc=read(c.getString(0));if(doc==null||!"All".equals(category)&&!category.equals(category(doc)))continue;if(skipped++<offset)continue;list.put(summary(doc));}
+        }return list;
+    }
+    private JSONObject summary(JSONObject doc)throws Exception{return new JSONObject().put("id",doc.getString("id")).put("name",doc.getString("name")).put("chars",doc.getInt("chars")).put("chunks",doc.getJSONArray("chunks").length()).put("aliases",doc.optJSONArray("aliases")).put("category",category(doc)).put("topics",topics(doc));}
+    void confirmKnowledge(String sourceId,String statement)throws Exception{
+        JSONObject original=read(sourceId);if(original==null)throw new IOException("Source no longer exists");String value=statement.trim();if(value.isEmpty()||value.length()>4000)throw new IOException("Enter a concise confirmed statement");
+        // Use the source origin so deleting its chat or meeting also deletes the confirmed derivative.
+        String origin=original.optString("origin","confirmed:"+sourceId);
+        importKnowledgeEntry(origin,"confirmed "+UUID.randomUUID(),"Confirmed · "+original.optString("name"),"User-confirmed statement (not independently verified): "+value+"\nSource: "+original.optString("name")+" · "+sourceId,"");
+    }
     JSONArray summaries(int offset,int limit)throws Exception{
         JSONArray list=new JSONArray();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT id FROM docs ORDER BY id LIMIT ? OFFSET ?",new String[]{String.valueOf(limit),String.valueOf(offset)})){
-            while(c.moveToNext()){JSONObject doc=read(c.getString(0));if(doc!=null)list.put(new JSONObject().put("id",doc.getString("id")).put("name",doc.getString("name")).put("chars",doc.getInt("chars")).put("chunks",doc.getJSONArray("chunks").length()).put("aliases",doc.optJSONArray("aliases")));}
+            while(c.moveToNext()){JSONObject doc=read(c.getString(0));if(doc!=null)list.put(summary(doc));}
         }return list;
     }
     JSONArray exportIndex()throws Exception{
@@ -188,10 +208,17 @@ final class LocalDocuments {
     }
     void delete(String id)throws Exception{
         String alias=PREFIX+valid(id);
+        context.getSharedPreferences("web-curation",Context.MODE_PRIVATE).edit().remove(id).apply();
+        JSONObject original=null;try{original=read(id);}catch(Exception ignored){}if(original!=null&&original.optString("name").startsWith("Web page · ")){String derived=UUID.nameUUIDFromBytes(("nemo-knowledge:"+original.optString("origin")+":summary:"+id).getBytes(StandardCharsets.UTF_8)).toString();if(!derived.equals(id)&&read(derived)!=null)delete(derived);}
+        deleteConfirmations(id);
         keys.deleteEntry(alias);
         if(keys.containsAlias(alias))throw new IOException("Document key deletion not verified");
         file(id).delete();
         try(SQLiteDatabase db=database()){db.beginTransaction();try{removeIndex(db,id);db.setTransactionSuccessful();}finally{db.endTransaction();}}
+    }
+    private void deleteConfirmations(String sourceId)throws Exception{
+        ArrayList<String> matches=new ArrayList<>();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT doc FROM origins WHERE origin=?",new String[]{hash(termMac(),"confirmed:"+sourceId)})){while(c.moveToNext())matches.add(c.getString(0));}
+        for(String match:matches)if(!sourceId.equals(match))delete(match);
     }
     void clear()throws Exception{
         ArrayList<String> aliases=Collections.list(keys.aliases());for(String alias:aliases)if(alias.startsWith(PREFIX)||alias.equals(INDEX_KEY))keys.deleteEntry(alias);
@@ -214,7 +241,9 @@ final class LocalDocuments {
         JSONObject previous=cachedWeb(query);long now=System.currentTimeMillis();String date=new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.ROOT).format(new Date(now));JSONArray chunks=new JSONArray();int chars=0;
         String title="Web · "+clean(query);if(title.length()>160)title=title.substring(0,160);
         for(int i=0;i<sources.length();i++){JSONObject source=sources.getJSONObject(i);String url=source.optString("url");if(!WebRetrieval.safeLink(url))continue;
-            String body=query+" — "+source.optString("title")+" — "+source.optString("excerpt")+(source.optBoolean("pageFetched")?" — Retrieved page text: "+source.optString("pageText"):"");chars+=body.length();int start=chunks.length();chunk(chunks,body,"Retrieved "+date+" · source "+(i+1));for(int j=start;j<chunks.length();j++)chunks.getJSONObject(j).put("url",url);
+            if(source.optBoolean("pageFetched")){String page=source.optString("pageText"),canonical=WebRetrieval.canonical(url);String digest=java.util.UUID.nameUUIDFromBytes(page.getBytes(StandardCharsets.UTF_8)).toString();String origin="web:"+canonical;String part="page:"+digest;importKnowledgeEntry(origin,part,"Web page · "+source.optString("title"),"Retrieved "+date+"\n"+canonical+"\n\n"+page,url);
+                String pageId=UUID.nameUUIDFromBytes(("nemo-knowledge:"+origin+":"+part).getBytes(StandardCharsets.UTF_8)).toString();context.getSharedPreferences("web-curation",Context.MODE_PRIVATE).edit().putLong(pageId,0).apply();}
+            String body=query+" — "+source.optString("title")+" — "+source.optString("excerpt")+(source.optBoolean("pageFetched")?" — Full page indexed separately: "+WebRetrieval.canonical(url):"");chars+=body.length();int start=chunks.length();chunk(chunks,body,"Retrieved "+date+" · source "+(i+1));for(int j=start;j<chunks.length();j++)chunks.getJSONObject(j).put("url",url);
         }
         if(chunks.length()==0)return;
         String id=UUID.randomUUID().toString();storeDocument(new JSONObject().put("id",id).put("name",title).put("chars",chars).put("chunks",chunks).put("webQuery",query).put("webSources",WebRetrieval.citationCopy(sources)).put("retrievedAt",now));
@@ -318,6 +347,14 @@ final class LocalDocuments {
         }finally{if(recognizer!=null)recognizer.close();}
         return chars;
     }
+    private int importWikipediaPack(Uri uri,java.util.function.Consumer<String> progress)throws Exception{
+        int imported=0;long read=0;try(InputStream in=context.getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("Cannot open knowledge pack");try(BufferedReader reader=new BufferedReader(new InputStreamReader(in,StandardCharsets.UTF_8))){
+            String line;while((line=reader.readLine())!=null){read+=line.getBytes(StandardCharsets.UTF_8).length+1;if(read>MAX_FILE||imported>=1000)throw new IOException("Pack limit reached; split the pack. Earlier articles were retained.");if(line.trim().isEmpty())continue;if(line.length()>MAX_TEXT+4096)throw new IOException("Article exceeds text limit; earlier articles were retained");JSONObject article=new JSONObject(line);String title=clean(article.optString("title")),body=article.optString("text"),url=article.optString("url");java.net.URI source=new java.net.URI(url);String host=source.getHost();if(title.isEmpty()||body.trim().isEmpty()||body.length()>MAX_TEXT-1000||!WebRetrieval.safeLink(url)||host==null||!(host.equals("wikipedia.org")||host.endsWith(".wikipedia.org")))throw new IOException("Expected Wikipedia title, text and article URL; earlier articles retained");
+            String attribution="Wikipedia contributors · CC BY-SA 4.0 (check original article for attribution and licensing)\n"+url+"\n"+article.optString("revision","Revision not supplied")+"\n\n";
+            importKnowledgeEntry("wiki:"+url,"article:"+article.optString("revision","unspecified"),"Wikipedia · "+title,attribution+body,url);imported++;if(progress!=null)progress.accept("Wikipedia articles indexed · "+imported);
+            if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("Pack import interrupted; completed articles retained");
+        }}}if(imported==0)throw new IOException("No articles in pack");return imported;
+    }
     String importDocument(Uri uri,java.util.function.Consumer<String> progress)throws Exception{
         if(uri==null||!"content".equals(uri.getScheme()))throw new IOException("Choose a file with Android's document picker");
         ContentResolver resolver=context.getContentResolver();String name="Document";long size=-1;
@@ -326,6 +363,7 @@ final class LocalDocuments {
         }
         if(size>MAX_FILE)throw new IOException("Files must be 24 MB or smaller");
         String mime=resolver.getType(uri),lower=name.toLowerCase(Locale.ROOT);name=clean(name);if(name.length()>160)name=name.substring(0,160);
+        if(lower.endsWith(".jsonl")){int imported=importWikipediaPack(uri,progress);return name+" · "+imported+" Wikipedia articles";}
         JSONArray chunks=new JSONArray();int chars;
         if("application/pdf".equals(mime)||lower.endsWith(".pdf"))chars=readPdf(uri,chunks,progress);
         else if(lower.endsWith(".epub")||"application/epub+zip".equals(mime)){String raw=readEpub(uri);chars=raw.length();chunk(chunks,raw,"EPUB text");}

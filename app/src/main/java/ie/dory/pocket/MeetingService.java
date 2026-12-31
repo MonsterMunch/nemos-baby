@@ -18,7 +18,7 @@ public final class MeetingService extends Service {
     private final Handler main=new Handler(Looper.getMainLooper());
     private TinyAsr asr;
     private ChatVault vault;
-    private String id,title,lastSaved="";
+    private String id,title,lastSaved="";private JSONArray speakerSegments=new JSONArray();
     private long lastWrite,created;
     private boolean ending;
     @Override public int onStartCommand(Intent intent,int flags,int startId){
@@ -36,6 +36,8 @@ public final class MeetingService extends Service {
                 public void status(String value){MeetingService.status=value;}
                 public void text(String value,boolean finished){main.post(()->{if(ending)return;transcript=value;if(finished){finishMeeting("Meeting saved",true);}else if(SystemClock.elapsedRealtime()-lastWrite>=10000)checkpoint(false);});}
                 public void error(String type){main.post(()->{if(!ending)finishMeeting("Microphone error · "+type+" · partial transcript kept",false);});}
+                public boolean meetingSegments(){return true;}
+                public void segments(JSONArray value){main.post(()->speakerSegments=value);}
                 public void metrics(long first,long total,int chars){MainActivity.appLog(getFilesDir(),"Meeting ASR complete · id="+id+" · firstMs="+first+" · totalMs="+total+" · chars="+chars);}
             },7200000L);asr.start();
         }catch(Exception e){active=false;finishing=false;status="Meeting microphone unavailable · "+e.getClass().getSimpleName();stopSelf();}
@@ -44,7 +46,7 @@ public final class MeetingService extends Service {
     private void checkpoint(boolean done){
         if(vault==null||id==null||transcript.isEmpty())return;
         if(!done&&!ending&&transcript.equals(lastSaved))return;
-        try{JSONObject note=new JSONObject().put("id",id).put("title",title).put("created",created).put("updated",System.currentTimeMillis()).put("transcript",transcript).put("complete",done);vault.save(note,false);if(!getSharedPreferences("meeting-curation",MODE_PRIVATE).edit().putLong(id,0).commit())throw new java.io.IOException("Queue persistence failed");MainActivity.appLog(getFilesDir(),"Meeting checkpoint · id="+id+" · complete="+done+" · curation queued");lastSaved=transcript;lastWrite=SystemClock.elapsedRealtime();}
+        try{JSONObject note=new JSONObject().put("id",id).put("title",title).put("created",created).put("updated",System.currentTimeMillis()).put("transcript",transcript).put("complete",done).put("speakerSegments",speakerSegments);vault.save(note,false);if(!getSharedPreferences("meeting-curation",MODE_PRIVATE).edit().putLong(id,0).commit())throw new java.io.IOException("Queue persistence failed");MainActivity.appLog(getFilesDir(),"Meeting checkpoint · id="+id+" · complete="+done+" · curation queued");lastSaved=transcript;lastWrite=SystemClock.elapsedRealtime();}
         catch(Exception e){status="Meeting transcript or queue could not be saved";MainActivity.appLog(getFilesDir(),"Meeting checkpoint failed · id="+id+" · "+e.getClass().getSimpleName());}
     }
     private void stopRecording(){if(asr!=null&&!ending){finishing=true;status="Finalizing meeting…";MainActivity.appLog(getFilesDir(),"Meeting stop requested · id="+id);asr.stop();}else stopSelf();}
