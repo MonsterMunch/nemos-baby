@@ -87,6 +87,7 @@ public final class MainActivity extends Activity {
     private volatile long engineStartedAt;private volatile long engineSession;private volatile String curationTask="",curationStage="";private volatile long curationStarted,curationLastOutput;private volatile int curationDone,curationTotal,curationOutput;
     private final ExecutorService knowledgeReader=Executors.newSingleThreadExecutor();
     private final ExecutorService diagnosticWriter=Executors.newSingleThreadExecutor();
+    private boolean deviceSelfTestRunning,deviceSelfTestRequested;
     private static final int PICK_CURATION_REPORT=310;private long diagnosticSyncAt;private boolean diagnosticSyncRunning;private String diagnosticLastReport="";
     private final ExecutorService imageWorker=Executors.newSingleThreadExecutor();private static final int PICK_CHAT_SCREENSHOT=303;
     private Button start,reset,resumeModel,downloadOptions;
@@ -122,6 +123,7 @@ public final class MainActivity extends Activity {
         if(foreground&&pendingKnowledgeAction!=null){if(canRunKnowledgeAction()){Runnable action=pendingKnowledgeAction;pendingKnowledgeAction=null;action.run();}else if(!ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextCurationBoot){nextCurationBoot=SystemClock.elapsedRealtime()+30000;boot();}}
         if(foreground&&SystemClock.elapsedRealtime()>=diagnosticSyncAt){diagnosticSyncAt=SystemClock.elapsedRealtime()+120000;syncCurationReport(false);}
         if(foreground&&pendingOfflineTest&&ready&&!busy&&!libraryBusy)runOfflineSelfTest();
+        if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!deviceSelfTestRunning&&(deviceSelfTestRequested||(getPreferences(MODE_PRIVATE).getBoolean("auto_selftest",true)&&!getString(R.string.app_build_number).equals(getPreferences(MODE_PRIVATE).getString("selftest_version","")))))runDeviceSelfTest();
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextMeetingCuration){nextMeetingCuration=SystemClock.elapsedRealtime()+3000;if(!meetingQueueRecovered)recoverMeetingQueue();else {curateNextMeeting();}}
         if(foreground&&ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextChatCuration){nextChatCuration=SystemClock.elapsedRealtime()+15000;curateNextChat();}
         if(foreground&&ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextWebCuration){nextWebCuration=SystemClock.elapsedRealtime()+30000;curateNextWeb();}
@@ -420,15 +422,39 @@ public final class MainActivity extends Activity {
             if(value.startsWith("Chat ")){Matcher id=ids.matcher(value);if(id.find())value=value.substring(0,id.start(1))+UUID.nameUUIDFromBytes(id.group(1).getBytes(java.nio.charset.StandardCharsets.UTF_8))+value.substring(id.end(1));}
             accepted.addLast(m.group(1)+" "+value);while(accepted.size()>180)accepted.removeFirst();
         }
-        for(String line:accepted)report.append(line).append("\n");String acceptance=getPreferences(MODE_PRIVATE).getString("phone_acceptance","");if(!acceptance.isEmpty())report.append("\nExternal ADB runner result (not independently verified) · ").append(new Date(getPreferences(MODE_PRIVATE).getLong("phone_acceptance_time",0))).append("\n").append(acceptance).append("\n");return report.toString();
+        for(String line:accepted)report.append(line).append("\n");String acceptance=getPreferences(MODE_PRIVATE).getString("phone_acceptance","");if(!acceptance.isEmpty())report.append("\nExternal ADB runner result (not independently verified) · ").append(new Date(getPreferences(MODE_PRIVATE).getLong("phone_acceptance_time",0))).append("\n").append(acceptance).append("\n");String selfTest=getPreferences(MODE_PRIVATE).getString("selftest_report","");if(!selfTest.isEmpty())report.append("\nBuilt-in device checks · version ").append(getPreferences(MODE_PRIVATE).getString("selftest_version","")).append(" · ").append(new Date(getPreferences(MODE_PRIVATE).getLong("selftest_time",0))).append("\n").append(selfTest);return report.toString();
     }
     private void showLogs(){
         String report=curationDiagnosticReport();LinearLayout layout=new LinearLayout(this);layout.setOrientation(1);layout.setPadding(dp(12),dp(8),dp(12),dp(8));
         Button sync=button(getPreferences(MODE_PRIVATE).getString("curation_report_uri","").isEmpty()?"Link private diagnostics file":"Manage automatic diagnostics",PANEL,ACCENT);layout.addView(sync,new LinearLayout.LayoutParams(-1,dp(44)));
+        Button selfTest=button("Device self-tests",PANEL,ACCENT);layout.addView(selfTest,new LinearLayout.LayoutParams(-1,dp(44)));
         Button raw=button("Raw logs · may contain private content",PANEL,MUTED);layout.addView(raw,new LinearLayout.LayoutParams(-1,dp(44)));
         TextView t=text(report,12,TEXT);t.setTypeface(Typeface.MONOSPACE);t.setTextIsSelectable(true);ScrollView scroll=new ScrollView(this);scroll.addView(t);layout.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Curation diagnostics").setView(layout).setNegativeButton("Close",null).setNeutralButton("Copy",(d,w)->copyFeedback(report)).setPositiveButton("Share",(d,w)->shareFeedback(report,null)).create();
-        sync.setOnClickListener(v->{dialog.dismiss();manageCurationReport();});raw.setOnClickListener(v->{dialog.dismiss();showRawLogs();});dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().setLayout(-1,(int)(getResources().getDisplayMetrics().heightPixels*.82f));
+        sync.setOnClickListener(v->{dialog.dismiss();manageCurationReport();});selfTest.setOnClickListener(v->{dialog.dismiss();showDeviceSelfTests();});raw.setOnClickListener(v->{dialog.dismiss();showRawLogs();});dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().setLayout(-1,(int)(getResources().getDisplayMetrics().heightPixels*.82f));
+    }
+    private void runDeviceSelfTest(){
+        deviceSelfTestRunning=true;deviceSelfTestRequested=false;libraryBusy=true;controls();state("Device self-tests · isolated fictional data",BrainView.THINK);
+        final String version=getString(R.string.app_build_number);final int model=variant;
+        final PhoneSelfTest.Inference inference=ready&&engine!=null&&engine.isAlive()?()->summarizeKnowledgeSection("What is 7 times 8? Reply with only the number.",model,"Answer with only the number.",16,30000L):null;
+        worker.execute(()->{
+            String result;
+            try{result=PhoneSelfTest.run(this,inference);}catch(Exception failure){result="Self-test runner: FAIL ("+failure.getClass().getSimpleName()+")";}
+            final String report=result;
+            runOnUiThread(()->{
+                getPreferences(MODE_PRIVATE).edit().putString("selftest_version",version).putString("selftest_report",report).putLong("selftest_time",System.currentTimeMillis()).commit();
+                deviceSelfTestRunning=false;libraryBusy=false;diagnosticSyncAt=0;
+                if(closed)return;log("Built-in device checks completed · version="+version);controls();state(ready?"Ready · offline":"Start model",BrainView.IDLE);
+            });
+        });
+    }
+    private void showDeviceSelfTests(){
+        android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        LinearLayout body=new LinearLayout(this);body.setOrientation(1);body.setPadding(dp(16),dp(8),dp(16),dp(8));
+        CheckBox auto=new CheckBox(this);auto.setText("Run automatically once per version");auto.setChecked(prefs.getBoolean("auto_selftest",true));auto.setOnCheckedChangeListener((b,value)->prefs.edit().putBoolean("auto_selftest",value).apply());body.addView(auto);
+        String report=(deviceSelfTestRunning?"Running now\n":deviceSelfTestRequested?"Queued until idle\n":"")+"Last result · version "+prefs.getString("selftest_version","none")+"\n"+prefs.getString("selftest_report","No checks completed yet.");
+        TextView result=text(report,14,TEXT);result.setTextIsSelectable(true);ScrollView scroll=new ScrollView(this);scroll.addView(result);body.addView(scroll,new LinearLayout.LayoutParams(-1,dp(360)));
+        new AlertDialog.Builder(this).setTitle("Device self-tests").setView(body).setNegativeButton("Close",null).setNeutralButton("Copy",(d,w)->copyFeedback(report)).setPositiveButton("Run now",(d,w)->{if(!deviceSelfTestRunning){deviceSelfTestRequested=true;Toast.makeText(this,"Device checks queued until idle",Toast.LENGTH_SHORT).show();}}).show();
     }
     private void manageCurationReport(){
         String uri=getPreferences(MODE_PRIVATE).getString("curation_report_uri","");

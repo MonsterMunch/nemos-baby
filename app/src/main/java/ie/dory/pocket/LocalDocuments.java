@@ -41,9 +41,11 @@ final class LocalDocuments {
     private boolean reconciled;private SecretKey indexKey;
     private static final Pattern TERMS=Pattern.compile("[\\p{L}\\p{N}]+");
     private static final Set<String> STOP=new HashSet<>(Arrays.asList("the","a","an","and","or","of","in","on","to","for","is","are","it","what","how","do","does","i","me","my","can","could","you","with","from","about","please","tell","this","that","as","be","by","at","should","would"));
-    private final Context context;private final File dir;private final KeyStore keys;
-    LocalDocuments(Context ctx)throws Exception{
-        context=ctx.getApplicationContext();dir=new File(context.getFilesDir(),"document-vault");
+    private final Context context;private final File dir,base;private final KeyStore keys;private final boolean qa;private final String documentPrefix,indexAlias;
+    LocalDocuments(Context ctx)throws Exception{this(ctx,false);}
+    static LocalDocuments isolatedAcceptance(Context ctx)throws Exception{return new LocalDocuments(ctx,true);}
+    private LocalDocuments(Context ctx,boolean acceptance)throws Exception{
+        context=ctx.getApplicationContext();qa=acceptance;base=qa?new File(context.getFilesDir(),"acceptance-sandbox"):context.getFilesDir();documentPrefix=qa?"nemo.acceptance.document.v1.":PREFIX;indexAlias=qa?"nemo.acceptance.index.hmac.v2":INDEX_KEY;dir=new File(base,"document-vault");
         if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Document vault unavailable");
         keys=KeyStore.getInstance("AndroidKeyStore");keys.load(null);
     }
@@ -53,7 +55,7 @@ final class LocalDocuments {
     }
     private AtomicFile file(String id)throws IOException{return new AtomicFile(new File(dir,valid(id)+".enc"));}
     private SecretKey key(String id,boolean create)throws Exception{
-        String alias=PREFIX+valid(id);SecretKey old=(SecretKey)keys.getKey(alias,null);if(old!=null||!create)return old;
+        String alias=documentPrefix+valid(id);SecretKey old=(SecretKey)keys.getKey(alias,null);if(old!=null||!create)return old;
         KeyGenerator g=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
         g.init(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT).setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());return g.generateKey();
     }
@@ -78,12 +80,12 @@ final class LocalDocuments {
         for(File f:files){String name=f.getName();if(name.endsWith(".enc")||name.endsWith(".enc.bak")){String id=name.substring(0,name.indexOf(".enc"));try{valid(id);ids.add(id);}catch(IOException ignored){}}}return ids;
     }
     private SQLiteDatabase database()throws Exception{synchronized(LocalDocuments.class){
-        File path=new File(context.getFilesDir(),"document-index-v2.db");
-        indexKey=(SecretKey)keys.getKey(INDEX_KEY,null);
+        File path=new File(base,"document-index-v2.db");
+        indexKey=(SecretKey)keys.getKey(indexAlias,null);
         if(indexKey==null){
             if(path.exists()&&!SQLiteDatabase.deleteDatabase(path))throw new IOException("Cannot reset old index");
             KeyGenerator gen=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256,"AndroidKeyStore");
-            gen.init(new KeyGenParameterSpec.Builder(INDEX_KEY,KeyProperties.PURPOSE_SIGN|KeyProperties.PURPOSE_VERIFY).setKeySize(256).setDigests(KeyProperties.DIGEST_SHA256).build());indexKey=gen.generateKey();
+            gen.init(new KeyGenParameterSpec.Builder(indexAlias,KeyProperties.PURPOSE_SIGN|KeyProperties.PURPOSE_VERIFY).setKeySize(256).setDigests(KeyProperties.DIGEST_SHA256).build());indexKey=gen.generateKey();
         }
         SQLiteDatabase db=SQLiteDatabase.openOrCreateDatabase(path,null);
         try{
@@ -129,7 +131,7 @@ final class LocalDocuments {
         // Key deletion is authoritative. A failed/interrupted file cleanup
         // must not leave an undecryptable document advertised by the index.
         for(Iterator<String> it=files.iterator();it.hasNext();){
-            String id=it.next();if(!keys.containsAlias(PREFIX+id)){file(id).delete();it.remove();}
+            String id=it.next();if(!keys.containsAlias(documentPrefix+id)){file(id).delete();it.remove();}
         }
         try(Cursor c=db.rawQuery("SELECT id FROM docs",null)){while(c.moveToNext())known.add(c.getString(0));}
         for(String id:known)if(!files.contains(id)){db.beginTransaction();try{removeIndex(db,id);db.setTransactionSuccessful();}finally{db.endTransaction();}}
@@ -187,7 +189,7 @@ final class LocalDocuments {
     private void storeDocument(JSONObject doc)throws Exception{synchronized(LocalDocuments.class){
         String id=doc.getString("id");checkSpace(doc.getInt("chars"));
         try(SQLiteDatabase db=database()){
-            try{save(doc);indexDocument(db,doc);}catch(Exception e){try{keys.deleteEntry(PREFIX+id);file(id).delete();}catch(Exception ignored){}throw e;}
+            try{save(doc);indexDocument(db,doc);}catch(Exception e){try{keys.deleteEntry(documentPrefix+id);file(id).delete();}catch(Exception ignored){}throw e;}
         }
     }}
     int count()throws Exception{try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT COUNT(*) FROM docs",null)){return c.moveToFirst()?c.getInt(0):0;}}
@@ -231,8 +233,8 @@ final class LocalDocuments {
         return count;
     }
     void delete(String id)throws Exception{synchronized(LocalDocuments.class){
-        String alias=PREFIX+valid(id);
-        context.getSharedPreferences("web-curation",Context.MODE_PRIVATE).edit().remove(id).apply();
+        String alias=documentPrefix+valid(id);
+        if(!qa)context.getSharedPreferences("web-curation",Context.MODE_PRIVATE).edit().remove(id).apply();
         JSONObject original=null;try{original=read(id);}catch(Exception ignored){}if(original!=null&&original.optString("name").startsWith("Web page · ")){String derived=UUID.nameUUIDFromBytes(("nemo-knowledge:"+original.optString("origin")+":summary:"+id).getBytes(StandardCharsets.UTF_8)).toString();if(!derived.equals(id)&&read(derived)!=null)delete(derived);}
         deleteConfirmations(id);
         keys.deleteEntry(alias);
@@ -245,9 +247,9 @@ final class LocalDocuments {
         for(String match:matches)if(!sourceId.equals(match))delete(match);
     }
     void clear()throws Exception{synchronized(LocalDocuments.class){
-        ArrayList<String> aliases=Collections.list(keys.aliases());for(String alias:aliases)if(alias.startsWith(PREFIX)||alias.equals(INDEX_KEY))keys.deleteEntry(alias);
+        ArrayList<String> aliases=Collections.list(keys.aliases());for(String alias:aliases)if(alias.startsWith(documentPrefix)||alias.equals(indexAlias))keys.deleteEntry(alias);
         for(String id:ids())file(id).delete();
-        File index=new File(context.getFilesDir(),"document-index-v2.db");if(index.exists()&&!SQLiteDatabase.deleteDatabase(index))throw new IOException("Could not remove index");reconciled=false;indexKey=null;VectorCrypto.reset(context);
+        File index=new File(base,"document-index-v2.db");if(index.exists()&&!SQLiteDatabase.deleteDatabase(index))throw new IOException("Could not remove index");reconciled=false;indexKey=null;if(!qa)VectorCrypto.reset(context);
     }}
     boolean folderSeen(String signature)throws Exception{
         try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT 1 FROM folder_seen WHERE signature=?",new String[]{hash(termMac(),signature)})){return c.moveToFirst();}
@@ -807,7 +809,7 @@ final class LocalDocuments {
     JSONArray searchHybrid(String query,int limit)throws Exception{return searchHybrid(query,limit,stage->{});}
     JSONArray searchHybrid(String query,int limit,java.util.function.Consumer<String> stage)throws Exception{
         stage.accept("BM25 · keyword retrieval");JSONArray lexical=new JSONArray();try{lexical=search(query,30);}catch(IOException ignored){}
-        if(!context.getSharedPreferences("semantic-model",0).getBoolean("enabled",true)||!SemanticEncoder.ready(context))return graphFuse(query,lexical,new JSONArray(),limit,stage);
+        if(qa||!context.getSharedPreferences("semantic-model",0).getBoolean("enabled",true)||!SemanticEncoder.ready(context))return graphFuse(query,lexical,new JSONArray(),limit,stage);
         JSONArray semantic=new JSONArray();
         try{
             if(semanticCounts()[0]==0)return graphFuse(query,lexical,new JSONArray(),limit,stage);
