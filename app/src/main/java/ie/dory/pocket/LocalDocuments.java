@@ -57,26 +57,26 @@ final class LocalDocuments {
         KeyGenerator g=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
         g.init(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT).setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());return g.generateKey();
     }
-    private void save(JSONObject doc)throws Exception{
+    private void save(JSONObject doc)throws Exception{synchronized(LocalDocuments.class){
         String id=doc.getString("id");Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key(id,true));c.updateAAD(id.getBytes(StandardCharsets.UTF_8));
         byte[] plain=doc.toString().getBytes(StandardCharsets.UTF_8),encrypted;
         try{encrypted=c.doFinal(plain);}finally{Arrays.fill(plain,(byte)0);}
         AtomicFile f=file(id);FileOutputStream out=null;
         try{out=f.startWrite();out.write(c.getIV().length);out.write(c.getIV());out.write(encrypted);f.finishWrite(out);out=null;}
         finally{if(out!=null)f.failWrite(out);}
-    }
-    private JSONObject read(String id)throws Exception{
+    }}
+    private JSONObject read(String id)throws Exception{synchronized(LocalDocuments.class){
         SecretKey key=key(id,false);if(key==null)return null;
         byte[] encrypted=file(id).readFully();if(encrypted.length<29||encrypted[0]!=12||encrypted.length>8*1024*1024)throw new IOException("Invalid encrypted document");
         Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key,new GCMParameterSpec(128,Arrays.copyOfRange(encrypted,1,13)));c.updateAAD(id.getBytes(StandardCharsets.UTF_8));
         byte[] plain=c.doFinal(encrypted,13,encrypted.length-13);
         try{JSONObject doc=new JSONObject(new String(plain,StandardCharsets.UTF_8));if(!id.equals(doc.getString("id")))throw new IOException("Document ID mismatch");return doc;}finally{Arrays.fill(plain,(byte)0);}
-    }
+    }}
     private Set<String> ids()throws Exception{
         Set<String> ids=new TreeSet<>();File[] files=dir.listFiles();if(files==null)throw new IOException("Cannot read library");
         for(File f:files){String name=f.getName();if(name.endsWith(".enc")||name.endsWith(".enc.bak")){String id=name.substring(0,name.indexOf(".enc"));try{valid(id);ids.add(id);}catch(IOException ignored){}}}return ids;
     }
-    private SQLiteDatabase database()throws Exception{
+    private SQLiteDatabase database()throws Exception{synchronized(LocalDocuments.class){
         File path=new File(context.getFilesDir(),"document-index-v2.db");
         indexKey=(SecretKey)keys.getKey(INDEX_KEY,null);
         if(indexKey==null){
@@ -98,7 +98,7 @@ final class LocalDocuments {
             db.execSQL("CREATE TABLE IF NOT EXISTS fingerprints(fingerprint TEXT NOT NULL,doc TEXT PRIMARY KEY)");db.execSQL("CREATE INDEX IF NOT EXISTS fingerprints_value ON fingerprints(fingerprint)");db.execSQL("CREATE TABLE IF NOT EXISTS origins(origin TEXT NOT NULL,doc TEXT PRIMARY KEY)");db.execSQL("CREATE INDEX IF NOT EXISTS origins_origin ON origins(origin)");db.execSQL("CREATE TABLE IF NOT EXISTS web_cache(cachekey TEXT PRIMARY KEY,doc TEXT NOT NULL)");db.execSQL("CREATE TABLE IF NOT EXISTS web_docs(doc TEXT PRIMARY KEY)");db.execSQL("CREATE TABLE IF NOT EXISTS folder_seen(signature TEXT PRIMARY KEY)");db.execSQL("CREATE INDEX IF NOT EXISTS web_cache_doc ON web_cache(doc)");
             if(!reconciled){reconcile(db);reconciled=true;}return db;
         }catch(Exception e){db.close();throw e;}
-    }
+    }}
     private void removeIndex(SQLiteDatabase db,String id){
         db.delete("semantic_vectors","doc=?",new String[]{id});db.delete("fingerprints","doc=?",new String[]{id});db.delete("origins","doc=?",new String[]{id});db.delete("web_cache","doc=?",new String[]{id});db.delete("web_docs","doc=?",new String[]{id});db.delete("postings","doc=?",new String[]{id});db.delete("chunks","doc=?",new String[]{id});db.delete("docs","id=?",new String[]{id});
     }
@@ -161,12 +161,12 @@ final class LocalDocuments {
     private void checkSpace(int chars)throws IOException{
         if(dir.getUsableSpace()<RESERVE+24L*chars)throw new IOException("Not enough free storage for the document and index (256 MB reserve)");
     }
-    private void storeDocument(JSONObject doc)throws Exception{
+    private void storeDocument(JSONObject doc)throws Exception{synchronized(LocalDocuments.class){
         String id=doc.getString("id");checkSpace(doc.getInt("chars"));
         try(SQLiteDatabase db=database()){
             try{save(doc);indexDocument(db,doc);}catch(Exception e){try{keys.deleteEntry(PREFIX+id);file(id).delete();}catch(Exception ignored){}throw e;}
         }
-    }
+    }}
     int count()throws Exception{try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT COUNT(*) FROM docs",null)){return c.moveToFirst()?c.getInt(0):0;}}
     static final String[] CATEGORIES={"All","Chats","Meetings","Web research","Confirmed knowledge","Imported documents"};
     static String category(JSONObject doc){
@@ -207,7 +207,7 @@ final class LocalDocuments {
         }
         return count;
     }
-    void delete(String id)throws Exception{
+    void delete(String id)throws Exception{synchronized(LocalDocuments.class){
         String alias=PREFIX+valid(id);
         context.getSharedPreferences("web-curation",Context.MODE_PRIVATE).edit().remove(id).apply();
         JSONObject original=null;try{original=read(id);}catch(Exception ignored){}if(original!=null&&original.optString("name").startsWith("Web page · ")){String derived=UUID.nameUUIDFromBytes(("nemo-knowledge:"+original.optString("origin")+":summary:"+id).getBytes(StandardCharsets.UTF_8)).toString();if(!derived.equals(id)&&read(derived)!=null)delete(derived);}
@@ -216,16 +216,16 @@ final class LocalDocuments {
         if(keys.containsAlias(alias))throw new IOException("Document key deletion not verified");
         file(id).delete();
         try(SQLiteDatabase db=database()){db.beginTransaction();try{removeIndex(db,id);db.setTransactionSuccessful();}finally{db.endTransaction();}}
-    }
+    }}
     private void deleteConfirmations(String sourceId)throws Exception{
         ArrayList<String> matches=new ArrayList<>();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT doc FROM origins WHERE origin=?",new String[]{hash(termMac(),"confirmed:"+sourceId)})){while(c.moveToNext())matches.add(c.getString(0));}
         for(String match:matches)if(!sourceId.equals(match))delete(match);
     }
-    void clear()throws Exception{
+    void clear()throws Exception{synchronized(LocalDocuments.class){
         ArrayList<String> aliases=Collections.list(keys.aliases());for(String alias:aliases)if(alias.startsWith(PREFIX)||alias.equals(INDEX_KEY))keys.deleteEntry(alias);
         for(String id:ids())file(id).delete();
         File index=new File(context.getFilesDir(),"document-index-v2.db");if(index.exists()&&!SQLiteDatabase.deleteDatabase(index))throw new IOException("Could not remove index");reconciled=false;indexKey=null;VectorCrypto.reset(context);
-    }
+    }}
     boolean folderSeen(String signature)throws Exception{
         try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT 1 FROM folder_seen WHERE signature=?",new String[]{hash(termMac(),signature)})){return c.moveToFirst();}
     }

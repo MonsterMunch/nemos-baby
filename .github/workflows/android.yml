@@ -119,5 +119,6 @@ jobs:
           path: |
             app-release.apk
             release-version.txt
+            release-notes.md
           retention-days: 3
           if-no-files-found: error

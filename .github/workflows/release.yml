@@ -29,12 +29,14 @@ jobs:
           test -f release/app-release.apk
           VERSION="$(sed -n '1p' release/release-version.txt)"
           CODE="$(sed -n '2p' release/release-version.txt)"
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$CODE" =~ ^[0-9]+$ && "$RUN" =~ ^[0-9]+$ ]]
-          APK="nemos-baby-v$VERSION-code$CODE-build$RUN.apk"
+          [[ "$VERSION" =~ ^[0-9]+$ && "$VERSION" = "$RUN" && "$CODE" =~ ^[0-9]+$ && "$RUN" =~ ^[0-9]+$ ]]
+          APK="nemos-baby-version$RUN.apk"
+          LEGACY="nemos-baby-v0.0.$RUN-code$CODE-build$RUN.apk"
+          cp release/app-release.apk "release/$LEGACY"
           cp release/app-release.apk "release/$APK"
           cp release/app-release.apk release/nemos-baby.apk
           (cd release && sha256sum nemos-baby.apk > nemos-baby.apk.sha256)
           gh release create "android-build-$RUN" --repo "$REPO" --target "$REV" --prerelease \
-            --title "Nemo's Baby v$VERSION · build $RUN" \
-            --notes "Automated ARM64 APK signed with the persistent Nemo release certificate. Signature and native payload verified; physical-device behavior not yet verified. Users migrating from builds 3–6 must uninstall the old debug-signed version once, then reinstall and download the model. Subsequent official releases use the same signing identity." \
-            "release/$APK" release/nemos-baby.apk release/nemos-baby.apk.sha256
+            --title "Nemo's Baby · Version $RUN" \
+            --notes-file release/release-notes.md \
+            "release/$APK" "release/$LEGACY" release/nemos-baby.apk release/nemos-baby.apk.sha256
