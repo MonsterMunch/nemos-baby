@@ -10,7 +10,7 @@ final class DemoMeeting {
         Maeve: Decision: free coffee on opening morning; normal price €2.50 thereafter. The loyalty card idea is postponed until after the pilot. I will check the accessibility inspection booking by 12 January 2027.
         Omar: The key risk is delivery delay. If Northstar cannot meet the date, I will get a quote from the backup supplier, fictional Ember Beans.
         Claire: Open question: can we accept card payments offline? I will investigate, but we have not agreed a deadline. At our 29 January 2027 review we will check the quotes, venue, training and accessibility.
-        Maeve: Confirmed. The launch date remains 15 February 2027, budget €4,800, borrowed machine. No purchase of a new espresso machine has been approved.
+        Maeve: Confirmed. The spelling Maevẹ appeared on the earlier volunteer list; please check if that is me or another volunteer. The launch date remains 15 February 2027, budget €4,800, borrowed machine. No purchase of a new espresso machine has been approved.
         """;
     private DemoMeeting(){}
 }
