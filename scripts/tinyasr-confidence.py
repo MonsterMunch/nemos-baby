@@ -11,6 +11,7 @@ def patch(file, old, new, count=1):
     p.write_text(s.replace(old, new))
 patch("lib.rs", "    pub join: bool,\n}", "    pub join: bool,\n    pub decoder_logp: Option<f32>,\n}")
 patch("session.rs", "end, join: w.join }).collect()", "end, join: w.join, decoder_logp: Some(w.lp) }).collect()")
+patch("file.rs", "end, join: w.join }).collect()", "end, join: w.join, decoder_logp: Some(w.lp) }).collect()")
 patch("session.rs", "end: 0.0, join: false }", "end: 0.0, join: false, decoder_logp: None }")
 patch("tinypar.rs", "                    join: true,\n                });", "                    join: true,\n                    decoder_logp: None,\n                });", 2)
 patch("tinypar.rs", "end: 0.1, join: false }", "end: 0.1, join: false, decoder_logp: None }")
