@@ -27,6 +27,11 @@ final class MeetingSourceIndex {
             added+=lib.importMeetingEntry(id,"notes",title+" · AI notes",(demo?"FICTIONAL DEMO — not real-world facts.\n":"")+note.optString("summary"),demo);
         return added;
     }
+    static String coverage(Context context,LocalDocuments lib)throws Exception{
+        JSONArray notes=new ChatVault(context,true).load();int real=0,demo=0,raw=0,graph=0,demoRaw=0,demoGraph=0;
+        for(int i=0;i<notes.length();i++){JSONObject note=notes.getJSONObject(i);String rawText=note.optString("transcript");if(rawText.trim().isEmpty())continue;boolean fictional=note.optBoolean("demo")||rawText.startsWith("FICTIONAL DEMO");int status=lib.meetingSourceStatus(note.getString("id"),rawText);if(fictional){demo++;if(status>0)demoRaw++;if(status==2)demoGraph++;}else{real++;if(status>0)raw++;if(status==2)graph++;}}
+        return "Meetings: "+raw+"/"+real+" searchable · "+graph+" graph-indexed\nFictional demos: "+demoRaw+"/"+demo+" searchable · "+demoGraph+" graph-indexed";
+    }
     static int reconcile(Context context,boolean manual)throws Exception{
         SharedPreferences p=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
         ChatVault vault=new ChatVault(context,true);

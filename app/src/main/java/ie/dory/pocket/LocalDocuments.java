@@ -354,6 +354,14 @@ final class LocalDocuments {
         }
         return added;
     }
+    /** Zero = missing transcript; one = searchable; two = graph projection complete. */
+    int meetingSourceStatus(String meetingId,String value)throws Exception{synchronized(LocalDocuments.class){
+        if(value.trim().isEmpty())return 0;int status=2;
+        try(SQLiteDatabase db=database()){
+            for(int at=0,part=1;at<value.length();part++){int end=Math.min(at+Math.min(MAX_TEXT,400000),value.length());if(end<value.length()&&Character.isHighSurrogate(value.charAt(end-1)))end--;String id=UUID.nameUUIDFromBytes(("nemo-meeting:"+meetingId+":transcript:"+part).getBytes(StandardCharsets.UTF_8)).toString();
+                try(Cursor c=db.rawQuery("SELECT EXISTS(SELECT 1 FROM docs WHERE id=?),EXISTS(SELECT 1 FROM graph_v2_scanned WHERE doc=?)",new String[]{id,id})){if(!c.moveToFirst()||c.getInt(0)==0)return 0;if(c.getInt(1)==0)status=1;}at=end;}
+        }return status;
+    }}
     private static String clean(String s){return s.replaceAll("\\s+"," ").trim();}
     private static void chunk(JSONArray out,String text,String location)throws JSONException{
         String value=clean(text);int start=0,part=1;
