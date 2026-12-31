@@ -1947,19 +1947,63 @@ public final class MainActivity extends Activity {
     private void beginCuration(String task){curationStarted=SystemClock.elapsedRealtime();curationLastOutput=0;curationOutput=0;curationDone=0;curationTotal=0;curationStage="Opening source";curationTask=task;}
     private void curationPhase(String stage){curationStage=stage;curationOutput=0;curationLastOutput=0;log("Curation phase · "+stage+" · elapsedMs="+(SystemClock.elapsedRealtime()-curationStarted)+" · savedChars="+curationDone+"/"+curationTotal);}
     private void finishCuration(){curationTask="";}
+    private TextView activityMetric(LinearLayout row,String label,int color){
+        LinearLayout tile=new LinearLayout(this);tile.setOrientation(1);tile.setPadding(dp(10),dp(10),dp(10),dp(10));tile.setBackground(shape(0xff172235,14,0xff293950));
+        LinearLayout.LayoutParams cell=new LinearLayout.LayoutParams(0,-2,1);if(row.getChildCount()>0)cell.leftMargin=dp(8);row.addView(tile,cell);
+        TextView value=text("—",21,color);value.setTypeface(null,Typeface.BOLD);value.setMaxLines(1);tile.addView(value);
+        TextView caption=text(label,11,MUTED);caption.setMaxLines(2);tile.addView(caption);return value;
+    }
+    private void activityGap(LinearLayout parent,int height){parent.addView(new View(this),new LinearLayout.LayoutParams(-1,dp(height)));}
     private void showCurationProgress(){
-        LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(20),dp(10),dp(20),dp(10));TextView detail=text("",15,TEXT);form.addView(detail);
-        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(100);form.addView(bar,new LinearLayout.LayoutParams(-1,dp(8)));
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Local curation progress").setView(form).setNegativeButton("Close",null).setPositiveButton("Meetings",(d,w)->showSavedMeetings()).create();dialog.show();
-        Runnable refresh=new Runnable(){public void run(){if(closed||!dialog.isShowing())return;String task=curationTask;long now=SystemClock.elapsedRealtime();int total=curationTotal,done=curationDone;int meetings=getSharedPreferences("meeting-curation",MODE_PRIVATE).getAll().size(),chatsQueued=getSharedPreferences("chat-curation",MODE_PRIVATE).getAll().size(),web=getSharedPreferences("web-curation",MODE_PRIVATE).getAll().size();
-            StringBuilder d=new StringBuilder();if(task.isEmpty()){d.append(meetings+chatsQueued+web==0?"No curation queued":"Waiting for local model or retry");bar.setVisibility(View.GONE);}else{
-                d.append(task).append("\n").append(curationStage).append("\nElapsed: ").append(duration(now-curationStarted));bar.setVisibility(View.VISIBLE);bar.setIndeterminate(total<=0);
-                if(total>0){int pct=(int)Math.min(100,100L*done/total);bar.setProgress(pct);d.append("\nTranscript summarized and saved: ").append(pct).append("% (").append(done).append(" / ").append(total).append(" characters)");}
-                if(curationOutput>0)d.append("\nCurrent generation: ").append(curationOutput).append(" characters");if(curationLastOutput>0)d.append(" · last output ").append((now-curationLastOutput)/1000).append("s ago");
-            }
-            if(!knowledgeStage.isEmpty())d.append("\n\n").append(knowledgeStage);d.append("\n\nQueued (including active): ").append(meetings).append(" meetings · ").append(chatsQueued).append(" chats · ").append(web).append(" webpages");
-            int deferredChats=0;for(Object due:getSharedPreferences("chat-curation",MODE_PRIVATE).getAll().values())if(due instanceof Long&&(Long)due==Long.MAX_VALUE)deferredChats++;if(deferredChats>0)d.append("\n").append(deferredChats).append(" chat(s) deferred · retry via Cumulative intelligence → Queue existing chats.");if(demoCleanupRunning)d.append("\nRemoving duplicate demos…");else if(pendingDemoCleanup!=null)d.append("\nDuplicate cleanup queued");int errors=getSharedPreferences("meeting-curation-errors",MODE_PRIVATE).getAll().size();if(errors>0)d.append("\n").append(errors).append(" meeting(s) deferred; open Meetings for details.");detail.setText(d);ui.postDelayed(this,750);
-        }};refresh.run();
+        final int cyan=0xff65e6cf,green=0xff8de6ad,amber=0xffffce78,violet=0xffc1a8ff,coral=0xffffa4a4;
+        Dialog dialog=new Dialog(this);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout shell=new LinearLayout(this);shell.setOrientation(1);shell.setPadding(dp(18),dp(18),dp(18),dp(14));shell.setBackground(shape(0xff101a29,24,0xff30445e));
+        TextView title=text("Knowledge activity",24,TEXT);title.setTypeface(null,Typeface.BOLD);shell.addView(title);
+        shell.addView(text("Private · on-device processing",12,MUTED));activityGap(shell,16);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);LinearLayout body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
+        shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout current=new LinearLayout(this);current.setOrientation(1);current.setPadding(dp(14),dp(14),dp(14),dp(14));current.setBackground(shape(0xff19263b,18,0xff30445e));body.addView(current);
+        TextView badge=text("Running",12,cyan);badge.setTypeface(null,Typeface.BOLD);badge.setPadding(dp(10),dp(5),dp(10),dp(5));LinearLayout.LayoutParams tag=new LinearLayout.LayoutParams(-2,-2);current.addView(badge,tag);activityGap(current,12);
+        TextView taskView=text("",18,TEXT);taskView.setTypeface(null,Typeface.BOLD);current.addView(taskView);activityGap(current,4);
+        TextView stageView=text("",13,MUTED);current.addView(stageView);activityGap(current,12);
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(100);bar.setProgressTintList(ColorStateList.valueOf(cyan));bar.setIndeterminateTintList(ColorStateList.valueOf(cyan));bar.setProgressBackgroundTintList(ColorStateList.valueOf(0xff33445b));current.addView(bar,new LinearLayout.LayoutParams(-1,dp(10)));
+        TextView coverage=text("",12,cyan);current.addView(coverage);activityGap(body,12);
+        LinearLayout metrics=new LinearLayout(this);metrics.setOrientation(0);body.addView(metrics);
+        TextView elapsed=activityMetric(metrics,"Elapsed",cyan),generated=activityMetric(metrics,"Output chars",violet),last=activityMetric(metrics,"Last output",green);activityGap(body,18);
+        TextView queueHeading=text("Work queue",16,TEXT);queueHeading.setTypeface(null,Typeface.BOLD);body.addView(queueHeading);body.addView(text("Includes active and deferred work",11,MUTED));activityGap(body,8);
+        LinearLayout counts=new LinearLayout(this);counts.setOrientation(0);body.addView(counts);
+        TextView meetingCount=activityMetric(counts,"Meetings",cyan),chatCount=activityMetric(counts,"Chats",violet),webCount=activityMetric(counts,"Webpages",amber);
+        TextView extra=text("",13,violet);extra.setPadding(dp(12),dp(12),dp(12),dp(12));extra.setBackground(shape(0xff20213b,14,0xff514474));LinearLayout.LayoutParams extraLp=new LinearLayout.LayoutParams(-1,-2);extraLp.topMargin=dp(12);body.addView(extra,extraLp);
+        TextView warnings=text("",13,coral);warnings.setPadding(dp(12),dp(12),dp(12),dp(12));warnings.setBackground(shape(0xff332333,14,0xff65404b));LinearLayout.LayoutParams warnLp=new LinearLayout.LayoutParams(-1,-2);warnLp.topMargin=dp(12);body.addView(warnings,warnLp);
+        activityGap(shell,14);LinearLayout actions=new LinearLayout(this);actions.setOrientation(0);shell.addView(actions);
+        Button meetingsButton=button("Meetings",0xff23334a,TEXT);Button closeButton=button("Done",cyan,0xff0c2027);
+        actions.addView(meetingsButton,new LinearLayout.LayoutParams(0,dp(48),1));LinearLayout.LayoutParams closeLp=new LinearLayout.LayoutParams(0,dp(48),1);closeLp.leftMargin=dp(10);actions.addView(closeButton,closeLp);
+        closeButton.setOnClickListener(v->dialog.dismiss());meetingsButton.setOnClickListener(v->{dialog.dismiss();showSavedMeetings();});
+        dialog.setContentView(shell);dialog.show();Window window=dialog.getWindow();if(window!=null){window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));android.util.DisplayMetrics dm=getResources().getDisplayMetrics();window.setLayout(Math.min(dm.widthPixels-dp(28),dp(560)),Math.min((int)(dm.heightPixels*.84f),dp(720)));}
+        Runnable refresh=new Runnable(){public void run(){
+            if(closed||!dialog.isShowing())return;
+            String task=curationTask,stage=curationStage,knowledge=knowledgeStage;long now=SystemClock.elapsedRealtime();int total=curationTotal,done=curationDone,output=curationOutput;long lastAt=curationLastOutput;
+            Map<String,?> queuedChats=getSharedPreferences("chat-curation",MODE_PRIVATE).getAll();
+            int meetings=getSharedPreferences("meeting-curation",MODE_PRIVATE).getAll().size(),chatsQueued=queuedChats.size(),web=getSharedPreferences("web-curation",MODE_PRIVATE).getAll().size(),deferredChats=0;
+            for(Object due:queuedChats.values())if(due instanceof Long&&(Long)due==Long.MAX_VALUE)deferredChats++;
+            int errors=getSharedPreferences("meeting-curation-errors",MODE_PRIVATE).getAll().size();
+            boolean active=!task.isEmpty(),otherActive=!knowledge.isEmpty()||deviceSelfTestRunning||demoCleanupRunning,queued=meetings+chatsQueued+web>0;
+            int tone=active||otherActive?cyan:queued?amber:errors+deferredChats>0?coral:green;
+            String statusLabel=active||otherActive?"●  Running":queued?"●  Waiting":errors+deferredChats>0?"●  Needs attention":"●  Idle";
+            badge.setText(statusLabel);badge.setTextColor(tone);badge.setBackground(shape(tone==cyan?0xff193d40:tone==amber?0xff443622:tone==coral?0xff492a37:0xff203d35,12,tone));
+            Matcher turn=Pattern.compile("^Conversation · turn ([0-9]+) of ([0-9]+)$").matcher(task);boolean chatTurn=active&&turn.matches();
+            taskView.setText(active?(chatTurn?"Conversation":task):deviceSelfTestRunning?"Device self-tests":!knowledge.isEmpty()?"Knowledge indexing":demoCleanupRunning?"Demo cleanup":queued?"Waiting for the local model":"No active curation");
+            stageView.setText(active?stage:deviceSelfTestRunning?"Checking isolated fictional data":!knowledge.isEmpty()?knowledge:demoCleanupRunning?"Removing duplicate fictional meetings":queued?"Queued work resumes when the model is available or a retry is due.":"Your background queue is idle.");
+            bar.setVisibility(active||otherActive?View.VISIBLE:View.GONE);bar.setIndeterminate(!active||(total<=0&&!chatTurn));
+            if(active&&total>0){int pct=(int)Math.max(0,Math.min(100,100L*done/total));bar.setProgress(pct);coverage.setText(pct+"% saved · "+done+" / "+total+" source characters");coverage.setVisibility(View.VISIBLE);}else if(chatTurn){int position=Integer.parseInt(turn.group(1)),turns=Integer.parseInt(turn.group(2));bar.setProgress((int)Math.min(100,100L*position/Math.max(1,turns)));coverage.setText("Turn "+position+" of "+turns+" · current position");coverage.setVisibility(View.VISIBLE);}else {coverage.setVisibility(View.GONE);}
+            elapsed.setText(active?duration(Math.max(0,now-curationStarted)):"—");
+            generated.setText(active?String.format(Locale.ROOT,"%,d",output):"—");
+            long quiet=lastAt>0?Math.max(0,(now-lastAt)/1000):0;last.setText(active&&lastAt>0?quiet+"s":"—");last.setTextColor(active&&lastAt>0&&quiet>=45?amber:green);
+            meetingCount.setText(Integer.toString(meetings));chatCount.setText(Integer.toString(chatsQueued));webCount.setText(Integer.toString(web));
+            String extraText=(active&&!knowledge.isEmpty()?"Indexing · "+knowledge:"")+(pendingDemoCleanup!=null&&!demoCleanupRunning?(active&&!knowledge.isEmpty()?"\n":"")+"Duplicate demo cleanup queued":"");extra.setText(extraText);extra.setVisibility(extraText.isEmpty()?View.GONE:View.VISIBLE);
+            StringBuilder warning=new StringBuilder();if(deferredChats>0)warning.append(deferredChats).append(" chat(s) deferred · retry from Cumulative intelligence → Queue existing chats.");if(errors>0){if(warning.length()>0)warning.append("\n");warning.append(errors).append(" meeting(s) deferred · open Meetings for details.");}warnings.setText(warning);warnings.setVisibility(warning.length()==0?View.GONE:View.VISIBLE);
+            ui.postDelayed(this,750);
+        }};dialog.setOnDismissListener(d->ui.removeCallbacks(refresh));refresh.run();
     }
     private void curateNextMeeting(){curateNextMeeting(null);}
     private void curateNextMeeting(String preferredId){
