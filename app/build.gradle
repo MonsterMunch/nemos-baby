@@ -1,5 +1,5 @@
 plugins { id 'com.android.application' }
-def nemoVersion = '0.5.14'
+def nemoVersion = '0.5.15'
 def nemoBuild = System.getenv('GITHUB_RUN_NUMBER') ?: 'local'
 android {
     namespace 'ie.dory.pocket'
@@ -9,7 +9,7 @@ android {
         minSdk 31
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         targetSdk 35
-        versionCode 39
+        versionCode 40
         versionName nemoVersion
         resValue 'string', 'app_release_label', "Nemo’s Baby v${nemoVersion}"
         resValue 'string', 'app_build_number', nemoBuild
