@@ -73,7 +73,7 @@ jobs:
             if [ ! -s app/src/main/jniLibs/arm64-v8a/libnemo_asr.so ]; then bash scripts/build-tinyasr.sh; fi
           fi
       - name: Check Markdown parser regressions and assemble APK
-        run: gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" testReleaseUnitTest assembleRelease
+        run: gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" testReleaseUnitTest assembleRelease assembleDebugAndroidTest
       - name: Sign release with persistent private key
         env:
           NEMO_SIGNING_BUNDLE: ${{ secrets.NEMO_SIGNING_BUNDLE }}

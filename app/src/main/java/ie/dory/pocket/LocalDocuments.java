@@ -85,7 +85,11 @@ final class LocalDocuments {
         }
         SQLiteDatabase db=SQLiteDatabase.openOrCreateDatabase(path,null);
         try{
-            db.execSQL("PRAGMA secure_delete=ON");
+            // This PRAGMA returns a result row. execSQL is for statements without
+            // result sets and can throw on Android before the schema is opened.
+            try(Cursor c=db.rawQuery("PRAGMA secure_delete=ON",null)){
+                if(!c.moveToFirst()||c.getInt(0)!=1)throw new IOException("Secure index deletion unavailable");
+            }
             db.execSQL("CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY,chars INTEGER NOT NULL,parts INTEGER NOT NULL)");
             db.execSQL("CREATE TABLE IF NOT EXISTS chunks(doc TEXT NOT NULL,part INTEGER NOT NULL,len INTEGER NOT NULL,PRIMARY KEY(doc,part))");
             db.execSQL("CREATE TABLE IF NOT EXISTS postings(term TEXT NOT NULL,doc TEXT NOT NULL,part INTEGER NOT NULL,tf INTEGER NOT NULL,PRIMARY KEY(term,doc,part))");
@@ -99,6 +103,11 @@ final class LocalDocuments {
     }
     private void reconcile(SQLiteDatabase db)throws Exception{
         Set<String> files=ids(),known=new HashSet<>();
+        // Key deletion is authoritative. A failed/interrupted file cleanup
+        // must not leave an undecryptable document advertised by the index.
+        for(Iterator<String> it=files.iterator();it.hasNext();){
+            String id=it.next();if(!keys.containsAlias(PREFIX+id)){file(id).delete();it.remove();}
+        }
         try(Cursor c=db.rawQuery("SELECT id FROM docs",null)){while(c.moveToNext())known.add(c.getString(0));}
         for(String id:known)if(!files.contains(id)){db.beginTransaction();try{removeIndex(db,id);db.setTransactionSuccessful();}finally{db.endTransaction();}}
         for(String id:files)if(!known.contains(id)){JSONObject doc=read(id);if(doc!=null)indexDocument(db,doc);}ArrayList<String> missing=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT id FROM docs WHERE id NOT IN (SELECT doc FROM fingerprints)",null)){while(c.moveToNext())missing.add(c.getString(0));}for(String id:missing){JSONObject doc=read(id);if(doc!=null)db.execSQL("INSERT OR REPLACE INTO fingerprints(fingerprint,doc) VALUES(?,?)",new Object[]{fingerprint(termMac(),doc.getJSONArray("chunks")),id});}
@@ -178,7 +187,10 @@ final class LocalDocuments {
         return count;
     }
     void delete(String id)throws Exception{
-        keys.deleteEntry(PREFIX+valid(id));file(id).delete();
+        String alias=PREFIX+valid(id);
+        keys.deleteEntry(alias);
+        if(keys.containsAlias(alias))throw new IOException("Document key deletion not verified");
+        file(id).delete();
         try(SQLiteDatabase db=database()){db.beginTransaction();try{removeIndex(db,id);db.setTransactionSuccessful();}finally{db.endTransaction();}}
     }
     void clear()throws Exception{

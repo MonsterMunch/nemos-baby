@@ -67,7 +67,7 @@ final class ChatVault {
     boolean migrated(){return prefs.getBoolean("migrated",false);}
     private void migrate()throws Exception {
         if(migrated())return;
-        if(meetings){prefs.edit().putBoolean("migrated",true).commit();return;}
+        if(meetings){if(!prefs.edit().putBoolean("migrated",true).commit())throw new IOException("Could not initialize meeting vault");return;}
         AtomicFile legacy=new AtomicFile(new File(root,"chats.json"));JSONObject data=null;
         try{data=new JSONObject(new String(legacy.readFully(),StandardCharsets.UTF_8));}catch(FileNotFoundException ignored){}
         if(data!=null){
@@ -104,7 +104,13 @@ final class ChatVault {
     }
     boolean delete(String id)throws Exception {
         if(!migrated())throw new IOException("Legacy migration unfinished");
-        keys.deleteEntry(PREFIX+validId(id));file(id).delete(); // Key first; any stranded ciphertext is unreadable to the app.
+        String alias=PREFIX+validId(id);
+        // Clear the active reference before destroying its key, so retrying
+        // after a failed preferences write cannot re-create a deleted chat.
+        if(id.equals(active())&&!prefs.edit().remove("active").commit())throw new IOException("Could not clear active chat");
+        keys.deleteEntry(alias);
+        if(keys.containsAlias(alias))throw new IOException("Vault key deletion not verified");
+        file(id).delete(); // Key first; any stranded ciphertext is unreadable to the app.
         cleanLegacy(false);return !legacyCopiesRemain();
     }
     boolean deleteAll()throws Exception {

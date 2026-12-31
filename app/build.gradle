@@ -1,5 +1,5 @@
 plugins { id 'com.android.application' }
-def nemoVersion = '0.5.12'
+def nemoVersion = '0.5.13'
 def nemoBuild = System.getenv('GITHUB_RUN_NUMBER') ?: 'local'
 android {
     namespace 'ie.dory.pocket'
@@ -7,8 +7,9 @@ android {
     defaultConfig {
         applicationId 'ie.dory.pocket'
         minSdk 31
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         targetSdk 35
-        versionCode 37
+        versionCode 38
         versionName nemoVersion
         resValue 'string', 'app_release_label', "Nemo’s Baby v${nemoVersion}"
         resValue 'string', 'app_build_number', nemoBuild
@@ -28,6 +29,8 @@ dependencies {
     implementation 'io.noties.markwon:ext-tables:4.6.2'
     implementation 'io.noties.markwon:ext-strikethrough:4.6.2'
     implementation 'io.noties.markwon:ext-tasklist:4.6.2'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'com.atlassian.commonmark:commonmark:0.13.0'
     testImplementation 'com.atlassian.commonmark:commonmark-ext-gfm-tables:0.13.0'
