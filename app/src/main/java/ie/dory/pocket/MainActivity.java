@@ -86,6 +86,8 @@ public final class MainActivity extends Activity {
     private boolean imageImporting,ocrRunning;private int screenshotEpoch;
     private volatile long engineStartedAt;private volatile long engineSession;private volatile String curationTask="",curationStage="";private volatile long curationStarted,curationLastOutput;private volatile int curationDone,curationTotal,curationOutput;
     private final ExecutorService knowledgeReader=Executors.newSingleThreadExecutor();
+    private final ExecutorService diagnosticWriter=Executors.newSingleThreadExecutor();
+    private static final int PICK_CURATION_REPORT=310;private long diagnosticSyncAt;private boolean diagnosticSyncRunning;private String diagnosticLastReport="";
     private final ExecutorService imageWorker=Executors.newSingleThreadExecutor();private static final int PICK_CHAT_SCREENSHOT=303;
     private Button start,reset,resumeModel,downloadOptions;
     private volatile boolean watchingDownload;
@@ -117,6 +119,7 @@ public final class MainActivity extends Activity {
         if(closed)return;
         if(meetingChip!=null){if(observedMeeting&&!MeetingService.active&&foreground)Toast.makeText(MainActivity.this,MeetingService.status,Toast.LENGTH_LONG).show();observedMeeting=MeetingService.active;meetingChip.setVisibility(View.VISIBLE);int queued=getSharedPreferences("meeting-curation",MODE_PRIVATE).getAll().size();meetingChip.setText(MeetingService.active?"● "+(MeetingService.finishing?"Finishing…":"Recording · tap to stop"):curatingMeeting?"AI notes · curating…":queued>0?"Notes queued · hold mic":TinyAsr.available()&&!TinyAsr.packsReady(MainActivity.this)?TinyAsr.packStatus():"Hold mic · Record + AI notes");if(!listening&&mic!=null){String desired=MeetingService.active?"stop":"mic";if(!desired.equals(mic.icon))mic.change(desired,MeetingService.active?"Finish meeting":"Dictate offline");}}
         if(foreground&&pendingDemoCleanup!=null)runPendingDemoCleanup();
+        if(foreground&&SystemClock.elapsedRealtime()>=diagnosticSyncAt){diagnosticSyncAt=SystemClock.elapsedRealtime()+120000;syncCurationReport(false);}
         if(foreground&&pendingOfflineTest&&ready&&!busy&&!libraryBusy)runOfflineSelfTest();
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextMeetingCuration){nextMeetingCuration=SystemClock.elapsedRealtime()+3000;if(!meetingQueueRecovered)recoverMeetingQueue();else {curateNextMeeting();}}
         if(foreground&&ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextChatCuration){nextChatCuration=SystemClock.elapsedRealtime()+15000;curateNextChat();}
@@ -255,7 +258,7 @@ public final class MainActivity extends Activity {
         start.setOnClickListener(v->{autoResumeAttempts=0;autoResumeAt=0;boot();});reset.setOnClickListener(v->{if(!busy)newChat();});
         send.setOnClickListener(v->{if(generating)cancelGeneration("Stopped");else ask();});mic.setOnClickListener(v->dictate());mic.setOnLongClickListener(v->{if(MeetingService.active)stopMeeting();else startMeeting();return true;});mic.setContentDescription("Tap to dictate; hold to record and curate a meeting");
         share.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Nemo's Baby — offline Android AI\nhttps://github.com/MonsterMunch/nemos-baby/releases");startActivity(Intent.createChooser(i,"Share Nemo's Baby"));});
-        loadChats();if(state==null)receiveSharedContent(getIntent());input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;}public void afterTextChanged(Editable e){}});controls();ui.post(ticker);if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
+        loadChats();logCurationSnapshot();if(state==null)receiveSharedContent(getIntent());input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;}public void afterTextChanged(Editable e){}});controls();ui.post(ticker);if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
     }
     private void buildScreenshotStrip(LinearLayout root){
         screenshotStrip=new LinearLayout(this);screenshotStrip.setGravity(Gravity.CENTER_VERTICAL);screenshotStrip.setPadding(dp(6),dp(5),dp(6),dp(5));screenshotStrip.setBackground(shape(PANEL,18,EDGE));
@@ -384,7 +387,76 @@ public final class MainActivity extends Activity {
         File f=new File(getFilesDir(),name);if(!f.isFile())return "";
         try(RandomAccessFile r=new RandomAccessFile(f,"r")){int n=(int)Math.min(r.length(),limit);byte[] b=new byte[n];r.seek(r.length()-n);r.readFully(b);return new String(b,java.nio.charset.StandardCharsets.UTF_8);}catch(IOException e){return e.toString();}
     }
+    // Only operational metadata; never titles, queries, transcript text, prompts, or native logs.
+    private String curationSnapshot(){
+        SharedPreferences q=getSharedPreferences("chat-curation",MODE_PRIVATE),cursor=getSharedPreferences("chat-curated",MODE_PRIVATE),attempts=getSharedPreferences("chat-curation-attempts",MODE_PRIVATE);
+        StringBuilder b=new StringBuilder();int total=0,pending=0;long now=System.currentTimeMillis();
+        b.append("Curation snapshot · version=").append(getString(R.string.app_build_number)).append(" code=").append(installedCode()).append(" chats=").append(chats.length()).append(" queued=").append(q.getAll().size()).append(" checkpoints=").append(cursor.getAll().size()).append(" meetings=").append(getSharedPreferences("meeting-curation",MODE_PRIVATE).getAll().size()).append(" web=").append(getSharedPreferences("web-curation",MODE_PRIVATE).getAll().size()).append("\n");
+        for(int i=0;i<chats.length();i++){
+            JSONObject chat=chats.optJSONObject(i);if(chat==null)continue;String id=chat.optString("id");JSONArray rows=chat.optJSONArray("messages");if(id.isEmpty()||rows==null)continue;
+            int offset=cursor.getInt(id,0),complete=0,remaining=0;for(int j=0;j<rows.length();j++){JSONObject row=rows.optJSONObject(j);if(row!=null&&"assistant".equals(row.optString("role"))&&row.optBoolean("complete")){complete++;if(j>=offset)remaining++;}}
+            total+=complete;pending+=remaining;long due=q.getLong(id,Long.MIN_VALUE);String status=id.equals(curatingChatId)?"running":due==Long.MAX_VALUE?"deferred":due==Long.MIN_VALUE?"not-queued":due<=now?"due":"waiting";
+            if(i<200)b.append("Curation chat · id=").append(UUID.nameUUIDFromBytes(id.getBytes(java.nio.charset.StandardCharsets.UTF_8))).append(" rows=").append(rows.length()).append(" cursor=").append(offset).append(" complete=").append(complete).append(" remaining=").append(remaining).append(" attempts=").append(attempts.getInt(id,0)).append(" state=").append(status).append("\n");
+        }
+        b.append("Curation totals · completedTurns=").append(total).append(" remainingTurns=").append(pending).append("\n");return b.toString();
+    }
+    private void logCurationSnapshot(){for(String line:curationSnapshot().split("\\n"))if(!line.isEmpty())log(line);}
+    private String curationDiagnosticReport(){return curationDiagnosticReport(curationSnapshot());}
+    private String curationDiagnosticReport(String snapshot){
+        StringBuilder report=new StringBuilder("Nemo's Baby · curation diagnostics (no source content)\n").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append(" · Android ").append(Build.VERSION.RELEASE).append("\n").append(snapshot).append("\nRecent operational events:\n");
+        // Strict event patterns prevent arbitrary source text or native output from entering this report.
+        Pattern event=Pattern.compile("^(?:App start · Version [0-9]+ · Android [0-9.]+ · [A-Za-z0-9 _.-]+|Curation snapshot · version=[0-9]+ code=[0-9]+ chats=[0-9]+ queued=[0-9]+ checkpoints=[0-9]+ meetings=[0-9]+ web=[0-9]+|Curation chat · id=[0-9a-f-]{36} rows=[0-9]+ cursor=[0-9]+ complete=[0-9]+ remaining=[0-9]+ attempts=[0-9]+ state=(?:running|deferred|not-queued|due|waiting)|Curation totals · completedTurns=[0-9]+ remainingTurns=[0-9]+|Chat (?:curation (?:start|complete) · id=[0-9a-f-]{36}|turn start · id=[0-9a-f-]{36} · row=[0-9]+ · turn=[0-9]+/[0-9]+ · priorFailures=[0-9]+|turn checkpoint · id=[0-9a-f-]{36} · nextRow=[0-9]+|turn notes already indexed · id=[0-9a-f-]{36} · row=[0-9]+|curation deferred · [A-Za-z][A-Za-z0-9]*|curation deferred · id=[0-9a-f-]{36} · row=-?[0-9]+ · attempt=[0-9]+/3 · [A-Za-z][A-Za-z0-9]* · (?:manual retry|retry in 120s))|Duplicate demo cleanup · removed=[0-9]+)$");
+        Pattern logLine=Pattern.compile("^([0-9-]{10} [0-9:.]{12}) (.*)$");Pattern ids=Pattern.compile("id=([0-9a-f-]{36})");ArrayDeque<String> accepted=new ArrayDeque<>();
+        for(String line:(tail("diagnostics.previous.log",240000)+"\n"+tail("diagnostics.log",400000)).split("\\r?\\n")){
+            Matcher m=logLine.matcher(line);if(!m.matches())continue;String value=m.group(2);if(!event.matcher(value).matches())continue;
+            if(value.startsWith("Chat ")){Matcher id=ids.matcher(value);if(id.find())value=value.substring(0,id.start(1))+UUID.nameUUIDFromBytes(id.group(1).getBytes(java.nio.charset.StandardCharsets.UTF_8))+value.substring(id.end(1));}
+            accepted.addLast(m.group(1)+" "+value);while(accepted.size()>180)accepted.removeFirst();
+        }
+        for(String line:accepted)report.append(line).append("\n");return report.toString();
+    }
     private void showLogs(){
+        String report=curationDiagnosticReport();LinearLayout layout=new LinearLayout(this);layout.setOrientation(1);layout.setPadding(dp(12),dp(8),dp(12),dp(8));
+        Button sync=button(getPreferences(MODE_PRIVATE).getString("curation_report_uri","").isEmpty()?"Link private diagnostics file":"Manage automatic diagnostics",PANEL,ACCENT);layout.addView(sync,new LinearLayout.LayoutParams(-1,dp(44)));
+        Button raw=button("Raw logs · may contain private content",PANEL,MUTED);layout.addView(raw,new LinearLayout.LayoutParams(-1,dp(44)));
+        TextView t=text(report,12,TEXT);t.setTypeface(Typeface.MONOSPACE);t.setTextIsSelectable(true);ScrollView scroll=new ScrollView(this);scroll.addView(t);layout.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Curation diagnostics").setView(layout).setNegativeButton("Close",null).setNeutralButton("Copy",(d,w)->copyFeedback(report)).setPositiveButton("Share",(d,w)->shareFeedback(report,null)).create();
+        sync.setOnClickListener(v->{dialog.dismiss();manageCurationReport();});raw.setOnClickListener(v->{dialog.dismiss();showRawLogs();});dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().setLayout(-1,(int)(getResources().getDisplayMetrics().heightPixels*.82f));
+    }
+    private void manageCurationReport(){
+        String uri=getPreferences(MODE_PRIVATE).getString("curation_report_uri","");
+        if(uri.isEmpty()){
+            new AlertDialog.Builder(this).setTitle("Link private diagnostic file").setMessage("Choose a private Google Drive folder in Android's document picker. Nemo will refresh one text file at app startup and every two minutes while open, when its diagnostic state changes. The report contains only anonymised chat IDs, counts, checkpoints, retries and operational events. No chat text, meeting text, model output or raw native logs. Google Drive may sync this file outside the phone. You can disconnect at any time.").setNegativeButton("Cancel",null).setPositiveButton("Choose file",(d,w)->{
+                try{Intent pick=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION).putExtra(Intent.EXTRA_TITLE,"Nemos Baby - curation diagnostics.txt");startActivityForResult(pick,PICK_CURATION_REPORT);}catch(Exception e){Toast.makeText(this,"Document picker unavailable",Toast.LENGTH_LONG).show();}
+            }).show();return;
+        }
+        new AlertDialog.Builder(this).setTitle("Automatic diagnostics").setMessage("Linked diagnostic file · updates while Nemo is open.\n"+getPreferences(MODE_PRIVATE).getString("curation_report_status","Waiting for first write")).setNegativeButton("Close",null).setNeutralButton("Disconnect",(d,w)->{
+            getPreferences(MODE_PRIVATE).edit().remove("curation_report_uri").remove("curation_report_status").apply();diagnosticLastReport="";
+            try{getContentResolver().releasePersistableUriPermission(android.net.Uri.parse(uri),Intent.FLAG_GRANT_WRITE_URI_PERMISSION);}catch(Exception ignored){}
+            Toast.makeText(this,"Automatic diagnostics off · existing file retained",Toast.LENGTH_LONG).show();
+        }).setPositiveButton("Refresh now",(d,w)->syncCurationReport(true)).show();
+    }
+    private void finishCurationReportPicker(int result,Intent data){
+        if(result!=RESULT_OK||data==null||data.getData()==null)return;android.net.Uri uri=data.getData();
+        try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_WRITE_URI_PERMISSION);getPreferences(MODE_PRIVATE).edit().putString("curation_report_uri",uri.toString()).putString("curation_report_status","Waiting for first write").apply();diagnosticLastReport="";syncCurationReport(true);}
+        catch(Exception e){Toast.makeText(this,"This provider did not grant persistent write access; choose a different folder",Toast.LENGTH_LONG).show();}
+    }
+    private void syncCurationReport(boolean manual){
+        String uri=getPreferences(MODE_PRIVATE).getString("curation_report_uri","");if(closed||uri.isEmpty()||diagnosticSyncRunning)return;
+        diagnosticSyncRunning=true;String snapshot=curationSnapshot();String previous=diagnosticLastReport;
+        diagnosticWriter.execute(()->{String report=null,status=null;boolean success=false;try{
+            report=curationDiagnosticReport(snapshot);
+            if(!manual&&report.equals(previous))return;
+            if(!uri.equals(getPreferences(MODE_PRIVATE).getString("curation_report_uri","")))return;
+            try(OutputStream out=getContentResolver().openOutputStream(android.net.Uri.parse(uri),"wt")){if(out==null)throw new IOException("Report destination unavailable");out.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));}
+            success=true;status="Last write: "+now();log("Curation diagnostic file written");
+        }catch(Exception e){status="Write failed · "+e.getClass().getSimpleName();log("Curation diagnostic write failed · "+e.getClass().getSimpleName());}finally{
+            final String result=report,message=status;final boolean ok=success;runOnUiThread(()->{diagnosticSyncRunning=false;if(closed||!uri.equals(getPreferences(MODE_PRIVATE).getString("curation_report_uri","")))return;
+                if(message!=null)getPreferences(MODE_PRIVATE).edit().putString("curation_report_status",message).apply();if(ok)diagnosticLastReport=result;
+                if(manual&&message!=null)Toast.makeText(this,message,Toast.LENGTH_LONG).show();
+            });
+        }});
+    }
+    private void showRawLogs(){
         String report="Nemo's Baby "+versionDisplay()+" · diagnostics\nApp log: 512 KiB x 2 · native log: 1 MiB x 2\n"+tail("diagnostics.previous.log",20000)+tail("diagnostics.log",70000)+"\n--- previous engine ---\n"+tail("engine.previous.log",12000)+"\n--- current engine ---\n"+tail("engine.log",40000);
         TextView t=text(report,12,TEXT);t.setTypeface(Typeface.MONOSPACE);t.setTextIsSelectable(true);t.setPadding(dp(12),dp(12),dp(12),dp(12));ScrollView sc=new ScrollView(this);sc.addView(t);
         new AlertDialog.Builder(this).setTitle("Local diagnostics").setView(sc).setNegativeButton("Close",null).setNeutralButton("Copy",(d,w)->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo diagnostics",report))).setPositiveButton("Share",(d,w)->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,report);startActivity(Intent.createChooser(i,"Share diagnostics (native logs may include chat data)"));}).show();
@@ -459,7 +531,7 @@ public final class MainActivity extends Activity {
         dialog.setOnDismissListener(d->{screenshotChoice=null;feedbackScreenshot=null;});dialog.show();
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
-        super.onActivityResult(requestCode,resultCode,data);if(requestCode==PICK_SCHEDULED_BACKUP){finishScheduledBackup(resultCode,data);return;}if(requestCode==PICK_MEETING_EXPORT){finishMeetingExport(resultCode,data);return;}if(requestCode==PICK_WATCHED_FOLDER){if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null){try{android.net.Uri uri=data.getData();getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);String previousFolder=getPreferences(MODE_PRIVATE).getString("watched_folder","");if(!previousFolder.isEmpty()&&!previousFolder.equals(uri.toString()))try{getContentResolver().releasePersistableUriPermission(android.net.Uri.parse(previousFolder),Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}getPreferences(MODE_PRIVATE).edit().putString("watched_folder",uri.toString()).apply();syncWatchedFolder(true);}catch(Exception e){Toast.makeText(this,"Folder permission unavailable",Toast.LENGTH_LONG).show();}}return;}if(requestCode==PICK_BACKUP_IN||requestCode==PICK_BACKUP_OUT){finishBackupPicker(requestCode,resultCode,data);return;}if(requestCode==PICK_LOCAL_DOCUMENT&&resultCode==RESULT_OK&&data!=null){importLocalDocuments(selectedUris(data));return;}if(requestCode==PICK_CHAT_SCREENSHOT&&resultCode==RESULT_OK&&data!=null){attachScreenshot(data.getData(),data);return;}if(requestCode==PICK_FEEDBACK_SCREENSHOT&&resultCode==RESULT_OK&&data!=null&&screenshotChoice!=null){feedbackScreenshot=data.getData();screenshotChoice.setText(feedbackScreenshot!=null?"Screenshot selected · tap to change":"Choose optional screenshot");}
+        super.onActivityResult(requestCode,resultCode,data);if(requestCode==PICK_CURATION_REPORT){finishCurationReportPicker(resultCode,data);return;}if(requestCode==PICK_SCHEDULED_BACKUP){finishScheduledBackup(resultCode,data);return;}if(requestCode==PICK_MEETING_EXPORT){finishMeetingExport(resultCode,data);return;}if(requestCode==PICK_WATCHED_FOLDER){if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null){try{android.net.Uri uri=data.getData();getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);String previousFolder=getPreferences(MODE_PRIVATE).getString("watched_folder","");if(!previousFolder.isEmpty()&&!previousFolder.equals(uri.toString()))try{getContentResolver().releasePersistableUriPermission(android.net.Uri.parse(previousFolder),Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}getPreferences(MODE_PRIVATE).edit().putString("watched_folder",uri.toString()).apply();syncWatchedFolder(true);}catch(Exception e){Toast.makeText(this,"Folder permission unavailable",Toast.LENGTH_LONG).show();}}return;}if(requestCode==PICK_BACKUP_IN||requestCode==PICK_BACKUP_OUT){finishBackupPicker(requestCode,resultCode,data);return;}if(requestCode==PICK_LOCAL_DOCUMENT&&resultCode==RESULT_OK&&data!=null){importLocalDocuments(selectedUris(data));return;}if(requestCode==PICK_CHAT_SCREENSHOT&&resultCode==RESULT_OK&&data!=null){attachScreenshot(data.getData(),data);return;}if(requestCode==PICK_FEEDBACK_SCREENSHOT&&resultCode==RESULT_OK&&data!=null&&screenshotChoice!=null){feedbackScreenshot=data.getData();screenshotChoice.setText(feedbackScreenshot!=null?"Screenshot selected · tap to change":"Choose optional screenshot");}
     }
     private long installedCode(){try{return getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode();}catch(Exception e){return 0;}}
     private String installedVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "unknown";}}
@@ -2135,5 +2207,5 @@ public final class MainActivity extends Activity {
     private void startGenerationProtection(){if(!foreground)return;try{startForegroundService(new Intent(this,GenerationService.class));log("Generation foreground service requested");}catch(Exception e){log("Foreground generation protection unavailable: "+e.getClass().getSimpleName());}}
     private void stopGenerationProtection(){try{stopService(new Intent(this,GenerationService.class));}catch(Exception ignored){}}
     private void stopEngine(){Process p=engine;if(p!=null)p.destroyForcibly();engine=null;ready=false;}
-    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();imageWorker.shutdownNow();knowledgeReader.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();imageWorker.shutdownNow();knowledgeReader.shutdownNow();diagnosticWriter.shutdownNow();super.onDestroy();}
 }

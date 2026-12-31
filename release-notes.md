@@ -1,4 +1,5 @@
 ## What's new
+- Logs now defaults to source-free curation diagnostics, with pseudonymous chat IDs, durable cursor counts, retries, and startup history. Optional one-time linking to a user-selected private document file (e.g. Google Drive) refreshes changed reports while the app is open. Disconnect at any time; raw logs remain separate.
 - Duplicate demo cleanup no longer waits for conversation inference; it runs independently and queues ahead of other work when a meeting or exclusive storage operation is active. Only identical built-in demo records are removed after confirmation.
 - Conversation curation displays the actual turn, retry number, and deferred chat count. It skips already indexed AI notes, avoids queueing fully curated chats, checkpoints each completed turn, and stops after three failures until explicitly retried. Diagnostic logs identify turn and checkpoint rather than logging source content.
 - Fixed the updater regression: the Android version code now uses the same increasing number as the displayed version. Version 61 can upgrade directly without uninstalling or losing local data. Release publication rejects mismatched version metadata.
