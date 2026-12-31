@@ -31,6 +31,8 @@ final class EntityCandidates {
     /** A spelling resemblance is only a question, never a merge. */
     static boolean resembles(String x,String y){
         x=normalize(x);y=normalize(y);if(x.equals(y))return true;
+        String a=Normalizer.normalize(x,Normalizer.Form.NFD).replaceAll("\\p{M}",""),b=Normalizer.normalize(y,Normalizer.Form.NFD).replaceAll("\\p{M}","");if(a.equals(b))return true;
+        if(x.length()>=6&&y.length()>=6&&(x.equals("c"+y)||y.equals("c"+x)))return true;
         if(Math.min(x.length(),y.length())<5||Math.abs(x.length()-y.length())>1)return false;
         int i=0,j=0,edits=0;while(i<x.length()&&j<y.length()){if(x.charAt(i)==y.charAt(j)){i++;j++;continue;}if(++edits>1)return false;if(x.length()>=y.length())i++;if(y.length()>=x.length())j++;}
         return edits+x.length()-i+y.length()-j<=1;

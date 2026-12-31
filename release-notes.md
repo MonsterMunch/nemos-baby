@@ -1,8 +1,8 @@
 ## What's new
-- Entity candidates preview: local lexical name discovery with exact source evidence and encrypted-source offsets. Groups are possible names, not canonical identities. Demo evidence is separate.
-- Live technology labels for actual BM25, local LLM, MiniLM embeddings, vector retrieval and rank fusion.
-- Meeting notes render Markdown and clearly distinguish partial saved coverage and AI-generated notes from raw ASR transcript.
+- Persistent local evidence graph with source-specific entity identifiers, bounded passage links, and review-driven canonical identities. Undo recomputes identity decisions; explicit different-person decisions take precedence.
+- GraphRAG traversal and reciprocal rank fusion alongside BM25 and optional MiniLM. Evidence links resolve to original encrypted excerpts. Use “demo” in search for fictional evidence.
+- Knowledge graph explorer with a visual neighbourhood, source links, encrypted alias correction, observed source timestamps and an optional weekly in-library review reminder. Candidate relationships and AI notes remain unverified.
+- Three linked fictional Project Lantern meetings demonstrate evolving claims, alias ambiguity and conflicting dates.
+- Smaller meeting sections on retry, saved transcript offsets, engine-session correlation, response phase and reasoning/event diagnostics, and a wall-clock inference watchdog.
 
-- Ambiguity review inbox: lexical spelling matches, encrypted source-specific same/different/not-sure decisions, reviewed history and undo. Questions accumulate in bounded idle-time batches without interruptions.
-
-Canonical identities, relationship extraction and GraphRAG traversal are still in development (review answers are stored but not yet used for graph retrieval). The reported device inference timeout remains under investigation.
+Device validation is pending. Relationship extraction remains conservative (source wording and co-mentions); temporal contradiction classification is not complete. The socket timeout is not confirmed resolved until the phone is retested.
