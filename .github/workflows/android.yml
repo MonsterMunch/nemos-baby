@@ -33,14 +33,14 @@ jobs:
       - name: Reuse unchanged native payload from verified release
         run: |
           set -euo pipefail
-          if [[ "$(git hash-object scripts/build-engine.sh)" != "f296f709f790942d9c56ff5f9e16732654db7803" || "$(git hash-object scripts/build-tinyasr.sh)" != "aec9a660dabfaf305938576e4dc87bafe2922e5b" || "$(git hash-object scripts/tinyasr-jni.c)" != "119009a83384ea1b06bc8898145efde8259b62b5" ]]; then
+          if [[ "$(git hash-object scripts/build-engine.sh)" != "f296f709f790942d9c56ff5f9e16732654db7803" || "$(git hash-object scripts/build-tinyasr.sh)" != "ddadcdf4610c55d458b9c88c8c3c0797aa6bfdcb" || "$(git hash-object scripts/tinyasr-jni.c)" != "119009a83384ea1b06bc8898145efde8259b62b5" ]]; then
             echo "Native inputs changed; rebuild required"
             exit 0
           fi
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          files=(lib/arm64-v8a/libdory.so lib/arm64-v8a/libnemo_asr.so assets/llama.cpp-LICENSE.txt assets/tinyasr/LICENSE.txt assets/tinyasr/NOTICE.txt assets/tinyasr/Silero-LICENSE.txt assets/tinyasr/en-es-it-pt.tzf.pack assets/tinyasr/silero_vad.onnx.pack)
+          files=(lib/arm64-v8a/libdory.so lib/arm64-v8a/libnemo_asr.so assets/llama.cpp-LICENSE.txt assets/tinyasr/LICENSE.txt assets/tinyasr/NOTICE.txt assets/tinyasr/Silero-LICENSE.txt)
           reuse() {
             curl -fL --retry 1 --connect-timeout 10 --max-time 90 -o "$work/previous.apk" https://github.com/MonsterMunch/nemos-baby/releases/download/android-build-32/nemos-baby.apk || return 1
             "$tools/apksigner" verify --print-certs "$work/previous.apk" > "$work/cert.txt" || return 1
@@ -50,8 +50,6 @@ jobs:
               unzip -p "$work/previous.apk" "$name" > "$work/$name" || return 1
               test -s "$work/$name" || return 1
             done
-            echo "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20  $work/assets/tinyasr/en-es-it-pt.tzf.pack" | sha256sum -c - || return 1
-            echo "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13  $work/assets/tinyasr/silero_vad.onnx.pack" | sha256sum -c - || return 1
           }
           if reuse; then
             mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/tinyasr
@@ -59,7 +57,7 @@ jobs:
             chmod 755 app/src/main/jniLibs/arm64-v8a/libdory.so
             cp "$work/assets/llama.cpp-LICENSE.txt" app/src/main/assets/
             cp "$work/assets/tinyasr/"* app/src/main/assets/tinyasr/
-            echo "Reused verified native engine, speech binaries and model assets"
+            echo "Reused verified native engine and speech binaries (weights are downloaded once by the app)"
           else
             echo "Verified reuse unavailable; rebuilding pinned native sources"
           fi
@@ -96,8 +94,7 @@ jobs:
           unzip -Z1 app-release.apk | grep -E '(^assets/tinyasr/|^lib/arm64-v8a/)'
           unzip -l app-release.apk | grep 'lib/arm64-v8a/libdory.so'
           unzip -l app-release.apk | grep 'lib/arm64-v8a/libnemo_asr.so'
-          unzip -l app-release.apk | grep 'assets/tinyasr/en-es-it-pt.tzf.pack'
-          unzip -l app-release.apk | grep 'assets/tinyasr/silero_vad.onnx.pack'
+          if unzip -Z1 app-release.apk | grep -E '^assets/tinyasr/.*\.(pack|gz|tzf|onnx)$' >/dev/null; then echo 'Speech weights must not be in APK'; exit 1; fi
       - name: Record actual APK version
         run: |
           python3 -c 'import json; d=json.load(open("app/build/outputs/apk/release/output-metadata.json"))["elements"][0]; print(d["versionName"]); print(d["versionCode"])' > release-version.txt

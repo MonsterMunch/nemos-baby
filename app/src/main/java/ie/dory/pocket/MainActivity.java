@@ -104,7 +104,7 @@ public final class MainActivity extends Activity {
     private int speechSession;
     private static final String DEFAULT_PROMPT="Answer accurately and directly. Follow the requested format, tone and length. Be concise for simple requests. In creative writing, match the requested register and style, including colloquial language when explicitly requested.";
     private static final String[] DEFAULT_PROMPTS={DEFAULT_PROMPT,DEFAULT_PROMPT,DEFAULT_PROMPT};
-    private boolean voiceDownloading;
+    private boolean voiceDownloading;private long voicePackPollAt;private String lastVoicePackStatus="";
     private int autoResumeAttempts;
     private long autoResumeAt;
     private static final int PICK_BACKUP_OUT=305,PICK_BACKUP_IN=306;
@@ -112,12 +112,13 @@ public final class MainActivity extends Activity {
     private char[] backupPassword;private static final int PICK_MEETING_EXPORT=308;private String exportMeetingContent,exportMeetingType;
     private final Runnable ticker=new Runnable(){public void run(){
         if(closed)return;
-        if(meetingChip!=null){if(observedMeeting&&!MeetingService.active&&foreground)Toast.makeText(MainActivity.this,MeetingService.status,Toast.LENGTH_LONG).show();observedMeeting=MeetingService.active;meetingChip.setVisibility(View.VISIBLE);int queued=getSharedPreferences("meeting-curation",MODE_PRIVATE).getAll().size();meetingChip.setText(MeetingService.active?"● "+(MeetingService.finishing?"Finishing…":"Recording · tap to stop"):curatingMeeting?"AI notes · curating…":queued>0?"Notes queued · hold mic":"Hold mic · Record + AI notes");if(!listening&&mic!=null){String desired=MeetingService.active?"stop":"mic";if(!desired.equals(mic.icon))mic.change(desired,MeetingService.active?"Finish meeting":"Dictate offline");}}
+        if(meetingChip!=null){if(observedMeeting&&!MeetingService.active&&foreground)Toast.makeText(MainActivity.this,MeetingService.status,Toast.LENGTH_LONG).show();observedMeeting=MeetingService.active;meetingChip.setVisibility(View.VISIBLE);int queued=getSharedPreferences("meeting-curation",MODE_PRIVATE).getAll().size();meetingChip.setText(MeetingService.active?"● "+(MeetingService.finishing?"Finishing…":"Recording · tap to stop"):curatingMeeting?"AI notes · curating…":queued>0?"Notes queued · hold mic":TinyAsr.available()&&!TinyAsr.packsReady(MainActivity.this)?TinyAsr.packStatus():"Hold mic · Record + AI notes");if(!listening&&mic!=null){String desired=MeetingService.active?"stop":"mic";if(!desired.equals(mic.icon))mic.change(desired,MeetingService.active?"Finish meeting":"Dictate offline");}}
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextMeetingCuration){nextMeetingCuration=SystemClock.elapsedRealtime()+3000;curateNextMeeting();}
         if(foreground&&ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextChatCuration){nextChatCuration=SystemClock.elapsedRealtime()+15000;curateNextChat();}
         if(foreground&&!busy&&!libraryBusy&&!listening&&SystemClock.elapsedRealtime()>=nextFolderScan){nextFolderScan=SystemClock.elapsedRealtime()+300000;syncWatchedFolder(false);}
         if(chatDirty&&SystemClock.elapsedRealtime()-chatSavedAt>=1000)saveChats();
         if(foreground){if(SystemClock.elapsedRealtime()-updatePollAt>=5000){updatePollAt=SystemClock.elapsedRealtime();pollAppUpdate(false);}checkAutomaticUpdates();}
+        if(foreground&&SystemClock.elapsedRealtime()>=voicePackPollAt){voicePackPollAt=SystemClock.elapsedRealtime()+15000;maintainVoicePacks();}
         if(foreground&&!busy&&!libraryBusy&&!ready&&autoResumeAt>0&&SystemClock.elapsedRealtime()>=autoResumeAt){autoResumeAt=0;if(networkAvailable())boot();else autoResumeAt=SystemClock.elapsedRealtime()+15000;}
         if(foreground&&!busy&&!libraryBusy&&ready&&(engine==null||!engine.isAlive())&&SystemClock.elapsedRealtime()-idleRecoveryAt>=15000){idleRecoveryAt=SystemClock.elapsedRealtime();ready=false;log("Idle engine exited · recovering");controls();boot();}
         if(foreground&&!busy&&!libraryBusy&&SystemClock.elapsedRealtime()-modelPollAt>=15000){modelPollAt=SystemClock.elapsedRealtime();maintainModels(false);}
@@ -1178,7 +1179,7 @@ public final class MainActivity extends Activity {
         libraryBusy=true;controls();imageWorker.execute(()->{
             String docs;try{docs=new LocalDocuments(this).count()+" indexed documents";}catch(Exception e){docs="Library unavailable";}
             final String summary=docs;runOnUiThread(()->{if(closed)return;libraryBusy=false;controls();
-                String value=(installedModel(variant)?"✓ Model cached":"✗ Model download required")+"\n"+(ready&&engine!=null&&engine.isAlive()?"✓ Local engine ready":"○ Local engine not running")+"\n"+(vaultReady?"✓ Chat vault available":"✗ Chat vault unavailable")+"\n"+summary+"\n"+(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED?"✓ Microphone permission":"○ Microphone permission not granted")+"\n"+(TinyAsr.available()?"✓ TinyASR bundled":"✗ TinyASR unavailable")+"\nFree storage: "+gb(getFilesDir().getUsableSpace())+"\nAirplane mode: "+(android.provider.Settings.Global.getInt(getContentResolver(),android.provider.Settings.Global.AIRPLANE_MODE_ON,0)==1?"on":"off")+"\n"+(networkAvailable()?"Internet currently available":"No validated internet connection")+"\n\nFor an actual offline check, enable airplane mode, turn off Wi-Fi and send a test question. Web search and updates require internet.";
+                String value=(installedModel(variant)?"✓ Model cached":"✗ Model download required")+"\n"+(ready&&engine!=null&&engine.isAlive()?"✓ Local engine ready":"○ Local engine not running")+"\n"+(vaultReady?"✓ Chat vault available":"✗ Chat vault unavailable")+"\n"+summary+"\n"+(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED?"✓ Microphone permission":"○ Microphone permission not granted")+"\n"+(TinyAsr.packsReady(this)?"✓ TinyASR weights verified and cached":"○ "+TinyAsr.packStatus())+"\nFree storage: "+gb(getFilesDir().getUsableSpace())+"\nAirplane mode: "+(android.provider.Settings.Global.getInt(getContentResolver(),android.provider.Settings.Global.AIRPLANE_MODE_ON,0)==1?"on":"off")+"\n"+(networkAvailable()?"Internet currently available":"No validated internet connection")+"\n\nFor an actual offline check, enable airplane mode, turn off Wi-Fi and send a test question. Web search and updates require internet.";
                 new AlertDialog.Builder(this).setTitle("Offline readiness").setMessage(value).setNegativeButton("Close",null).setPositiveButton("Try offline prompt",(d,w)->{if(!busy&&!libraryBusy){if(!installedModel(variant)){Toast.makeText(this,"Model not cached; offline self-test cannot download it",Toast.LENGTH_LONG).show();return;}if(ready){input.setText("What is 7 times 8? Answer in one sentence.");webNext=false;docsNext=false;controls();ask();}else{boot();Toast.makeText(this,"Starting cached model; reopen readiness to run self-test",Toast.LENGTH_LONG).show();}}}).show();
             });
         });
@@ -1264,6 +1265,7 @@ public final class MainActivity extends Activity {
         if(MeetingService.active)return;
         if(listening){Toast.makeText(this,"Finish the current microphone dictation first",Toast.LENGTH_LONG).show();return;}
         if(!TinyAsr.available()){Toast.makeText(this,"TinyASR is not available on this installation",Toast.LENGTH_LONG).show();return;}
+        if(!requireVoicePacks())return;
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},11);return;}
         stopSpeech();try{startForegroundService(new Intent(this,MeetingService.class));Toast.makeText(this,"Starting offline meeting transcript",Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(this,"Could not start meeting microphone: "+e.getClass().getSimpleName(),Toast.LENGTH_LONG).show();}
     }
@@ -1527,7 +1529,7 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed(){if(drawer!=null)closeDrawer();else if(backupBusy)Toast.makeText(this,"Wait for backup to finish",Toast.LENGTH_SHORT).show();else super.onBackPressed();}
     private void hideComposerKeyboard(){if(input==null||shell==null)return;input.clearFocus();shell.requestFocus();InputMethodManager imm=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(imm!=null)imm.hideSoftInputFromWindow(input.getWindowToken(),0);WindowInsetsController insets=getWindow().getInsetsController();if(insets!=null)insets.hide(WindowInsets.Type.ime());}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused&&hideKeyboardOnReturn){hideKeyboardOnReturn=false;hideComposerKeyboard();}}
-    @Override protected void onResume(){super.onResume();foreground=true;hideKeyboardOnReturn=true;if(shell!=null)shell.requestFocus();ui.postDelayed(()->{if(!closed&&foreground){if(directRetryOnResume&&!busy&&!ready&&directMode(variant)&&autoResumeAttempts<3&&networkAvailable()){autoResumeAt=0;boot();}pollAppUpdate(false);checkAutomaticUpdates();maintainModels(false);}},1500);}
+    @Override protected void onResume(){super.onResume();foreground=true;maintainVoicePacks();hideKeyboardOnReturn=true;if(shell!=null)shell.requestFocus();ui.postDelayed(()->{if(!closed&&foreground){if(directRetryOnResume&&!busy&&!ready&&directMode(variant)&&autoResumeAttempts<3&&networkAvailable()){autoResumeAt=0;boot();}pollAppUpdate(false);checkAutomaticUpdates();maintainModels(false);}},1500);}
     @Override protected void onPause(){foreground=false;cancelDictation();stopSpeech();hideComposerKeyboard();hideKeyboardOnReturn=true;saveChats();log("Activity paused · generating="+generating+" · busy="+busy);super.onPause();}
     private Intent speechIntent(){
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
@@ -1546,12 +1548,25 @@ public final class MainActivity extends Activity {
             });}else{speech.triggerModelDownload(speechIntent());voiceDownloading=false;controls();state("English voice download requested · try again shortly",BrainView.IDLE);}
         }catch(Exception e){voiceDownloading=false;controls();state("Voice download unavailable: "+e.getMessage(),BrainView.ERROR);}
     }
+    private void maintainVoicePacks(){
+        if(!TinyAsr.available())return;
+        TinyAsr.preparePacks(this,networkAvailable(),false);
+        String current=TinyAsr.packStatus();
+        if(!current.equals(lastVoicePackStatus)){lastVoicePackStatus=current;log("TinyASR weights · "+current);if(mic!=null)mic.invalidate();}
+    }
+    private boolean requireVoicePacks(){
+        if(TinyAsr.packsReady(this))return true;
+        boolean online=networkAvailable();TinyAsr.preparePacks(this,online,true);
+        String message=TinyAsrPacks.preparing()?TinyAsr.packStatus()+" · tap microphone when ready":online?TinyAsr.packStatus():"TinyASR needs a one-time internet download. Connect and reopen the app.";
+        Toast.makeText(this,message,Toast.LENGTH_LONG).show();return false;
+    }
     private void showVoiceSettings(){
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(10),dp(18),dp(10));
         CheckBox read=new CheckBox(this);read.setText("Read replies aloud automatically");read.setChecked(prefs.getBoolean("auto_read_reply",false));form.addView(read);
         CheckBox sendVoice=new CheckBox(this);sendVoice.setText("Send dictated messages automatically");sendVoice.setChecked(prefs.getBoolean("auto_send_voice",false));form.addView(sendVoice);
         CheckBox localAsr=new CheckBox(this);localAsr.setText("TinyASR on-device dictation (English)");localAsr.setChecked(prefs.getBoolean("tinyasr",true));localAsr.setEnabled(TinyAsr.available());form.addView(localAsr);
-        form.addView(text("TinyASR uses bundled, verified models. Turn off for Android offline recognition. Read-aloud uses Android’s offline voice.",13,MUTED));
+        form.addView(text("TinyASR downloads verified voice weights automatically once (34 MB); app updates preserve them. Turn off for Android offline recognition. Read-aloud uses Android’s offline voice.",13,MUTED));
+        form.addView(text(TinyAsr.packStatus(),13,ACCENT));
         new AlertDialog.Builder(this).setTitle("Voice settings").setView(form).setNegativeButton("Cancel",null).setNeutralButton("Test voice",(d,w)->speakReply("Hello. This is Nemo's Baby." )).setPositiveButton("Save",(d,w)->prefs.edit().putBoolean("auto_read_reply",read.isChecked()).putBoolean("auto_send_voice",sendVoice.isChecked()).putBoolean("tinyasr",localAsr.isChecked()).apply()).show();
     }
     private void stopSpeech(){pendingSpeech=null;if(tts!=null)tts.stop();}
@@ -1599,7 +1614,7 @@ public final class MainActivity extends Activity {
         if(listening){if(tinyAsr!=null){tinyAsr.stop();if(!busy)state("Finalizing locally…",BrainView.THINK);}else if(speech!=null)speech.stopListening();return;}
         if(MeetingService.active){stopMeeting();return;}stopSpeech();
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},10);return;}
-        if(getPreferences(MODE_PRIVATE).getBoolean("tinyasr",true)&&TinyAsr.available()){startTinyAsr();return;}
+        if(getPreferences(MODE_PRIVATE).getBoolean("tinyasr",true)&&TinyAsr.available()){if(requireVoicePacks())startTinyAsr();return;}
         if(voiceDownloading){Toast.makeText(this,"Android voice pack downloading; select TinyASR in Voice settings",Toast.LENGTH_LONG).show();return;}
         if(!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){state("Offline speech recognition unavailable. Type instead.",BrainView.ERROR);return;}
         if(speech!=null)speech.destroy();final int session=++speechSession;activeVoiceEngine="Android speech · offline";listening=true;mic.change("stop","Finish dictation");controls();log("Offline speech start · session="+session);try{speech=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);

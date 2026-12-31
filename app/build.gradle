@@ -1,5 +1,5 @@
 plugins { id 'com.android.application' }
-def nemoVersion = '0.5.13'
+def nemoVersion = '0.5.14'
 def nemoBuild = System.getenv('GITHUB_RUN_NUMBER') ?: 'local'
 android {
     namespace 'ie.dory.pocket'
@@ -9,7 +9,7 @@ android {
         minSdk 31
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         targetSdk 35
-        versionCode 38
+        versionCode 39
         versionName nemoVersion
         resValue 'string', 'app_release_label', "Nemo’s Baby v${nemoVersion}"
         resValue 'string', 'app_build_number', nemoBuild
@@ -36,3 +36,11 @@ dependencies {
     testImplementation 'com.atlassian.commonmark:commonmark-ext-gfm-tables:0.13.0'
     testImplementation 'com.atlassian.commonmark:commonmark-ext-gfm-strikethrough:0.13.0'
 }
+
+
+// Old developer checkouts can still contain the formerly embedded model packs.
+// Remove those generated assets before the build rather than package them again.
+tasks.register('removeLegacyTinyAsrPacks', Delete) {
+    delete fileTree('src/main/assets/tinyasr') { include '*.pack', '*.gz', '*.tzf', '*.onnx' }
+}
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn tasks.named('removeLegacyTinyAsrPacks') }

@@ -5,3 +5,6 @@ app/build/
 app/src/main/jniLibs/
 app/src/main/assets/llama.cpp-LICENSE.txt
 local.properties
+
+app/src/main/assets/tinyasr/*.pack
+app/src/main/assets/tinyasr/*.gz

@@ -10,7 +10,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
-import java.util.zip.GZIPInputStream;
 
 /** Offline English recognition. The native model and captured PCM never leave the device. */
 final class TinyAsr {
@@ -35,19 +34,9 @@ final class TinyAsr {
     void stop(){stopping=true;}
     void cancel(){cancelled=true;stopping=true;}
     void start(){new Thread(this::run,"nemo-tinyasr").start();}
-    private File unpack(File dir,String name) throws IOException {
-        File dest=new File(dir,name);
-        if(dest.isFile() && dest.length()>0)return dest;
-        File tmp=File.createTempFile("tinyasr-", ".tmp", dir);
-        try(InputStream in=new GZIPInputStream(context.getAssets().open("tinyasr/"+name+".pack"));
-            FileOutputStream out=new FileOutputStream(tmp)){
-            byte[] b=new byte[32768];int n;long total=0;
-            while((n=in.read(b))!=-1){if(cancelled)throw new InterruptedIOException();total+=n;if(total>128L*1024*1024)throw new IOException("Asset exceeds size limit");out.write(b,0,n);}
-            out.getFD().sync();
-        }catch(IOException e){tmp.delete();throw e;}
-        if(!tmp.renameTo(dest)){tmp.delete();throw new IOException("Cannot cache voice pack");}
-        return dest;
-    }
+    static boolean packsReady(Context context){return AVAILABLE&&TinyAsrPacks.ready(context.getNoBackupFilesDir());}
+    static void preparePacks(Context context,boolean online,boolean manual){if(AVAILABLE)TinyAsrPacks.prefetch(context.getNoBackupFilesDir(),online,manual);}
+    static String packStatus(){return AVAILABLE?TinyAsrPacks.status():"TinyASR native engine unavailable";}
     private static String words(JSONArray words) throws Exception {
         StringBuilder s=new StringBuilder();if(words!=null)for(int i=0;i<words.length();i++){
             JSONObject w=words.getJSONObject(i);String t=w.optString("text","");
@@ -75,8 +64,11 @@ final class TinyAsr {
         try {
             if(!AVAILABLE)throw new IllegalStateException("Engine missing");
             listener.status("Preparing TinyASR offline voice…");
-            File dir=new File(context.getNoBackupFilesDir(),"tinyasr-444b8ff");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Cannot create voice cache");
-            File asr=unpack(dir,"en-es-it-pt.tzf"),vad=unpack(dir,"silero_vad.onnx");
+            // Recording is deliberately offline-only. Startup preparation must have
+            // verified the assets before recording begins.
+            TinyAsrPacks.ensure(context.getNoBackupFilesDir(),false);
+            File dir=new File(context.getNoBackupFilesDir(),TinyAsrPacks.DIRECTORY);
+            File asr=new File(dir,TinyAsrPacks.ASR.name),vad=new File(dir,TinyAsrPacks.VAD.name);
             if(stopping)return;
             h=open(asr.getAbsolutePath(),vad.getAbsolutePath());
             if(h==0)throw new IllegalStateException("Voice engine failed");
