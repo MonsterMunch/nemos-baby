@@ -638,6 +638,10 @@ public final class MainActivity extends Activity {
             }}catch(Exception e){log("Model update: "+e.getClass().getSimpleName());}finally{boolean any=found;runOnUiThread(()->{modelMaintenance=false;if(manual&&!closed)Toast.makeText(this,any?"Model updates checked":"Installed models are current",Toast.LENGTH_LONG).show();});}
         },"model-update").start();
     }
+    private static boolean officialReleaseUrl(String url){
+        String normalized=url.toLowerCase(Locale.ROOT);
+        return normalized.startsWith("https://github.com/monstermunch/nemos-baby/releases/download/")||normalized.startsWith("https://github.com/monstermunch/orak/releases/download/");
+    }
     private void checkUpdate(boolean automatic){
         if(updateChecking)return;updateChecking=true;lastAppCheckAt=SystemClock.elapsedRealtime();if(!automatic)Toast.makeText(this,"Checking GitHub releases…",Toast.LENGTH_SHORT).show();
         new Thread(()->{
@@ -646,16 +650,16 @@ public final class MainActivity extends Activity {
                 c=(HttpURLConnection)new URL("https://api.github.com/repos/MonsterMunch/nemos-baby/releases?per_page=20").openConnection();c.setConnectTimeout(8000);c.setReadTimeout(10000);c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("User-Agent","NemosBaby-Android");
                 if(releaseETag!=null&&cachedReleaseUrl!=null)c.setRequestProperty("If-None-Match",releaseETag);
                 int http=c.getResponseCode();if(http==304){url=cachedReleaseUrl;version=cachedReleaseLabel;notes=cachedReleaseNotes;newest=cachedReleaseCode;}else if(http==200){
-                Pattern p=Pattern.compile("nemos-baby-v([0-9]+[.][0-9]+[.][0-9]+)-code([0-9]+)-build([0-9]+)[.]apk");
+                Pattern p=Pattern.compile("(?:nemos-baby|orak)-v([0-9]+[.][0-9]+[.][0-9]+)-code([0-9]+)-build([0-9]+)[.]apk");
                 try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),java.nio.charset.StandardCharsets.UTF_8))){
                     StringBuilder json=new StringBuilder();String line;while((line=r.readLine())!=null)json.append(line);
                     JSONArray releases=new JSONArray(json.toString());
                     for(int j=0;j<releases.length();j++){JSONObject release=releases.getJSONObject(j);if(release.optBoolean("draft"))continue;
                         JSONArray assets=release.optJSONArray("assets");if(assets==null)continue;for(int k=0;k<assets.length();k++){
                             JSONObject asset=assets.getJSONObject(k);Matcher m=p.matcher(asset.optString("name"));String link=asset.optString("browser_download_url");
-                            if(m.matches()&&link.startsWith("https://github.com/MonsterMunch/nemos-baby/releases/download/")){
+                            if(m.matches()&&officialReleaseUrl(link)){
                                 long code=Long.parseLong(m.group(2));if(code>newest){newest=code;version="Version "+m.group(3);notes=release.optString("body","");url=link;
-                                    for(int a=0;a<assets.length();a++){JSONObject canonical=assets.optJSONObject(a);if(canonical!=null&&canonical.optString("name").equals("nemos-baby-version"+m.group(3)+".apk")){String direct=canonical.optString("browser_download_url");if(direct.startsWith("https://github.com/MonsterMunch/nemos-baby/releases/download/"))url=direct;}}
+                                    for(int a=0;a<assets.length();a++){JSONObject canonical=assets.optJSONObject(a);if(canonical!=null&&(canonical.optString("name").equals("nemos-baby-version"+m.group(3)+".apk")||canonical.optString("name").equals("orak-version"+m.group(3)+".apk"))){String direct=canonical.optString("browser_download_url");if(officialReleaseUrl(direct))url=direct;}}
                                 }
                             }
                         }
