@@ -1,9 +1,7 @@
 ## What's new
-- Typed, exact-span entity extraction (people, organisations, projects, places, concepts), confidence indicators, and source-specific identity candidates. Existing decisions preserved during incremental re-indexing.
-- Deduplicated ambiguity questions by source pair and spelling; type compatibility checks, decision timestamps, and improved evidence display.
-- Encrypted directed relationship payloads and an encrypted, source-keyed temporal claim index. GraphRAG prioritises confirmed identities and directed edges, and includes genuinely expanded evidence alongside lexical/vector retrieval.
-- Graph explorer filters by type, indexed date and demo scope, colour-coded node types and a source-linked knowledge timeline with provisional, historical and potentially conflicting assertions.
-- Meeting checkpoints expose exact transcript evidence; explicit commitment wording creates source-linked action suggestions. Long-meeting retries retain successful smaller section sizes and retry truncated long sections.
-- Live named entity extraction, resolution, graph projection and temporal evidence phases; Version 61 colour-coded live meeting list and duplicate-demo prevention/cleanup retained.
+- Optional local-model evidence enrichment with strict verbatim source validation. Typed entities, explicit directed relationships and dated/provisional/historical claims enter the encrypted graph and timeline only when source spans match. Enable it from the offline encyclopaedia, or enrich one passage manually. No extra model download.
+- Manual comparison of any two source mentions, including unrelated spellings, with reversible, encrypted decisions and type-aware automatic candidate matching. Exact repeat candidates can be discovered across older sources. Canonical identifiers now distinguish overlapping spans.
+- Curation deadlines distinguish a missing first useful token, a stalled stream, and a hard total ceiling. Healthy slow token streams are no longer interrupted by the previous fixed three-minute deadline; the bounded optional enrichment pass retains a short hard timeout.
+- Retains Version 62 graph/temporal explorer, source evidence actions, live technology phases and Version 61 meeting colours and duplicate-demo cleanup.
 
-Limitations: extraction and temporal classification use conservative local patterns rather than an unrestricted general-purpose fact extractor. Source claims and action suggestions remain unverified. Inference reliability and the physical-device behaviour of this release require device evidence; no manual tests were run.
+No manual testing performed. The long-meeting socket timeout still requires physical-device evidence. All proposed annotations remain unverified, even when their exact source spans are validated. Automatic enrichment is opt-in to avoid competing with user chat and meeting curation.

@@ -112,10 +112,14 @@ final class LocalDocuments {
             db.execSQL("CREATE INDEX IF NOT EXISTS graph_relations_b ON graph_relations(b)");
             db.execSQL("CREATE TABLE IF NOT EXISTS knowledge_claims(doc TEXT NOT NULL,part INTEGER NOT NULL,seq INTEGER NOT NULL,topic TEXT NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(doc,part,seq))");
             db.execSQL("CREATE INDEX IF NOT EXISTS knowledge_claims_topic ON knowledge_claims(topic)");
+            db.execSQL("CREATE TABLE IF NOT EXISTS model_evidence(doc TEXT NOT NULL,part INTEGER NOT NULL,payload BLOB,state INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,retry_at INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(doc,part))");
+            db.execSQL("CREATE TABLE IF NOT EXISTS model_entity_origins(mention INTEGER PRIMARY KEY,doc TEXT NOT NULL)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS model_entity_doc ON model_entity_origins(doc)");
             if(!reconciled){reconcile(db);reconciled=true;}return db;
         }catch(Exception e){db.close();throw e;}
     }}
     private void removeIndex(SQLiteDatabase db,String id){
+        db.delete("model_evidence","doc=?",new String[]{id});db.delete("model_entity_origins","doc=?",new String[]{id});
         db.delete("entity_v2_scanned","doc=?",new String[]{id});db.delete("graph_v2_scanned","doc=?",new String[]{id});db.delete("graph_relations","doc=?",new String[]{id});db.delete("knowledge_claims","doc=?",new String[]{id});
         db.execSQL("DELETE FROM entity_aliases WHERE mention IN (SELECT rowid FROM entity_mentions WHERE doc=?)",new Object[]{id});db.delete("graph_edges","doc=?",new String[]{id});db.delete("graph_scanned","doc=?",new String[]{id});
         db.execSQL("DELETE FROM entity_questions WHERE a IN (SELECT rowid FROM entity_mentions WHERE doc=?) OR b IN (SELECT rowid FROM entity_mentions WHERE doc=?)",new Object[]{id,id});db.delete("entity_mentions","doc=?",new String[]{id});db.delete("entity_scanned","doc=?",new String[]{id});db.delete("semantic_vectors","doc=?",new String[]{id});db.delete("fingerprints","doc=?",new String[]{id});db.delete("origins","doc=?",new String[]{id});db.delete("web_cache","doc=?",new String[]{id});db.delete("web_docs","doc=?",new String[]{id});db.delete("postings","doc=?",new String[]{id});db.delete("chunks","doc=?",new String[]{id});db.delete("docs","id=?",new String[]{id});
@@ -465,7 +469,7 @@ final class LocalDocuments {
     }}
     private JSONObject mentionRow(Cursor c)throws Exception{
         JSONObject row=entityEvidenceRow(c.getString(1),c.getString(2),c.getInt(3),c.getInt(4),c.getInt(5),c.getInt(6));
-        return row==null?null:row.put("row",c.getLong(0)).put("entityId",hash(termMac(),"entity-mention-v1:"+row.optString("id")+":"+row.optInt("part")+":"+c.getInt(4)));
+        return row==null?null:row.put("row",c.getLong(0)).put("entityId",hash(termMac(),"entity-mention-v2:"+row.optString("id")+":"+row.optInt("part")+":"+c.getInt(4)+":"+c.getInt(5)+":"+c.getString(1)));
     }
     private JSONArray mentionRows(SQLiteDatabase db,String where,String[] args)throws Exception{
         JSONArray rows=new JSONArray();try(Cursor c=db.rawQuery("SELECT rowid,tag,doc,part,span_start,span_end,kind FROM entity_mentions "+where,args)){while(c.moveToNext()){JSONObject row=mentionRow(c);if(row!=null)rows.put(row);}}return rows;
@@ -496,7 +500,7 @@ final class LocalDocuments {
     private void queueEntityQuestions(SQLiteDatabase db,String id)throws Exception{
         Set<String> seen=new HashSet<>();ArrayList<long[]> redundant=new ArrayList<>();int existing=0;
         try(Cursor c=db.rawQuery("SELECT m.doc,m.tag,n.doc,n.tag,q.a,q.b,q.answer FROM entity_questions q JOIN entity_mentions m ON m.rowid=q.a JOIN entity_mentions n ON n.rowid=q.b ORDER BY (q.answer IS NULL),q.a,q.b",null)){
-            while(c.moveToNext()){String x=c.getString(0)+":"+c.getString(1),y=c.getString(2)+":"+c.getString(3);boolean fresh=seen.add(x.compareTo(y)<=0?x+"|"+y:y+"|"+x);if(!fresh&&c.isNull(6))redundant.add(new long[]{c.getLong(4),c.getLong(5)});else existing++;}
+            while(c.moveToNext()){String x=c.getString(0)+":"+c.getString(1),y=c.getString(2)+":"+c.getString(3);boolean fresh=seen.add(x.compareTo(y)<=0?x+"|"+y:y+"|"+x);if(!fresh&&c.isNull(6))redundant.add(new long[]{c.getLong(4),c.getLong(5)});else if(c.isNull(6))existing++;}
         }
         for(long[] pair:redundant)db.execSQL("DELETE FROM entity_questions WHERE a=? AND b=? AND answer IS NULL",new Object[]{pair[0],pair[1]});if(existing>=2000)return;
         JSONArray fresh=mentionRows(db,"WHERE doc=? AND kind<>6 GROUP BY part,tag ORDER BY MIN(rowid) LIMIT 48",new String[]{id});
@@ -504,7 +508,7 @@ final class LocalDocuments {
         for(int i=0;i<fresh.length()&&existing<2000;i++){
             JSONObject a=fresh.getJSONObject(i);
             for(int j=i+1;j<fresh.length()&&existing<2000;j++)existing+=enqueueCandidate(db,a,fresh.getJSONObject(j),seen);
-            int added=0;for(int j=0;j<prior.length()&&added<3&&existing<2000;j++){int n=enqueueCandidate(db,a,prior.getJSONObject(j),seen);added+=n;existing+=n;}
+            JSONArray exact=mentionRows(db,"WHERE doc<>? AND tag=? GROUP BY doc ORDER BY MAX(rowid) DESC LIMIT 12",new String[]{id,a.optString("tag")});int added=0;for(int j=0;j<exact.length()&&added<3&&existing<2000;j++){int n=enqueueCandidate(db,a,exact.getJSONObject(j),seen);added+=n;existing+=n;}for(int j=0;j<prior.length()&&added<3&&existing<2000;j++){int n=enqueueCandidate(db,a,prior.getJSONObject(j),seen);added+=n;existing+=n;}
         }
     }
     private JSONObject mentionById(SQLiteDatabase db,long row)throws Exception{
@@ -583,10 +587,75 @@ final class LocalDocuments {
                             db.execSQL("INSERT INTO knowledge_claims(doc,part,seq,topic,payload) VALUES(?,?,?,?,?)",new Object[]{id,i,seq,tag,sealGraph(id,claimAad(i,seq),payload)});seq++;total++;
                         }
                     }
-                    db.execSQL("INSERT OR IGNORE INTO graph_scanned(doc) VALUES(?)",new Object[]{id});db.execSQL("INSERT OR IGNORE INTO graph_v2_scanned(doc) VALUES(?)",new Object[]{id});db.setTransactionSuccessful();count++;
+                    replayModelEvidence(db,doc);db.execSQL("INSERT OR IGNORE INTO graph_scanned(doc) VALUES(?)",new Object[]{id});db.execSQL("INSERT OR IGNORE INTO graph_v2_scanned(doc) VALUES(?)",new Object[]{id});db.setTransactionSuccessful();count++;
                 }finally{db.endTransaction();}
             }
         }return count;
+    }}
+
+    private static String modelAad(int part){return "model-evidence-v1:"+part;}
+    /** An optional idle-only bounded pass, using an already loaded model. */
+    JSONObject nextModelEvidence()throws Exception{synchronized(LocalDocuments.class){
+        if(dir.getUsableSpace()<RESERVE+4L*1024*1024)return null;
+        try(SQLiteDatabase db=database()){
+            try(Cursor c=db.rawQuery("SELECT COUNT(*) FROM model_evidence WHERE state=1",null)){if(c.moveToFirst()&&c.getInt(0)>=20000)return null;}
+            ArrayList<Match> pending=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT c.doc,c.part FROM chunks c JOIN graph_v2_scanned g ON g.doc=c.doc LEFT JOIN model_evidence m ON m.doc=c.doc AND m.part=c.part WHERE m.doc IS NULL OR (m.state=0 AND m.retry_at<=?) ORDER BY c.doc,c.part LIMIT 24",new String[]{Long.toString(System.currentTimeMillis())})){while(c.moveToNext())pending.add(new Match(c.getString(0),c.getInt(1)));}
+            for(Match item:pending){JSONObject doc=read(item.id);if(doc==null)continue;JSONObject part=doc.getJSONArray("chunks").getJSONObject(item.part);String text=part.optString("text");
+                if(!sourcePassage(doc,part)||text.length()<40){db.execSQL("INSERT OR REPLACE INTO model_evidence(doc,part,state) VALUES(?,?,2)",new Object[]{item.id,item.part});continue;}
+                return new JSONObject().put("id",item.id).put("part",item.part).put("title",doc.optString("name")).put("text",text);
+            }
+        }return null;
+    }}
+    void deferModelEvidence(String id,int part)throws Exception{synchronized(LocalDocuments.class){
+        try(SQLiteDatabase db=database()){int attempts=0;try(Cursor c=db.rawQuery("SELECT attempts FROM model_evidence WHERE doc=? AND part=?",new String[]{id,String.valueOf(part)})){if(c.moveToFirst())attempts=c.getInt(0);}attempts++;
+            if(read(id)!=null)db.execSQL("INSERT OR REPLACE INTO model_evidence(doc,part,state,attempts,retry_at) VALUES(?,?,?,?,?)",new Object[]{id,part,attempts>=3?2:0,attempts,System.currentTimeMillis()+300000L*attempts});
+        }
+    }}
+    int[] modelEvidenceCounts()throws Exception{synchronized(LocalDocuments.class){
+        try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT (SELECT COUNT(*) FROM model_evidence WHERE state=1),(SELECT COUNT(*) FROM model_evidence WHERE state=2),(SELECT COUNT(*) FROM chunks)",null)){return c.moveToFirst()?new int[]{c.getInt(0),c.getInt(1),c.getInt(2)}:new int[]{0,0,0};}
+    }}
+    private long ensureModelMention(SQLiteDatabase db,JSONObject doc,int part,String label,int start,int kind)throws Exception{
+        String id=doc.getString("id"),text=doc.getJSONArray("chunks").getJSONObject(part).optString("text");
+        if(start<0||start+label.length()>text.length()||!text.regionMatches(start,label,0,label.length()))return -1;
+        String tag=hash(termMac(),"entity-preview-v1:"+(demoDocument(doc)?"demo:":"real:")+EntityCandidates.normalize(label));long existing=-1;
+        try(Cursor c=db.rawQuery("SELECT rowid FROM entity_mentions WHERE doc=? AND part=? AND tag=? AND span_start=?",new String[]{id,Integer.toString(part),tag,Integer.toString(start)})){if(c.moveToFirst())existing=c.getLong(0);}
+        if(existing<0){try(Cursor c=db.rawQuery("SELECT COUNT(*) FROM entity_mentions",null)){if(c.moveToFirst()&&c.getInt(0)>=ENTITY_LIMIT)return -1;}
+            try(android.database.sqlite.SQLiteStatement stmt=db.compileStatement("INSERT INTO entity_mentions(tag,doc,part,span_start,span_end,kind) VALUES(?,?,?,?,?,?)")){stmt.bindString(1,tag);stmt.bindString(2,id);stmt.bindLong(3,part);stmt.bindLong(4,start);stmt.bindLong(5,start+label.length());stmt.bindLong(6,kind);existing=stmt.executeInsert();}
+        }else if(kind!=0)db.execSQL("UPDATE entity_mentions SET kind=? WHERE rowid=? AND kind=0",new Object[]{kind,existing});
+        if(existing>=0)db.execSQL("INSERT OR IGNORE INTO model_entity_origins(mention,doc) VALUES(?,?)",new Object[]{existing,id});return existing;
+    }
+    private void projectModelEvidence(SQLiteDatabase db,JSONObject doc,int part,JSONObject payload)throws Exception{
+        String id=doc.getString("id");JSONArray es=payload.getJSONArray("entities"),rs=payload.getJSONArray("relations"),cs=payload.getJSONArray("claims");
+        for(int i=0;i<es.length();i++){JSONObject e=es.getJSONObject(i);ensureModelMention(db,doc,part,e.getString("name"),e.getInt("start"),e.getInt("kind"));}
+        for(int i=0;i<rs.length();i++){JSONObject r=rs.getJSONObject(i);long from=ensureModelMention(db,doc,part,r.getString("from"),r.getInt("fromStart"),0),to=ensureModelMention(db,doc,part,r.getString("to"),r.getInt("toStart"),0);if(from<0||to<0||from==to)continue;
+            JSONObject relation=new JSONObject().put("predicate",r.getString("predicate")).put("quote",r.getString("quote")).put("status","Model-proposed · exact source wording · unverified");
+            db.execSQL("INSERT OR REPLACE INTO graph_relations(a,b,doc,part,payload) VALUES(?,?,?,?,?)",new Object[]{from,to,id,part,sealGraph(id,relationAad(from,to),relation)});
+        }
+        for(int i=0;i<cs.length();i++){JSONObject c=cs.getJSONObject(i);String subject=c.getString("topic"),property=c.getString("property");String project=KnowledgeEvidence.topic(doc.optString("name"),doc.getJSONArray("chunks").getJSONObject(0).optString("text"));
+            String scope=EntityCandidates.normalize(subject);if(!project.isEmpty()&&EntityCandidates.normalize(project).equals(scope))scope=EntityCandidates.normalize(project);
+            String keyed=hash(termMac(),"claim-topic-v2:"+(demoDocument(doc)?"demo:":"real:")+scope);int seq=100+i;
+            JSONObject claim=new JSONObject(c.toString()).put("property",property.substring(0,1).toUpperCase(Locale.ROOT)+property.substring(1)).put("sourceRole","Local model proposed · original quote validated").put("demo",demoDocument(doc));
+            db.execSQL("INSERT OR REPLACE INTO knowledge_claims(doc,part,seq,topic,payload) VALUES(?,?,?,?,?)",new Object[]{id,part,seq,keyed,sealGraph(id,claimAad(part,seq),claim)});
+        }
+    }
+    private void replayModelEvidence(SQLiteDatabase db,JSONObject doc)throws Exception{
+        String id=doc.getString("id");try(Cursor c=db.rawQuery("SELECT part,payload FROM model_evidence WHERE doc=? AND state=1 AND payload IS NOT NULL",new String[]{id})){while(c.moveToNext()){int part=c.getInt(0);projectModelEvidence(db,doc,part,openGraph(id,modelAad(part),c.getBlob(1)));}}
+    }
+    int saveModelEvidence(String id,int part,String response)throws Exception{synchronized(LocalDocuments.class){
+        JSONObject doc=read(id);if(doc==null)return 0;JSONObject chunk=doc.getJSONArray("chunks").optJSONObject(part);if(chunk==null||!sourcePassage(doc,chunk))return 0;
+        JSONObject validated=ModelEvidence.validate(chunk.getString("text"),response);try(SQLiteDatabase db=database()){db.beginTransaction();try{
+            db.execSQL("INSERT OR REPLACE INTO model_evidence(doc,part,payload,state) VALUES(?,?,?,1)",new Object[]{id,part,sealGraph(id,modelAad(part),validated)});
+            projectModelEvidence(db,doc,part,validated);queueEntityQuestions(db,id);db.setTransactionSuccessful();
+        }finally{db.endTransaction();}}
+        return validated.getJSONArray("entities").length()+validated.getJSONArray("relations").length()+validated.getJSONArray("claims").length();
+    }}
+    /** Explicit comparison is permitted even for entirely different spellings. */
+    JSONObject compareEntityMentions(long x,long y)throws Exception{synchronized(LocalDocuments.class){
+        if(x==y)throw new IOException("Choose a different source mention");long a=Math.min(x,y),b=Math.max(x,y);
+        try(SQLiteDatabase db=database()){JSONObject first=mentionById(db,a),second=mentionById(db,b);if(first==null||second==null||first.optBoolean("demo")!=second.optBoolean("demo"))throw new IOException("Incompatible source scopes");
+            db.execSQL("INSERT OR IGNORE INTO entity_questions(a,b) VALUES(?,?)",new Object[]{a,b});int answer=0;long stamp=0;try(Cursor c=db.rawQuery("SELECT answer,answered_at FROM entity_questions WHERE a=? AND b=?",new String[]{Long.toString(a),Long.toString(b)})){if(c.moveToFirst()){if(!c.isNull(0))answer=decryptAnswer(first.getString("id"),a,b,c.getBlob(0));stamp=c.getLong(1);}}
+            return new JSONObject().put("a",first).put("b",second).put("answer",answer).put("answeredAt",stamp).put("uncertainty","Explicit user-requested identity comparison");
+        }
     }}
     /** Attribute every conflicting value to its source. Import order is not event chronology. */
     JSONArray claimTimeline(String query)throws Exception{synchronized(LocalDocuments.class){
@@ -600,13 +669,13 @@ final class LocalDocuments {
                 String unique=doc.optString("origin",id)+":"+key+":"+norm+":"+status+":"+claim.optString("quote");if(!dedup.add(unique))continue;
                 claim.put("id",id).put("title",doc.optString("name")).put("location",doc.getJSONArray("chunks").getJSONObject(part).optString("location")).put("observedAt",doc.optLong("observedAt",doc.optLong("retrievedAt",0))).put("group",key).put("normalizedValue",norm);
                 if(property.equals("Date mention")){}else if(status.startsWith("Explicitly superseded")||status.startsWith("Historical"))historical.computeIfAbsent(key,k->new HashSet<>()).add(norm);
-                else if(!status.startsWith("Provisional"))currentValues.computeIfAbsent(key,k->new HashSet<>()).add(norm);
+                else if(!status.startsWith("Provisional")&&!status.startsWith("Negated or conditional"))currentValues.computeIfAbsent(key,k->new HashSet<>()).add(norm);
                 rows.add(claim);
             }
         }
         rows.sort((a,b)->{int t=a.optString("topic").compareToIgnoreCase(b.optString("topic"));if(t!=0)return t;t=a.optString("property").compareToIgnoreCase(b.optString("property"));return t!=0?t:Long.compare(b.optLong("observedAt"),a.optLong("observedAt"));});
         for(JSONObject claim:rows){String key=claim.optString("group"),norm=claim.optString("normalizedValue"),status=claim.optString("assertionStatus");Set<String> old=historical.getOrDefault(key,Collections.emptySet());Set<String> values=new HashSet<>(currentValues.getOrDefault(key,Collections.emptySet()));values.removeAll(old);
-            String interpretation=claim.optString("property").equals("Date mention")?"Date wording only · event role unknown":status.startsWith("Explicitly superseded")||status.startsWith("Historical")?"Historical evidence":old.contains(norm)?"Also appears in historical evidence · review":status.startsWith("Provisional")?"Provisional · not a final decision":values.size()>1?"Possible conflicting values · review":values.size()==1?"Current candidate · not verified":"Unverified source assertion";
+            String interpretation=claim.optString("property").equals("Date mention")?"Date wording only · event role unknown":status.startsWith("Explicitly superseded")||status.startsWith("Historical")?"Historical evidence":old.contains(norm)?"Also appears in historical evidence · review":status.startsWith("Provisional")?"Provisional · not a final decision":status.startsWith("Negated or conditional")?"Conditional or negated source wording · not a current fact":values.size()>1?"Possible conflicting values · review":values.size()==1?"Current candidate · not verified":"Unverified source assertion";
             claim.put("interpretation",interpretation);claim.remove("group");claim.remove("normalizedValue");out.put(claim);if(out.length()>=100)break;
         }return out;
     }}
@@ -623,7 +692,7 @@ final class LocalDocuments {
     }
     private Identities identities(SQLiteDatabase db)throws Exception{
         Identities ids=new Identities();List<long[]> same=new ArrayList<>();
-        try(Cursor c=db.rawQuery("SELECT q.a,q.b,q.answer,m.doc FROM entity_questions q JOIN entity_mentions m ON m.rowid=q.a JOIN entity_mentions n ON n.rowid=q.b WHERE q.answer IS NOT NULL ORDER BY q.answered_at,q.a,q.b LIMIT 2000",null)){
+        try(Cursor c=db.rawQuery("SELECT q.a,q.b,q.answer,m.doc FROM entity_questions q JOIN entity_mentions m ON m.rowid=q.a JOIN entity_mentions n ON n.rowid=q.b WHERE q.answer IS NOT NULL ORDER BY q.answered_at,q.a,q.b",null)){
             while(c.moveToNext()){long a=c.getLong(0),b=c.getLong(1);int v=decryptAnswer(c.getString(3),a,b,c.getBlob(2));if(v==1)same.add(new long[]{a,b});else if(v==2)ids.different.add(new long[]{a,b});}
         }
         // Recompute from encrypted decisions on every snapshot: undo and splits do not mutate sources.
@@ -641,7 +710,7 @@ final class LocalDocuments {
     }}
     private JSONObject graphNode(SQLiteDatabase db,Identities ids,long row)throws Exception{
         JSONObject m=mentionById(db,row);if(m==null)return null;
-        long root=ids.root(row);JSONObject canonical=mentionById(db,root);m.put("canonicalId",canonical==null?m.optString("entityId"):canonical.optString("entityId"));
+        try(Cursor c=db.rawQuery("SELECT mention FROM model_entity_origins WHERE mention=?",new String[]{Long.toString(row)})){if(c.moveToFirst())m.put("confidence","Model-proposed · exact source span verified, type unverified");}long root=ids.root(row);JSONObject canonical=mentionById(db,root);m.put("canonicalId",canonical==null?m.optString("entityId"):canonical.optString("entityId"));
         try(Cursor c=db.rawQuery("SELECT alias FROM entity_aliases WHERE mention=?",new String[]{Long.toString(row)})){
             if(c.moveToFirst()){byte[] blob=c.getBlob(0);Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.DECRYPT_MODE,key(m.getString("id"),false),new GCMParameterSpec(128,Arrays.copyOf(blob,12)));cipher.updateAAD(aliasAad(row));m.put("alias",new String(cipher.doFinal(blob,12,blob.length-12),StandardCharsets.UTF_8));}
         }return m;
