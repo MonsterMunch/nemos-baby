@@ -9,7 +9,7 @@ android {
         minSdk 31
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         targetSdk 35
-        versionCode 44
+        versionCode 45
         versionName (nemoBuild == "local" ? nemoVersion : nemoBuild)
         resValue 'string', 'app_release_label', "Nemo’s Baby"
         resValue 'string', 'app_build_number', nemoBuild

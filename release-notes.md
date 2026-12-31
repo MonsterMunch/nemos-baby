@@ -1,8 +1,8 @@
 ## What's new
-- Browse, refresh and keyword-search the encrypted encyclopaedia while local meeting or conversation curation runs.
-- Tap the curation status for live stages, elapsed time, saved transcript coverage, generation activity and queue counts.
-- Add a fictional Project Lantern demo meeting to exercise the real local AI notes and knowledge indexing pipeline.
-- A single version number in the app and release titles; existing installations remain compatible.
-- Update dialogs show the downloaded version's release notes and a separate GitHub development status.
+- Faster meeting curation: the raw transcript is indexed first; title and AI notes use one bounded inference pass per section.
+- Local inference timeout recovery stops a stalled engine before reloading the cached model.
+- Automatic retries are bounded, with a manual retry option after repeated failures. Existing checkpoints are retained.
+- Enhanced diagnostics: source size, queue depth, stage timings, HTTP response time, first content latency, output activity, checkpoint progress, failure phase and retry decisions.
+- Version 57 features remain: live curation progress, browse while curating, fictional demo meeting, single release numbering and update changelog.
 
-Signed ARM64 APK. Physical-device behavior has not been verified. Older updater clients use the compatibility APK filename.
+Signed ARM64 APK. Physical-device behavior has not been verified.
