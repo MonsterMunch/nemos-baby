@@ -1,4 +1,4 @@
-name: Nemo's Baby Android
+name: ORAK Android
 on:
   push:
     branches: [main]
@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && github.repository == 'MonsterMunch/nemos-baby'
+    if: github.ref == 'refs/heads/main' && (github.repository == 'MonsterMunch/nemos-baby' || github.repository == 'MonsterMunch/orak')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -117,7 +117,7 @@ jobs:
           test "$(sed -n '2p' release-version.txt)" = "$GITHUB_RUN_NUMBER"
       - uses: actions/upload-artifact@v4
         with:
-          name: Nemos-Baby-Android
+          name: ORAK-Android
           path: |
             app-release.apk
             release-version.txt

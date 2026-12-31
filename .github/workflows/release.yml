@@ -1,7 +1,7 @@
-name: Publish experimental APK
+name: Publish ORAK APK
 on:
   workflow_run:
-    workflows: ["Nemo's Baby Android"]
+    workflows: ["ORAK Android"]
     types: [completed]
     branches: [main]
 permissions:
@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Nemos-Baby-Android
+          name: ORAK-Android
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
           path: release
@@ -30,13 +30,15 @@ jobs:
           VERSION="$(sed -n '1p' release/release-version.txt)"
           CODE="$(sed -n '2p' release/release-version.txt)"
           [[ "$VERSION" =~ ^[0-9]+$ && "$VERSION" = "$RUN" && "$CODE" =~ ^[0-9]+$ && "$CODE" = "$RUN" && "$RUN" =~ ^[0-9]+$ ]]
-          APK="nemos-baby-version$RUN.apk"
+          APK="orak-version$RUN.apk"
+          OLD_APK="nemos-baby-version$RUN.apk"
           LEGACY="nemos-baby-v0.0.$RUN-code$CODE-build$RUN.apk"
           cp release/app-release.apk "release/$LEGACY"
           cp release/app-release.apk "release/$APK"
+          cp release/app-release.apk "release/$OLD_APK"
           cp release/app-release.apk release/nemos-baby.apk
           (cd release && sha256sum nemos-baby.apk > nemos-baby.apk.sha256)
           gh release create "android-build-$RUN" --repo "$REPO" --target "$REV" --prerelease \
             --title "ORAK · Version $RUN" \
             --notes-file release/release-notes.md \
-            "release/$APK" "release/$LEGACY" release/nemos-baby.apk release/nemos-baby.apk.sha256
+            "release/$APK" "release/$OLD_APK" "release/$LEGACY" release/nemos-baby.apk release/nemos-baby.apk.sha256
