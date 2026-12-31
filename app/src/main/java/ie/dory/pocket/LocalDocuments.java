@@ -346,7 +346,8 @@ final class LocalDocuments {
     private static void keep(PriorityQueue<Match> top,Match item){
         if(item==null)return;if(top.size()<64)top.add(item);else if(item.score>top.peek().score){top.poll();top.add(item);}
     }
-    JSONArray search(String query)throws Exception{
+    JSONArray search(String query)throws Exception{return search(query,3);}
+    JSONArray search(String query,int limit)throws Exception{
         Map<String,Integer> terms=tokens(query);if(terms.isEmpty())throw new IOException("Use a more specific document question");
         PriorityQueue<Match> top=new PriorityQueue<>(Comparator.comparingDouble(m->m.score));
         try(SQLiteDatabase db=database()){
@@ -366,7 +367,7 @@ final class LocalDocuments {
         ArrayList<Match> ranked=new ArrayList<>(top);ranked.sort((a,b)->Double.compare(b.score,a.score));JSONArray result=new JSONArray();Set<String> unique=new HashSet<>();
         String lastId=null;JSONObject doc=null;
         for(Match m:ranked){if(!m.id.equals(lastId)){doc=read(m.id);lastId=m.id;}if(doc==null)continue;JSONObject row=doc.getJSONArray("chunks").getJSONObject(m.part);String excerpt=row.getString("text");if(!unique.add(excerpt))continue;
-            JSONObject hit=new JSONObject().put("id",m.id).put("title",doc.getString("name")).put("location",row.getString("location")).put("excerpt",excerpt);if(WebRetrieval.safeLink(row.optString("url")))hit.put("url",row.getString("url"));result.put(hit);if(result.length()==3)break;}
+            JSONObject hit=new JSONObject().put("id",m.id).put("title",doc.getString("name")).put("location",row.getString("location")).put("excerpt",excerpt);if(WebRetrieval.safeLink(row.optString("url")))hit.put("url",row.getString("url"));result.put(hit);if(result.length()>=Math.max(1,Math.min(30,limit)))break;}
         if(result.length()==0)throw new IOException("No relevant text in your local library; try other search terms");return result;
     }
     static String evidence(JSONArray sources){StringBuilder b=new StringBuilder();for(int i=0;i<sources.length();i++){JSONObject s=sources.optJSONObject(i);if(s!=null)b.append("[").append(i+1).append("] ").append(JSONObject.quote(s.optString("title"))).append(" ").append(JSONObject.quote(s.optString("location"))).append(": ").append(JSONObject.quote(s.optString("excerpt"))).append("\n");}return b.toString();}
