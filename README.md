@@ -1,6 +1,6 @@
-# Nemo's Baby — Offline AI for Android
+# ORAK — Offline Reasoning and Accumulated Knowledge
 
-![Nemo's Baby — Your phone. Your AI. Your rules. Neon brain, smartphone and voice artwork](docs/assets/nemos-baby-neon.jpg)
+Private, cumulative intelligence for Android. Formerly Nemo's Baby.
 
 Run **NVIDIA Nemotron-Labs Dory 2.0 4B** or **Qwen2.5 1.5B** locally on your Android phone using llama.cpp and GGUF models. Open-source AI chat with text, offline voice, screenshot OCR and encrypted chat history. No cloud inference. No subscription.
 

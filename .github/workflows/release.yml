@@ -37,6 +37,6 @@ jobs:
           cp release/app-release.apk release/nemos-baby.apk
           (cd release && sha256sum nemos-baby.apk > nemos-baby.apk.sha256)
           gh release create "android-build-$RUN" --repo "$REPO" --target "$REV" --prerelease \
-            --title "Nemo's Baby · Version $RUN" \
+            --title "ORAK · Version $RUN" \
             --notes-file release/release-notes.md \
             "release/$APK" "release/$LEGACY" release/nemos-baby.apk release/nemos-baby.apk.sha256
