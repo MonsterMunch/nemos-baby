@@ -58,6 +58,8 @@ public final class MainActivity extends Activity {
     private final String key=UUID.randomUUID().toString();
     private volatile Process engine;
     private volatile HttpURLConnection active;
+    private volatile okhttp3.Call activeCurationCall;
+    private void cancelCurationCall(){okhttp3.Call call=activeCurationCall;if(call!=null)call.cancel();}
     private volatile boolean closed,ready,busy,generating,cancelRequested,firstText,receivedProgress;
     private long idleRecoveryAt;
     private int activeThreads=6;
@@ -427,7 +429,7 @@ public final class MainActivity extends Activity {
             if(value.startsWith("Chat ")){Matcher id=ids.matcher(value);if(id.find())value=value.substring(0,id.start(1))+UUID.nameUUIDFromBytes(id.group(1).getBytes(java.nio.charset.StandardCharsets.UTF_8))+value.substring(id.end(1));}
             accepted.addLast(m.group(1)+" "+value);while(accepted.size()>180)accepted.removeFirst();
         }
-        for(String line:accepted)report.append(line).append("\n");String acceptance=getPreferences(MODE_PRIVATE).getString("phone_acceptance","");if(!acceptance.isEmpty())report.append("\nExternal ADB runner result (not independently verified) · ").append(new Date(getPreferences(MODE_PRIVATE).getLong("phone_acceptance_time",0))).append("\n").append(acceptance).append("\n");String selfTest=getPreferences(MODE_PRIVATE).getString("selftest_report","");if(!selfTest.isEmpty())report.append("\nBuilt-in device checks · version ").append(getPreferences(MODE_PRIVATE).getString("selftest_version","")).append(" · ").append(new Date(getPreferences(MODE_PRIVATE).getLong("selftest_time",0))).append("\n").append(selfTest);return report.toString();
+        for(String line:accepted)report.append(line).append("\n");String acceptance=getPreferences(MODE_PRIVATE).getString("phone_acceptance","");if(!acceptance.isEmpty())report.append("\nExternal ADB runner result (not independently verified) · ").append(new Date(getPreferences(MODE_PRIVATE).getLong("phone_acceptance_time",0))).append("\n").append(acceptance).append("\n");String selfTest=getPreferences(MODE_PRIVATE).getString("selftest_report","");if(!selfTest.isEmpty())report.append("\nBuilt-in device checks · version ").append(getPreferences(MODE_PRIVATE).getString("selftest_version","")).append(" · ").append(new Date(getPreferences(MODE_PRIVATE).getLong("selftest_time",0))).append("\n").append(selfTest);String failure=getPreferences(MODE_PRIVATE).getString("last_curation_failure","");if(!failure.isEmpty())report.append("\nLast local inference failure (source-free): ").append(failure).append("\n");return report.toString();
     }
     private void showLogs(){
         String report=curationDiagnosticReport();LinearLayout layout=new LinearLayout(this);layout.setOrientation(1);layout.setPadding(dp(12),dp(8),dp(12),dp(8));
@@ -894,7 +896,7 @@ public final class MainActivity extends Activity {
             form.addView(text("Uses the currently loaded local model to propose names, directed relationships and dated claims. Every accepted span must match the original passage verbatim. Claims are still unverified. No model download or network access.",14,TEXT));
             if(stats!=null)form.addView(text(stats[0]+" passages enriched · "+stats[1]+" skipped or deferred after repeated failure · "+stats[2]+" indexed passages",13,MUTED));
             CheckBox enabled=new CheckBox(this);enabled.setText("Enrich one passage at a time when model is idle");enabled.setChecked(getPreferences(MODE_PRIVATE).getBoolean("model_evidence_enabled",false));form.addView(enabled);enabled.setOnCheckedChangeListener((v,checked)->{getPreferences(MODE_PRIVATE).edit().putBoolean("model_evidence_enabled",checked).apply();nextModelEvidence=0;});
-            AlertDialog.Builder d=new AlertDialog.Builder(this).setTitle("Local AI evidence enrichment").setView(form).setNegativeButton("Close",null).setPositiveButton("Enrich one passage",(x,w)->runModelEvidence(true));if(modelEvidenceRunning)d.setNeutralButton("Cancel current pass",(x,w)->{if(modelEvidenceRunning){HttpURLConnection c=active;if(c!=null)c.disconnect();stopEngine();log("Optional model evidence pass cancelled");}});d.show();
+            AlertDialog.Builder d=new AlertDialog.Builder(this).setTitle("Local AI evidence enrichment").setView(form).setNegativeButton("Close",null).setPositiveButton("Enrich one passage",(x,w)->runModelEvidence(true));if(modelEvidenceRunning)d.setNeutralButton("Cancel current pass",(x,w)->{if(modelEvidenceRunning){cancelCurationCall();HttpURLConnection c=active;if(c!=null)c.disconnect();stopEngine();log("Optional model evidence pass cancelled");}});d.show();
         });});
     }
     private void runModelEvidence(boolean manual){
@@ -1361,7 +1363,7 @@ public final class MainActivity extends Activity {
         if(!generating||cancelRequested)return;cancelRequested=true;cancellation=why;log("Cancel "+why+" events="+streamEvents+" replyChars="+answerChars+" reasoningChars="+reasoningChars);state(why+" · reconnecting…",BrainView.LOAD);controls();
         // Killing only the app-owned local child ensures cancellation even if HTTP is blocked.
         Process p=engine;if(p!=null)p.destroyForcibly();
-        HttpURLConnection c=active;if(c!=null)new Thread(c::disconnect,"cancel-http").start();
+        cancelCurationCall();HttpURLConnection c=active;if(c!=null)new Thread(c::disconnect,"cancel-http").start();
     }
     private void ask(){
         if(listening)return;
@@ -1539,7 +1541,7 @@ public final class MainActivity extends Activity {
         if(chatDeletionRunning||busy||backupBusy||imageImporting||ocrRunning||demoCleanupRunning||!vaultReady||SystemClock.elapsedRealtime()<nextChatDeletion||(libraryBusy&&curatingChatId.isEmpty()))return;
         Map<String,?> pending=pendingChatDeletes().getAll();if(pending.isEmpty())return;final String id=pending.containsKey("all")?"all":pending.keySet().iterator().next();final boolean all="all".equals(id);
         chatDeletionRunning=true;libraryBusy=true;controls();
-        if(!curatingChatId.isEmpty()&&(all||id.equals(curatingChatId))){HttpURLConnection connection=active;if(connection!=null)new Thread(connection::disconnect,"cancel-deleted-chat-curation").start();}
+        if(!curatingChatId.isEmpty()&&(all||id.equals(curatingChatId))){cancelCurationCall();HttpURLConnection connection=active;if(connection!=null)new Thread(connection::disconnect,"cancel-deleted-chat-curation").start();}
         chatDeletionWorker.execute(()->{boolean success=false,clean=false;try{synchronized(CHAT_DELETE_LOCK){
             LocalDocuments library=new LocalDocuments(this);if(all)library.deleteAllChatEntries();else library.deleteOrigin("chat:"+id);
             for(String name:new String[]{"chat-curation","chat-curated","chat-curation-attempts","chat-held-backlog"}){SharedPreferences.Editor edit=getSharedPreferences(name,MODE_PRIVATE).edit();if(all)edit.clear();else edit.remove(id);if(!edit.commit())throw new IOException("Could not remove chat curation state");}
@@ -2105,15 +2107,18 @@ public final class MainActivity extends Activity {
         JSONObject request=new JSONObject().put("model","dory").put("stream",true).put("temperature",0.25).put("max_tokens",maxTokens).put("messages",new JSONArray().put(message("system",instruction)).put(message("user",transcript)));
         if(dory(model))request.put("reasoning_budget_tokens",0).put("chat_template_kwargs",new JSONObject().put("enable_thinking",false));
         final long started=SystemClock.elapsedRealtime();long first=-1,last=-1;int chunks=0;String phase="connect/request";int reasoningChars=0,events=0;long lastEvent=-1;java.util.concurrent.atomic.AtomicBoolean deadline=new java.util.concurrent.atomic.AtomicBoolean(false);java.util.concurrent.atomic.AtomicLong lastUseful=new java.util.concurrent.atomic.AtomicLong(0);java.util.concurrent.atomic.AtomicReference<String> timeoutReason=new java.util.concurrent.atomic.AtomicReference<>("");final boolean optionalPass=maxDuration<=45000L;final long hardLimit=optionalPass?maxDuration:InferencePolicy.TOTAL_MS;StringBuilder result=new StringBuilder();boolean ended=false;boolean reset=false;
-        HttpURLConnection c=local("/v1/chat/completions");c.setReadTimeout((int)Math.min(c.getReadTimeout(),maxDuration));active=c;
-        java.util.Timer watchdog=new java.util.Timer("nemo-curation-deadline",true);watchdog.scheduleAtFixedRate(new java.util.TimerTask(){public void run(){long now=SystemClock.elapsedRealtime(),lastProgress=lastUseful.get();String why=now-started>=hardLimit?"total ceiling":!optionalPass&&lastProgress==0&&now-started>=InferencePolicy.FIRST_PROGRESS_MS?"no useful first progress":!optionalPass&&lastProgress>0&&now-lastProgress>=InferencePolicy.IDLE_MS?"stalled token stream":"";if(!why.isEmpty()&&deadline.compareAndSet(false,true)){timeoutReason.set(why);log("Curation watchdog · "+why+" · elapsedMs="+(now-started)+" · session="+engineSession);c.disconnect();}}},1000L,1000L);
-        log("Curation inference start · model="+MODEL_NAMES[model]+" · inputChars="+transcript.length()+" · estimatedInputTokens="+InferencePolicy.estimatedTokens(transcript)+" · outputBudget="+maxTokens+" · connectTimeoutMs="+c.getConnectTimeout()+" · readTimeoutMs="+c.getReadTimeout()+" · totalCeilingMs="+hardLimit+" · session="+engineSession+" · engineAgeMs="+(started-engineStartedAt)+" · savedChars="+curationDone+"/"+curationTotal);
-        try{
-            c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");
-            try(OutputStream out=c.getOutputStream()){out.write(request.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));}
-            phase="response headers";int code=c.getResponseCode();log("Curation inference headers · HTTP="+code+" · ms="+(SystemClock.elapsedRealtime()-started));if(code!=200){reset=code>=500;throw new IOException("Curation inference HTTP "+code);}
+        final long readTimeout=Math.min(95000L,maxDuration);
+        okhttp3.OkHttpClient client=new okhttp3.OkHttpClient.Builder().connectTimeout(5000,java.util.concurrent.TimeUnit.MILLISECONDS).readTimeout(readTimeout,java.util.concurrent.TimeUnit.MILLISECONDS).callTimeout(hardLimit,java.util.concurrent.TimeUnit.MILLISECONDS).retryOnConnectionFailure(false).build();
+        okhttp3.Request httpRequest=new okhttp3.Request.Builder().url("http://127.0.0.1:"+port+"/v1/chat/completions").header("Authorization","Bearer "+key).post(okhttp3.RequestBody.create(okhttp3.MediaType.parse("application/json; charset=utf-8"),request.toString())).build();
+        okhttp3.Call call=client.newCall(httpRequest);activeCurationCall=call;
+        java.util.Timer watchdog=new java.util.Timer("nemo-curation-deadline",true);watchdog.scheduleAtFixedRate(new java.util.TimerTask(){public void run(){long now=SystemClock.elapsedRealtime(),lastProgress=lastUseful.get();String why=now-started>=hardLimit?"total ceiling":!optionalPass&&lastProgress==0&&now-started>=InferencePolicy.FIRST_PROGRESS_MS?"no useful first progress":!optionalPass&&lastProgress>0&&now-lastProgress>=InferencePolicy.IDLE_MS?"stalled token stream":"";if(!why.isEmpty()&&deadline.compareAndSet(false,true)){timeoutReason.set(why);log("Curation watchdog · "+why+" · elapsedMs="+(now-started)+" · session="+engineSession);call.cancel();}}},1000L,1000L);
+        log("Curation inference start · model="+MODEL_NAMES[model]+" · inputChars="+transcript.length()+" · estimatedInputTokens="+InferencePolicy.estimatedTokens(transcript)+" · outputBudget="+maxTokens+" · connectTimeoutMs=5000 · readTimeoutMs="+readTimeout+" · totalCeilingMs="+hardLimit+" · session="+engineSession+" · engineAgeMs="+(started-engineStartedAt)+" · savedChars="+curationDone+"/"+curationTotal);
+        phase="response headers";
+        try(okhttp3.Response response=call.execute()){
+            int code=response.code();log("Curation inference headers · HTTP="+code+" · ms="+(SystemClock.elapsedRealtime()-started));if(code!=200){reset=code>=500;throw new IOException("Curation inference HTTP "+code);}
+            if(response.body()==null)throw new IOException("Empty inference response");
             phase="first content";long lastLogged=started;
-            try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),java.nio.charset.StandardCharsets.UTF_8))){String line;
+            try(BufferedReader r=new BufferedReader(response.body().charStream())){String line;
                 while((line=r.readLine())!=null&&!closed){long tick=SystemClock.elapsedRealtime();if(tick-started>hardLimit||deadline.get()){reset=true;throw new SocketTimeoutException("Curation deadline: "+timeoutReason.get());}if(!line.startsWith("data:"))continue;String data=line.substring(5).trim();if("[DONE]".equals(data)){ended=true;break;}
                     events++;lastEvent=tick;JSONObject event=new JSONObject(data);if(event.has("error")){reset=true;throw new IOException("Curation engine stream error");}
                     JSONArray choices=event.optJSONArray("choices");if(choices==null||choices.length()==0)continue;JSONObject choice=choices.getJSONObject(0);JSONObject delta=choice.optJSONObject("delta");
@@ -2126,9 +2131,12 @@ public final class MainActivity extends Activity {
             log("Curation inference complete · elapsedMs="+(SystemClock.elapsedRealtime()-started)+" · firstContentMs="+(first<0?-1:first-started)+" · contentChunks="+chunks+" · outputChars="+result.length());return result.toString().trim();
         }catch(Exception e){
             if(deadline.get()||e instanceof SocketTimeoutException||e instanceof java.net.ConnectException||e instanceof java.net.SocketException)reset=true;
+            if(e instanceof InterruptedIOException&&!closed&&!call.isCanceled())reset=true;
+            if(deadline.get()&&!closed)reset=true;
+            getPreferences(MODE_PRIVATE).edit().putString("last_curation_failure","phase="+phase+" · "+e.getClass().getSimpleName()+" · elapsedMs="+(SystemClock.elapsedRealtime()-started)+" · firstContentMs="+(first<0?-1:first-started)+" · events="+events+" · outputChars="+result.length()+" · reason="+timeoutReason.get()+" · engineAlive="+(engine!=null&&engine.isAlive())).apply();
             log("Curation inference failed · phase="+phase+" · type="+e.getClass().getSimpleName()+" · elapsedMs="+(SystemClock.elapsedRealtime()-started)+" · firstContentMs="+(first<0?-1:first-started)+" · lastContentAgeMs="+(last<0?-1:SystemClock.elapsedRealtime()-last)+" · outputChars="+result.length()+" · events="+events+" · reasoningChars="+reasoningChars+" · lastEventAgeMs="+(lastEvent<0?-1:SystemClock.elapsedRealtime()-lastEvent)+" · deadline="+deadline.get()+" · timeoutReason="+timeoutReason.get()+" · session="+engineSession+" · engineAgeMs="+(SystemClock.elapsedRealtime()-engineStartedAt)+" · engineAlive="+(engine!=null&&engine.isAlive())+" · reset="+reset);
             if(reset&&!closed){stopEngine();log("Curation stopped stalled local engine; will reload cached weights before retry");}throw e;
-        }finally{watchdog.cancel();c.disconnect();active=null;}
+        }finally{watchdog.cancel();call.cancel();if(activeCurationCall==call)activeCurationCall=null;client.connectionPool().evictAll();}
     }
 
     private void curateNextWeb(){
@@ -2411,5 +2419,5 @@ public final class MainActivity extends Activity {
     private void startGenerationProtection(){if(!foreground)return;try{startForegroundService(new Intent(this,GenerationService.class));log("Generation foreground service requested");}catch(Exception e){log("Foreground generation protection unavailable: "+e.getClass().getSimpleName());}}
     private void stopGenerationProtection(){try{stopService(new Intent(this,GenerationService.class));}catch(Exception ignored){}}
     private void stopEngine(){Process p=engine;if(p!=null)p.destroyForcibly();engine=null;ready=false;}
-    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();chatDeletionWorker.shutdown();imageWorker.shutdownNow();knowledgeReader.shutdownNow();diagnosticWriter.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;cancelCurationCall();stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();chatDeletionWorker.shutdown();imageWorker.shutdownNow();knowledgeReader.shutdownNow();diagnosticWriter.shutdownNow();super.onDestroy();}
 }
