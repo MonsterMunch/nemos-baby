@@ -1485,26 +1485,95 @@ public final class MainActivity extends Activity {
         }));rename.show();
     }
 
+
+    private boolean demoWritePending;
+    private static final int MEETING_DONE=0xff79e6a3,MEETING_RUNNING=0xff6edbff,MEETING_QUEUED=0xffffca75,MEETING_DEFERRED=0xffff8c99,MEETING_DEMO=0xffc7a6ff;
+    private static boolean isKnownDemo(JSONObject note){
+        if(!note.optBoolean("demo"))return false;String raw=note.optString("transcript");
+        return raw.equals(DemoMeeting.TRANSCRIPT)||raw.equals(DemoMeeting.SUPPLIER_REVIEW)||raw.equals(DemoMeeting.PILOT_REVIEW);
+    }
     private void addDemoMeeting(){
+        if(demoWritePending){Toast.makeText(this,"Demo meetings are being prepared",Toast.LENGTH_SHORT).show();return;}
+        demoWritePending=true;
         final String[] titles={"DEMO · Project Lantern launch","DEMO · Project Lantern supplier review","DEMO · Project Lantern pilot review"};
         final String[] transcripts={DemoMeeting.TRANSCRIPT,DemoMeeting.SUPPLIER_REVIEW,DemoMeeting.PILOT_REVIEW};
-        imageWorker.execute(()->{int saved=0;try{
-            ChatVault vault=new ChatVault(this,true);SharedPreferences.Editor q=getSharedPreferences("meeting-curation",MODE_PRIVATE).edit();
-            for(int i=0;i<titles.length;i++){String id=UUID.randomUUID().toString();long now=System.currentTimeMillis()+i;
+        imageWorker.execute(()->{int saved=0;boolean success=false;try{
+            ChatVault vault=new ChatVault(this,true);JSONArray existing=vault.load();Set<String> present=new HashSet<>();
+            for(int i=0;i<existing.length();i++){JSONObject item=existing.optJSONObject(i);if(item!=null&&isKnownDemo(item))present.add(item.optString("transcript"));}
+            SharedPreferences.Editor q=getSharedPreferences("meeting-curation",MODE_PRIVATE).edit();
+            for(int i=0;i<titles.length;i++){if(present.contains(transcripts[i]))continue;String id=UUID.randomUUID().toString();long now=System.currentTimeMillis()+i;
                 JSONObject note=new JSONObject().put("id",id).put("title",titles[i]).put("titleEdited",true).put("created",now).put("updated",now).put("complete",true).put("demo",true).put("transcript",transcripts[i]);vault.save(note,false);q.putLong(id,Long.MIN_VALUE+i);saved++;}
-            if(!q.commit())throw new IOException("Demo queue save failed");log("Demo series saved and queued · count="+saved);
+            if(!q.commit())throw new IOException("Demo queue save failed");success=true;log("Demo series ensured · created="+saved+" · already present="+present.size());
         }catch(Exception e){log("Demo meeting failed · "+e.getClass().getSimpleName());}
-        final int count=saved;runOnUiThread(()->{if(closed||!foreground)return;if(count>0){nextMeetingCuration=0;showSavedMeetings();}else Toast.makeText(this,"Could not create demo meetings",Toast.LENGTH_LONG).show();});});
+        final int count=saved;final boolean ok=success;runOnUiThread(()->{demoWritePending=false;if(closed||!foreground)return;if(ok){if(count>0)nextMeetingCuration=0;Toast.makeText(this,count==0?"All three demo meetings already exist":count+" demo meeting(s) added",Toast.LENGTH_SHORT).show();showSavedMeetings();}else Toast.makeText(this,"Could not create demo meetings · try Refresh",Toast.LENGTH_LONG).show();});});
+    }
+    private static int duplicateDemoCount(List<JSONObject> rows){
+        Set<String> seen=new HashSet<>();int duplicates=0;for(JSONObject row:rows)if(isKnownDemo(row)&&!seen.add(row.optString("transcript")))duplicates++;return duplicates;
+    }
+    private void confirmDuplicateDemoCleanup(AlertDialog parent){
+        if(busy||libraryBusy||MeetingService.active||demoWritePending){Toast.makeText(this,"Wait until the current operation finishes",Toast.LENGTH_SHORT).show();return;}
+        new AlertDialog.Builder(this).setTitle("Remove duplicate demo meetings?").setMessage("Keep the most complete copy of each identical built-in fictional transcript. Delete extra demo copies, their notes, corrections and indexed evidence. Your real meetings and non-identical demos are untouched.").setNegativeButton("Cancel",null).setPositiveButton("Remove duplicates",(d,w)->{
+            if(busy||libraryBusy||MeetingService.active||demoWritePending)return;libraryBusy=true;controls();
+            imageWorker.execute(()->{int removed=0;boolean ok=false;try{
+                ChatVault vault=new ChatVault(this,true);JSONArray notes=vault.load();Map<String,List<JSONObject>> groups=new HashMap<>();
+                for(int i=0;i<notes.length();i++){JSONObject row=notes.optJSONObject(i);if(row!=null&&isKnownDemo(row))groups.computeIfAbsent(row.optString("transcript"),k->new ArrayList<>()).add(row);}
+                LocalDocuments library=new LocalDocuments(this);SharedPreferences queue=getSharedPreferences("meeting-curation",MODE_PRIVATE);
+                for(List<JSONObject> group:groups.values()){
+                    group.sort((x,y)->{int cmp=Boolean.compare(y.optBoolean("curated"),x.optBoolean("curated"));if(cmp!=0)return cmp;cmp=Integer.compare(y.optInt("summaryOffset"),x.optInt("summaryOffset"));if(cmp!=0)return cmp;return Long.compare(x.optLong("created"),y.optLong("created"));});
+                    for(int i=1;i<group.size();i++){String id=group.get(i).getString("id");library.deleteOrigin("meeting:"+id);if(!queue.edit().remove(id).commit())throw new IOException("Queue cleanup failed");if(!vault.delete(id))throw new IOException("Demo deletion failed");getSharedPreferences("meeting-curation-errors",MODE_PRIVATE).edit().remove(id).apply();getSharedPreferences("meeting-curation-attempts",MODE_PRIVATE).edit().remove(id).apply();removed++;}
+                }ok=true;log("Duplicate demo cleanup · removed="+removed);
+            }catch(Exception e){log("Duplicate demo cleanup incomplete · removed="+removed+" · "+e.getClass().getSimpleName());}
+            final int count=removed;final boolean success=ok;runOnUiThread(()->{if(closed)return;libraryBusy=false;controls();if(foreground){parent.dismiss();Toast.makeText(this,count+" duplicate demo(s) removed"+(success?"":" · cleanup incomplete, retry"),Toast.LENGTH_LONG).show();showSavedMeetings();}});
+            });
+        }).show();
+    }
+    private int meetingStatusColor(JSONObject row){
+        if(row.optBoolean("curated"))return MEETING_DONE;if(row.optString("id").equals(curatingMeetingId))return MEETING_RUNNING;
+        if(!getSharedPreferences("meeting-curation-errors",MODE_PRIVATE).getString(row.optString("id"),"").isEmpty())return MEETING_DEFERRED;return MEETING_QUEUED;
+    }
+    private int meetingCoverage(JSONObject row){if(row.optBoolean("curated"))return 100;int length=row.optString("transcript").length();int done=row.optString("id").equals(curatingMeetingId)?Math.max(row.optInt("summaryOffset"),curationDone):row.optInt("summaryOffset");return length<=0?0:Math.min(100,Math.max(0,(int)(100L*done/length)));}
+    private String meetingListStatus(JSONObject row){
+        if(row.optBoolean("curated"))return "Complete · 100%";
+        int pct=meetingCoverage(row);String id=row.optString("id");
+        if(id.equals(curatingMeetingId))return "Running locally · "+pct+"% saved";
+        if(!getSharedPreferences("meeting-curation-errors",MODE_PRIVATE).getString(id,"").isEmpty()){
+            return "Deferred · "+pct+"% saved · "+(getSharedPreferences("meeting-curation",MODE_PRIVATE).getLong(id,0)==Long.MAX_VALUE?"manual retry":"retry queued");
+        }return (ready?"Queued":"Awaiting loaded model")+" · "+pct+"% saved";
+    }
+    private void styleMeetingRow(JSONObject row,View stripe,TextView title,TextView status,TextView date,ProgressBar bar,View item){
+        int color=meetingStatusColor(row);stripe.setBackgroundColor(color);title.setText(meetingTitle(row));title.setTextColor(row.optBoolean("demo")?MEETING_DEMO:TEXT);
+        status.setText(meetingListStatus(row));status.setTextColor(color);date.setText(meetingDate(row)+(row.optBoolean("complete")?"":" · partial recording"));bar.setProgressTintList(android.content.res.ColorStateList.valueOf(color));bar.setProgress(meetingCoverage(row));bar.setVisibility(row.optBoolean("curated")?View.GONE:View.VISIBLE);
+        item.setContentDescription(meetingTitle(row)+" · "+meetingListStatus(row)+" · "+meetingDate(row)+" · long press to rename");
     }
     private void showSavedMeetings(){
         imageWorker.execute(()->{JSONArray data=null;try{data=new ChatVault(this,true).load();}catch(Exception e){log("Meeting vault unavailable · "+e.getClass().getSimpleName());}
             final JSONArray notes=data;runOnUiThread(()->{if(closed||!foreground)return;if(notes==null){Toast.makeText(this,"Meeting notes unavailable",Toast.LENGTH_LONG).show();return;}
                 ArrayList<JSONObject> rows=new ArrayList<>();for(int i=0;i<notes.length();i++)if(notes.optJSONObject(i)!=null)rows.add(notes.optJSONObject(i));rows.sort((a,b)->Long.compare(b.optLong("created",b.optLong("updated")),a.optLong("created",a.optLong("updated"))));
                 if(rows.isEmpty()){new AlertDialog.Builder(this).setTitle("Saved meetings").setMessage("No transcripts yet").setNeutralButton("Add demo",(d,w)->addDemoMeeting()).setPositiveButton("Close",null).show();return;}
-                LinearLayout list=new LinearLayout(this);list.setOrientation(1);list.setPadding(dp(20),dp(2),dp(20),dp(2));ScrollView scroll=new ScrollView(this);scroll.addView(list);
+                LinearLayout list=new LinearLayout(this);list.setOrientation(1);list.setPadding(dp(16),dp(8),dp(16),dp(8));list.setBackgroundColor(BG);ScrollView scroll=new ScrollView(this);scroll.addView(list);
                 AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Saved meetings").setView(scroll).setNegativeButton("Close",null).setNeutralButton("Refresh",(d,w)->showSavedMeetings()).setPositiveButton("Add demo",(d,w)->addDemoMeeting()).create();
-                for(JSONObject row:rows){LinearLayout item=new LinearLayout(this);item.setOrientation(1);item.setPadding(dp(2),dp(5),dp(2),dp(5));item.setBackground(surface(PANEL,4,0));TextView title=text(meetingTitle(row),16,TEXT);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);item.addView(title);TextView date=text(meetingDate(row)+(row.optBoolean("curated")?"":" · "+meetingCurationStatus(row))+(row.optBoolean("complete")?"":" · partial recording"),12,MUTED);item.addView(date);item.setOnClickListener(v->{dialog.dismiss();showMeetingNote(row);});item.setOnLongClickListener(v->{renameMeeting(row,dialog);return true;});item.setContentDescription(meetingTitle(row)+" · "+meetingDate(row)+" · long press to rename");list.addView(item,new LinearLayout.LayoutParams(-1,-2));View rule=new View(this);rule.setBackgroundColor(EDGE);list.addView(rule,new LinearLayout.LayoutParams(-1,dp(1)));}
+                int duplicates=duplicateDemoCount(rows);if(duplicates>0){Button cleanup=button("Remove "+duplicates+" duplicate demo(s)",PANEL,MEETING_DEMO);list.addView(cleanup,new LinearLayout.LayoutParams(-1,dp(44)));cleanup.setOnClickListener(v->confirmDuplicateDemoCleanup(dialog));}
+                Map<String,Runnable> live=new HashMap<>();Map<String,JSONObject[]> current=new HashMap<>();
+                for(JSONObject row:rows){
+                    String id=row.optString("id");JSONObject[] state={row};current.put(id,state);
+                    LinearLayout item=new LinearLayout(this);item.setGravity(Gravity.CENTER_VERTICAL);item.setOrientation(0);item.setBackground(surface(PANEL,8,EDGE));item.setPadding(dp(8),dp(8),dp(8),dp(8));
+                    View stripe=new View(this);LinearLayout.LayoutParams strip=new LinearLayout.LayoutParams(dp(4),-1);strip.rightMargin=dp(10);item.addView(stripe,strip);
+                    LinearLayout details=new LinearLayout(this);details.setOrientation(1);item.addView(details,new LinearLayout.LayoutParams(0,-2,1));
+                    TextView title=text("",16,TEXT);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);details.addView(title);
+                    TextView status=text("",13,MEETING_QUEUED);status.setTypeface(null,Typeface.BOLD);details.addView(status);
+                    TextView date=text("",12,MUTED);details.addView(date);
+                    ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(100);details.addView(bar,new LinearLayout.LayoutParams(-1,dp(4)));
+                    Runnable update=()->styleMeetingRow(state[0],stripe,title,status,date,bar,item);live.put(id,update);update.run();
+                    item.setOnClickListener(v->{dialog.dismiss();showMeetingNote(state[0]);});item.setOnLongClickListener(v->{renameMeeting(state[0],dialog);return true;});
+                    LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(7);list.addView(item,params);
+                }
                 dialog.show();
+                ui.postDelayed(new Runnable(){public void run(){if(closed||!dialog.isShowing())return;imageWorker.execute(()->{
+                    JSONArray fresh=null;try{fresh=new ChatVault(MainActivity.this,true).load();}catch(Exception ignored){}final JSONArray updated=fresh;runOnUiThread(()->{if(closed||!dialog.isShowing())return;
+                        if(updated!=null)for(int i=0;i<updated.length();i++){JSONObject row=updated.optJSONObject(i);if(row==null)continue;String id=row.optString("id");JSONObject[] state=current.get(id);if(state!=null){state[0]=row;live.get(id).run();}}
+                        ui.postDelayed(this,2500);
+                    });
+                });}},2500);
             });
         });
     }
@@ -1523,11 +1592,11 @@ public final class MainActivity extends Activity {
         Toast.makeText(this,ready?"Meeting prioritised for local curation":"Meeting queued · load a cached model to curate",Toast.LENGTH_LONG).show();
         log("Meeting curation prioritised · id="+id);
     }
-    private String meetingNotesHeading(JSONObject note){int total=note.optString("transcript").length();int done=note.optBoolean("curated")?total:Math.max(0,Math.min(total,note.optInt("summaryOffset",0)));int pct=total==0?0:(int)(100L*done/total);return "AI notes · "+meetingCurationStatus(note)+"\n"+(note.optBoolean("curated")?"Complete":"Partial · "+pct+"% transcript covered")+" · AI-generated, verify against source"+(note.optBoolean("demo")?" · FICTIONAL DEMO":"");}
+    private String meetingNotesHeading(JSONObject note){int total=note.optString("transcript").length();int done=note.optBoolean("curated")?total:Math.max(0,Math.min(total,note.optInt("summaryOffset",0)));int pct=total==0?0:(int)(100L*done/total);return "AI notes · "+meetingCurationStatus(note)+"\n"+(note.optBoolean("curated")?"100% transcript covered":"Partial · "+pct+"% transcript covered")+" · AI-generated, verify against source"+(note.optBoolean("demo")?" · FICTIONAL DEMO":"");}
     private void showMeetingNote(JSONObject note){
         final JSONObject[] shown={note};
         LinearLayout body=new LinearLayout(this);body.setOrientation(1);body.setPadding(dp(16),dp(8),dp(16),dp(8));
-        TextView heading=text(meetingNotesHeading(note),14,ACCENT);body.addView(heading);
+        TextView heading=text(meetingNotesHeading(note),14,meetingStatusColor(note));body.addView(heading);
         TextView content=text("",15,TEXT);content.setTextIsSelectable(true);renderMarkdown(content,note.optString("summary",""));body.addView(content);
         body.addView(text("Full transcript · original ASR",15,ACCENT));TextView source=text(note.optString("transcript"),15,TEXT);source.setTextIsSelectable(true);body.addView(source);
         ScrollView sc=new ScrollView(this);sc.addView(body);final String[] rendered={note.optString("summary","")};
@@ -1560,7 +1629,7 @@ public final class MainActivity extends Activity {
         });dialog.show();
         ui.postDelayed(new Runnable(){public void run(){if(closed||!dialog.isShowing())return;imageWorker.execute(()->{
             JSONObject fresh=null;try{fresh=new ChatVault(MainActivity.this,true).read(note.optString("id"));}catch(Exception ignored){}
-            final JSONObject updated=fresh;runOnUiThread(()->{if(closed||!dialog.isShowing())return;if(updated==null){ui.postDelayed(this,3000);return;}shown[0]=updated;String notes=updated.optString("summary");heading.setText(meetingNotesHeading(updated));if(!notes.equals(rendered[0])){int y=sc.getScrollY();rendered[0]=notes;renderMarkdown(content,notes);sc.post(()->sc.scrollTo(0,y));}if(!updated.optString("transcript").contentEquals(source.getText()))source.setText(updated.optString("transcript"));dialog.setTitle(meetingTitle(updated));ui.postDelayed(this,3000);});
+            final JSONObject updated=fresh;runOnUiThread(()->{if(closed||!dialog.isShowing())return;if(updated==null){ui.postDelayed(this,3000);return;}shown[0]=updated;String notes=updated.optString("summary");heading.setText(meetingNotesHeading(updated));heading.setTextColor(meetingStatusColor(updated));if(!notes.equals(rendered[0])){int y=sc.getScrollY();rendered[0]=notes;renderMarkdown(content,notes);sc.post(()->sc.scrollTo(0,y));}if(!updated.optString("transcript").contentEquals(source.getText()))source.setText(updated.optString("transcript"));dialog.setTitle(meetingTitle(updated));ui.postDelayed(this,3000);});
         });}},1500);
     }
     private void showSpeakerTurns(JSONObject note){

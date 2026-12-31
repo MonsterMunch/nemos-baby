@@ -1,8 +1,7 @@
 ## What's new
-- Persistent local evidence graph with source-specific entity identifiers, bounded passage links, and review-driven canonical identities. Undo recomputes identity decisions; explicit different-person decisions take precedence.
-- GraphRAG traversal and reciprocal rank fusion alongside BM25 and optional MiniLM. Evidence links resolve to original encrypted excerpts. Use “demo” in search for fictional evidence.
-- Knowledge graph explorer with a visual neighbourhood, source links, encrypted alias correction, observed source timestamps and an optional weekly in-library review reminder. Candidate relationships and AI notes remain unverified.
-- Three linked fictional Project Lantern meetings demonstrate evolving claims, alias ambiguity and conflicting dates.
-- Smaller meeting sections on retry, saved transcript offsets, engine-session correlation, response phase and reasoning/event diagnostics, and a wall-clock inference watchdog.
+- Meeting list uses explicit colour-coded status and live saved coverage: green complete, cyan running, amber queued, coral deferred; violet titles denote fictional demo meetings. Labels remain visible independently of colour.
+- Meeting status refreshes without closing the list, preserving scroll position. Detail headers use the same status colours.
+- Add Demo is idempotent and only creates missing built-in demo records. Existing duplicate built-in fictional transcripts can be cleaned up on explicit confirmation, keeping the most complete copy and removing its duplicates from the queue and local evidence index.
+- Retains Version 60's local GraphRAG, review-driven identities, graph explorer, three fictional meetings and adaptive curation diagnostics.
 
-Device validation is pending. Relationship extraction remains conservative (source wording and co-mentions); temporal contradiction classification is not complete. The socket timeout is not confirmed resolved until the phone is retested.
+Device validation pending. Temporal contradiction classification and broader relationship extraction remain open; the long-meeting inference timeout still requires physical-device confirmation.
