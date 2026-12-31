@@ -33,10 +33,11 @@ jobs:
       - name: Reuse unchanged native payload from verified release
         run: |
           set -euo pipefail
-          if [[ "$(git hash-object scripts/build-engine.sh)" != "f296f709f790942d9c56ff5f9e16732654db7803" || "$(git hash-object scripts/build-tinyasr.sh)" != "ddadcdf4610c55d458b9c88c8c3c0797aa6bfdcb" || "$(git hash-object scripts/tinyasr-jni.c)" != "119009a83384ea1b06bc8898145efde8259b62b5" ]]; then
-            echo "Native inputs changed; rebuild required"
-            exit 0
-          fi
+          engine_reuse=false
+          asr_reuse=false
+          if [[ "$(git hash-object scripts/build-engine.sh)" = "f296f709f790942d9c56ff5f9e16732654db7803" ]]; then engine_reuse=true; fi
+          if [[ "$(git hash-object scripts/build-tinyasr.sh)" = "ddadcdf4610c55d458b9c88c8c3c0797aa6bfdcb" && "$(git hash-object scripts/tinyasr-jni.c)" = "119009a83384ea1b06bc8898145efde8259b62b5" ]]; then asr_reuse=true; fi
+          if ! $engine_reuse && ! $asr_reuse; then exit 0; fi
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
           tools="$ANDROID_HOME/build-tools/35.0.0"
@@ -53,14 +54,28 @@ jobs:
           }
           if reuse; then
             mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/tinyasr
-            cp "$work/lib/arm64-v8a/"*.so app/src/main/jniLibs/arm64-v8a/
-            chmod 755 app/src/main/jniLibs/arm64-v8a/libdory.so
-            cp "$work/assets/llama.cpp-LICENSE.txt" app/src/main/assets/
-            cp "$work/assets/tinyasr/"* app/src/main/assets/tinyasr/
+            if $engine_reuse; then
+              cp "$work/lib/arm64-v8a/libdory.so" app/src/main/jniLibs/arm64-v8a/
+              chmod 755 app/src/main/jniLibs/arm64-v8a/libdory.so
+              cp "$work/assets/llama.cpp-LICENSE.txt" app/src/main/assets/
+            fi
+            if $asr_reuse; then
+              cp "$work/lib/arm64-v8a/libnemo_asr.so" app/src/main/jniLibs/arm64-v8a/
+              cp "$work/assets/tinyasr/"* app/src/main/assets/tinyasr/
+            fi
             echo "Reused verified native engine and speech binaries (weights are downloaded once by the app)"
           else
             echo "Verified reuse unavailable; rebuilding pinned native sources"
           fi
+      - name: Cache pinned TinyASR native build
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/jniLibs/arm64-v8a/libnemo_asr.so
+            app/src/main/assets/tinyasr/LICENSE.txt
+            app/src/main/assets/tinyasr/NOTICE.txt
+            app/src/main/assets/tinyasr/Silero-LICENSE.txt
+          key: nemo-asr-arm64-${{ hashFiles('scripts/build-tinyasr.sh', 'scripts/tinyasr-jni.c', 'scripts/tinyasr-confidence.py') }}
       - name: Build native components only when needed
         run: |
           set -euo pipefail

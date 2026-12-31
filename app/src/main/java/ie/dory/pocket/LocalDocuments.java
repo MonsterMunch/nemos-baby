@@ -26,6 +26,7 @@ import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.*;
 import java.security.KeyStore;
+import java.security.GeneralSecurityException;
 import java.util.*;
 import java.util.regex.*;
 import javax.crypto.*;
@@ -93,13 +94,13 @@ final class LocalDocuments {
             db.execSQL("CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY,chars INTEGER NOT NULL,parts INTEGER NOT NULL)");
             db.execSQL("CREATE TABLE IF NOT EXISTS chunks(doc TEXT NOT NULL,part INTEGER NOT NULL,len INTEGER NOT NULL,PRIMARY KEY(doc,part))");
             db.execSQL("CREATE TABLE IF NOT EXISTS postings(term TEXT NOT NULL,doc TEXT NOT NULL,part INTEGER NOT NULL,tf INTEGER NOT NULL,PRIMARY KEY(term,doc,part))");
-            db.execSQL("CREATE INDEX IF NOT EXISTS postings_doc ON postings(doc)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS postings_doc ON postings(doc)");db.execSQL("CREATE TABLE IF NOT EXISTS semantic_vectors(doc TEXT NOT NULL,part INTEGER NOT NULL,vector BLOB NOT NULL,PRIMARY KEY(doc,part))");
             db.execSQL("CREATE TABLE IF NOT EXISTS fingerprints(fingerprint TEXT NOT NULL,doc TEXT PRIMARY KEY)");db.execSQL("CREATE INDEX IF NOT EXISTS fingerprints_value ON fingerprints(fingerprint)");db.execSQL("CREATE TABLE IF NOT EXISTS origins(origin TEXT NOT NULL,doc TEXT PRIMARY KEY)");db.execSQL("CREATE INDEX IF NOT EXISTS origins_origin ON origins(origin)");db.execSQL("CREATE TABLE IF NOT EXISTS web_cache(cachekey TEXT PRIMARY KEY,doc TEXT NOT NULL)");db.execSQL("CREATE TABLE IF NOT EXISTS web_docs(doc TEXT PRIMARY KEY)");db.execSQL("CREATE TABLE IF NOT EXISTS folder_seen(signature TEXT PRIMARY KEY)");db.execSQL("CREATE INDEX IF NOT EXISTS web_cache_doc ON web_cache(doc)");
             if(!reconciled){reconcile(db);reconciled=true;}return db;
         }catch(Exception e){db.close();throw e;}
     }
     private void removeIndex(SQLiteDatabase db,String id){
-        db.delete("fingerprints","doc=?",new String[]{id});db.delete("origins","doc=?",new String[]{id});db.delete("web_cache","doc=?",new String[]{id});db.delete("web_docs","doc=?",new String[]{id});db.delete("postings","doc=?",new String[]{id});db.delete("chunks","doc=?",new String[]{id});db.delete("docs","id=?",new String[]{id});
+        db.delete("semantic_vectors","doc=?",new String[]{id});db.delete("fingerprints","doc=?",new String[]{id});db.delete("origins","doc=?",new String[]{id});db.delete("web_cache","doc=?",new String[]{id});db.delete("web_docs","doc=?",new String[]{id});db.delete("postings","doc=?",new String[]{id});db.delete("chunks","doc=?",new String[]{id});db.delete("docs","id=?",new String[]{id});
     }
     private void reconcile(SQLiteDatabase db)throws Exception{
         Set<String> files=ids(),known=new HashSet<>();
@@ -223,7 +224,7 @@ final class LocalDocuments {
     void clear()throws Exception{
         ArrayList<String> aliases=Collections.list(keys.aliases());for(String alias:aliases)if(alias.startsWith(PREFIX)||alias.equals(INDEX_KEY))keys.deleteEntry(alias);
         for(String id:ids())file(id).delete();
-        File index=new File(context.getFilesDir(),"document-index-v2.db");if(index.exists()&&!SQLiteDatabase.deleteDatabase(index))throw new IOException("Could not remove index");reconciled=false;indexKey=null;
+        File index=new File(context.getFilesDir(),"document-index-v2.db");if(index.exists()&&!SQLiteDatabase.deleteDatabase(index))throw new IOException("Could not remove index");reconciled=false;indexKey=null;VectorCrypto.reset(context);
     }
     boolean folderSeen(String signature)throws Exception{
         try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT 1 FROM folder_seen WHERE signature=?",new String[]{hash(termMac(),signature)})){return c.moveToFirst();}
@@ -405,9 +406,34 @@ final class LocalDocuments {
         ArrayList<Match> ranked=new ArrayList<>(top);ranked.sort((a,b)->Double.compare(b.score,a.score));JSONArray result=new JSONArray();Set<String> unique=new HashSet<>();
         String lastId=null;JSONObject doc=null;
         for(Match m:ranked){if(!m.id.equals(lastId)){doc=read(m.id);lastId=m.id;}if(doc==null)continue;JSONObject row=doc.getJSONArray("chunks").getJSONObject(m.part);String excerpt=row.getString("text");if(!unique.add(excerpt))continue;
-            JSONObject hit=new JSONObject().put("id",m.id).put("title",doc.getString("name")).put("location",row.getString("location")).put("excerpt",excerpt);if(WebRetrieval.safeLink(row.optString("url")))hit.put("url",row.getString("url"));result.put(hit);if(result.length()>=Math.max(1,Math.min(30,limit)))break;}
+            JSONObject hit=new JSONObject().put("id",m.id).put("part",m.part).put("title",doc.getString("name")).put("location",row.getString("location")).put("excerpt",excerpt);if(WebRetrieval.safeLink(row.optString("url")))hit.put("url",row.getString("url"));result.put(hit);if(result.length()>=Math.max(1,Math.min(30,limit)))break;}
         if(result.length()==0)throw new IOException("No relevant text in your local library; try other search terms");return result;
     }
+    private static final int VECTOR_LIMIT=20000;
+    int[] semanticCounts()throws Exception{try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT (SELECT COUNT(*) FROM semantic_vectors),(SELECT COUNT(*) FROM chunks)",null)){return c.moveToFirst()?new int[]{c.getInt(0),c.getInt(1)}:new int[]{0,0};}}
+    void clearSemantic()throws Exception{try(SQLiteDatabase db=database()){db.delete("semantic_vectors",null,null);}VectorCrypto.reset(context);}
+    int indexSemanticBatch(int limit)throws Exception{
+        if(!SemanticEncoder.ready(context)||dir.getUsableSpace()<RESERVE+4L*1024*1024)return 0;
+        int[] counts=semanticCounts();int allowance=Math.min(limit,VECTOR_LIMIT-counts[0]);if(allowance<=0||counts[0]>=counts[1])return 0;
+        ArrayList<Match> pending=new ArrayList<>();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT c.doc,c.part FROM chunks c LEFT JOIN semantic_vectors v ON c.doc=v.doc AND c.part=v.part WHERE v.doc IS NULL ORDER BY c.doc,c.part LIMIT ?",new String[]{String.valueOf(allowance)})){while(c.moveToNext())pending.add(new Match(c.getString(0),c.getInt(1)));}
+        if(pending.isEmpty())return 0;VectorCrypto crypto=new VectorCrypto(context);int completed=0;try(SemanticEncoder encoder=new SemanticEncoder(context);SQLiteDatabase db=database()){String last="";JSONObject doc=null;for(Match m:pending){if(Thread.currentThread().isInterrupted())break;if(!last.equals(m.id)){doc=read(m.id);last=m.id;}if(doc==null)continue;String text=doc.getJSONArray("chunks").getJSONObject(m.part).getString("text");float[] vector=encoder.encode(text);db.execSQL("INSERT OR REPLACE INTO semantic_vectors(doc,part,vector) SELECT doc,part,? FROM chunks WHERE doc=? AND part=?",new Object[]{crypto.encrypt(m.id,m.part,vector),m.id,m.part});completed++;}}
+        return completed;
+    }
+    JSONArray searchHybrid(String query,int limit)throws Exception{
+        JSONArray lexical=new JSONArray();try{lexical=search(query,30);}catch(IOException ignored){}
+        if(!context.getSharedPreferences("semantic-model",0).getBoolean("enabled",true)||!SemanticEncoder.ready(context))return limitHits(lexical,limit);
+        JSONArray semantic=new JSONArray();
+        try{
+            if(semanticCounts()[0]==0)return limitHits(lexical,limit);
+            float[] wanted;try(SemanticEncoder encoder=new SemanticEncoder(context)){wanted=encoder.encode(query);}
+            VectorCrypto crypto=new VectorCrypto(context);PriorityQueue<Match> top=new PriorityQueue<>(Comparator.comparingDouble(m->m.score));
+            try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT doc,part,vector FROM semantic_vectors LIMIT "+VECTOR_LIMIT,null)){while(c.moveToNext()){Match m=new Match(c.getString(0),c.getInt(1));try{float[] v=crypto.decrypt(m.id,m.part,c.getBlob(2));double score=0;for(int j=0;j<v.length;j++)score+=(double)v[j]*wanted[j];if(score>=.20){m.score=score;keep(top,m);}}catch(GeneralSecurityException ignored){}}}
+            ArrayList<Match> ranked=new ArrayList<>(top);ranked.sort((a,b)->Double.compare(b.score,a.score));for(Match m:ranked){JSONObject doc=read(m.id);if(doc==null)continue;JSONObject part=doc.getJSONArray("chunks").getJSONObject(m.part);JSONObject hit=new JSONObject().put("id",m.id).put("part",m.part).put("title",doc.getString("name")).put("location",part.getString("location")).put("excerpt",part.getString("text")).put("similarity",m.score);if(WebRetrieval.safeLink(part.optString("url")))hit.put("url",part.getString("url"));semantic.put(hit);}
+        }catch(Exception e){android.util.Log.w("NemoSemantic","Semantic search deferred: "+e.getClass().getSimpleName());}
+        Map<String,Double> scores=new HashMap<>();Map<String,JSONObject> entries=new HashMap<>();for(JSONArray list:new JSONArray[]{lexical,semantic})for(int i=0;i<list.length();i++){JSONObject h=list.getJSONObject(i);String k=h.getString("id")+":"+h.optInt("part");scores.merge(k,1.0/(20+i),Double::sum);entries.put(k,h);}
+        ArrayList<String> ranking=new ArrayList<>(scores.keySet());ranking.sort((a,b)->Double.compare(scores.get(b),scores.get(a)));JSONArray merged=new JSONArray();Set<String> unique=new HashSet<>();for(String k:ranking){JSONObject hit=entries.get(k);if(unique.add(hit.getString("excerpt")))merged.put(hit);if(merged.length()>=Math.max(1,Math.min(30,limit)))break;}return limitHits(merged,limit);
+    }
+    private static JSONArray limitHits(JSONArray hits,int limit)throws IOException{if(hits.length()==0)throw new IOException("No relevant text in your local library; try different search terms");JSONArray result=new JSONArray();for(int i=0;i<Math.min(hits.length(),Math.max(1,Math.min(30,limit)));i++)result.put(hits.opt(i));return result;}
     static String evidence(JSONArray sources){StringBuilder b=new StringBuilder();for(int i=0;i<sources.length();i++){JSONObject s=sources.optJSONObject(i);if(s!=null)b.append("[").append(i+1).append("] ").append(JSONObject.quote(s.optString("title"))).append(" ").append(JSONObject.quote(s.optString("location"))).append(": ").append(JSONObject.quote(s.optString("excerpt"))).append("\n");}return b.toString();}
     static JSONArray citationMetadata(JSONArray sources)throws JSONException{JSONArray list=new JSONArray();for(int i=0;i<sources.length();i++){JSONObject s=sources.getJSONObject(i);JSONObject item=new JSONObject().put("title",s.getString("title")).put("location",s.getString("location"));if(WebRetrieval.safeLink(s.optString("url")))item.put("url",s.getString("url"));list.put(item);}return list;}
 }

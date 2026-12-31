@@ -1,0 +1,37 @@
+{
+  "sampleRate": 16000,
+  "format": "s16le",
+  "synthetic": true,
+  "turns": [
+    {
+      "speaker": 1,
+      "startMs": 500,
+      "endMs": 3690,
+      "text": "Could we move the fictional Atlas review to Thursday?"
+    },
+    {
+      "speaker": 2,
+      "startMs": 4390,
+      "endMs": 7935,
+      "text": "Yes, I will update the agenda by Wednesday afternoon."
+    },
+    {
+      "speaker": 1,
+      "startMs": 8635,
+      "endMs": 10885,
+      "text": "Thanks. We have not agreed a budget yet."
+    },
+    {
+      "speaker": 2,
+      "startMs": 11585,
+      "endMs": 15990,
+      "text": "Correct. I will check the estimate, but there is no commitment on spending."
+    },
+    {
+      "speaker": 1,
+      "startMs": 16690,
+      "endMs": 20270,
+      "text": "The next review is Thursday. Let's discuss the budget then."
+    }
+  ]
+}

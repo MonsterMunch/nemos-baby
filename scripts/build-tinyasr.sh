@@ -9,13 +9,14 @@ if [[ ! -d "$SRC/.git" ]]; then
   git -C "$SRC" remote add origin https://github.com/dkaraush/tinyasr.git
 fi
 git -C "$SRC" fetch --depth=1 origin "$REV"
-git -C "$SRC" checkout --detach FETCH_HEAD
+git -C "$SRC" checkout --detach --force FETCH_HEAD
 test "$(git -C "$SRC" rev-parse HEAD)" = "$REV"
+python3 scripts/tinyasr-confidence.py "$SRC"
 TOOL="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 CC="$TOOL/aarch64-linux-android31-clang"
 rustup target add aarch64-linux-android
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC"
-cargo build --manifest-path "$SRC/Cargo.toml" --release --target aarch64-linux-android --features c-api
+cargo build --manifest-path "$SRC/Cargo.toml" --lib --release --target aarch64-linux-android --features c-api
 DEST="$PWD/app/src/main/jniLibs/arm64-v8a"
 ASSETS="$PWD/app/src/main/assets/tinyasr"
 mkdir -p "$DEST" "$ASSETS"

@@ -47,19 +47,28 @@ final class TinyAsr {
     }
     private static String join(String a,String b){return a.isEmpty()?b:b.isEmpty()?a:a+" "+b;}
     static final class Transcript {
-        String committed="",partial="";
-        final JSONArray segments=new JSONArray();long segmentStart;
-        String apply(byte[] raw) throws Exception {return apply(raw,null,0);}
-        String apply(byte[] raw,SpeakerClusters acoustic,long elapsed) throws Exception {
-            if(raw==null)throw new IOException("Native response missing");
-            JSONArray events=new JSONArray(new String(raw,StandardCharsets.UTF_8));
-            for(int i=0;i<events.length();i++){
-                JSONObject e=events.getJSONObject(i);String type=e.optString("type");
-                if("commit".equals(type)){JSONArray w=e.optJSONArray("words");String part=words(w);committed=join(committed,part);partial="";if(acoustic!=null&&!part.isEmpty()){int speaker=acoustic.finishSegment();JSONArray uncertain=new JSONArray();if(w!=null)for(int j=0;j<w.length();j++){JSONObject word=w.optJSONObject(j);if(word!=null&&word.has("confidence")){double confidence=word.optDouble("confidence",-1);if(confidence>=0&&confidence<=1&&confidence<.65)uncertain.put(word.optString("text"));}}segments.put(new JSONObject().put("text",part).put("speaker",speaker).put("startMs",segmentStart).put("endMs",elapsed).put("uncertain",uncertain));segmentStart=elapsed;}}
-                else if("replace".equals(type)){committed=words(e.optJSONArray("words"));partial="";}
+        String committed="",partial="";final JSONArray finalWords=new JSONArray();
+        String apply(byte[] raw) throws Exception {
+            if(raw==null)throw new IOException("Native response missing");JSONArray events=new JSONArray(new String(raw,StandardCharsets.UTF_8));
+            for(int i=0;i<events.length();i++){JSONObject e=events.getJSONObject(i);String type=e.optString("type");JSONArray w=e.optJSONArray("words");
+                if("commit".equals(type)){committed=join(committed,words(w));partial="";if(w!=null)for(int j=0;j<w.length();j++)finalWords.put(w.getJSONObject(j));}
+                else if("replace".equals(type)){committed=words(w);partial="";while(finalWords.length()>0)finalWords.remove(finalWords.length()-1);if(w!=null)for(int j=0;j<w.length();j++)finalWords.put(w.getJSONObject(j));}
                 else if("partial".equals(type))partial=join(words(e.optJSONArray("open")),words(e.optJSONArray("tail")));
             }return join(committed,partial);
         }
+        JSONArray aligned(SpeakerClusters acoustic)throws Exception{
+            JSONArray segments=new JSONArray();JSONObject current=null;StringBuilder content=new StringBuilder();JSONArray uncertain=null,details=null;int lastSpeaker=-1;long lastEnd=0;
+            for(int i=0;i<finalWords.length();i++){JSONObject word=finalWords.getJSONObject(i);String value=word.optString("text");if(value.trim().isEmpty())continue;long start=Math.round(word.optDouble("start",-1)*1000),end=Math.round(word.optDouble("end",-1)*1000);int speaker=start>=0&&end>=start?acoustic.speakerAt(start,end):0;
+                if(current==null||speaker!=lastSpeaker||start-lastEnd>850){if(current!=null){current.put("text",content.toString()).put("endMs",lastEnd);segments.put(current);}current=new JSONObject().put("speaker",speaker).put("startMs",Math.max(0,start)).put("estimated",true);content=new StringBuilder();uncertain=new JSONArray();details=new JSONArray();current.put("uncertain",uncertain).put("words",details);lastSpeaker=speaker;}
+                if(content.length()>0&&!word.optBoolean("join"))content.append(' ');content.append(value);lastEnd=Math.max(0,end);
+                double lp=word.optDouble("decoder_logp",Double.NaN);JSONObject detail=new JSONObject().put("text",value).put("startMs",Math.max(0,start)).put("endMs",lastEnd);if(Double.isFinite(lp)&&lp<=0){detail.put("decoderLogp",lp);if(lp<Math.log(.65)){detail.put("uncertain",true);uncertain.put(value);}}else detail.put("confidenceUnavailable",true);details.put(detail);
+            }
+            if(current!=null){current.put("text",content.toString()).put("endMs",lastEnd);segments.put(current);}return segments;
+        }
+    }
+    static JSONObject transcribePcm(Context context,short[] pcm)throws Exception{
+        File dir=new File(context.getNoBackupFilesDir(),TinyAsrPacks.DIRECTORY);TinyAsrPacks.ensure(context.getNoBackupFilesDir(),false);long h=open(new File(dir,TinyAsrPacks.ASR.name).getAbsolutePath(),new File(dir,TinyAsrPacks.VAD.name).getAbsolutePath());if(h==0)throw new IOException("ASR unavailable");
+        try{Transcript transcript=new Transcript();SpeakerClusters acoustic=new SpeakerClusters();for(int at=0;at<pcm.length;at+=1600){short[] block=java.util.Arrays.copyOfRange(pcm,at,Math.min(at+1600,pcm.length));acoustic.add(block,block.length);transcript.apply(push(h,block,block.length));}acoustic.finish();transcript.apply(finish(h));return new JSONObject().put("transcript",transcript.committed).put("speakerSegments",transcript.aligned(acoustic));}finally{release(h);}
     }
     @SuppressLint("MissingPermission")
     private void run(){
@@ -88,11 +97,11 @@ final class TinyAsr {
                 int n=recorder.read(pcm,0,pcm.length,AudioRecord.READ_BLOCKING);
                 if(n<0)throw new IOException("Microphone read failed");
                 if(n==0)continue;
-                if(acoustic!=null)acoustic.add(pcm,n);String value=transcript.apply(push(h,pcm,n),acoustic,SystemClock.elapsedRealtime()-recordingStart);
+                if(acoustic!=null)acoustic.add(pcm,n);String value=transcript.apply(push(h,pcm,n));
                 if(!value.equals(last)){last=value;if(first<0&&!value.isEmpty())first=SystemClock.elapsedRealtime()-recordingStart;if(!cancelled)listener.text(value,false);}
             }
             recorder.stop();recorder.release();recorder=null;
-            if(!cancelled){listener.status("Finalizing locally…");transcript.apply(finish(h),acoustic,SystemClock.elapsedRealtime()-recordingStart);if(acoustic!=null)listener.segments(transcript.segments);last=transcript.committed;listener.metrics(first,SystemClock.elapsedRealtime()-started,last.length());listener.text(last,true);}
+            if(!cancelled){listener.status("Finalizing locally…");transcript.apply(finish(h));if(acoustic!=null){acoustic.finish();listener.segments(transcript.aligned(acoustic));}last=transcript.committed;listener.metrics(first,SystemClock.elapsedRealtime()-started,last.length());listener.text(last,true);}
         }catch(Exception|LinkageError e){if(!cancelled)listener.error(e.getClass().getSimpleName());}
         finally{
             if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}recorder.release();}
