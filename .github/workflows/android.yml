@@ -115,11 +115,32 @@ jobs:
           python3 -c 'import json; d=json.load(open("app/build/outputs/apk/release/output-metadata.json"))["elements"][0]; print(d["versionName"]); print(d["versionCode"])' > release-version.txt
           test "$(sed -n '1p' release-version.txt)" = "$GITHUB_RUN_NUMBER"
           test "$(sed -n '2p' release-version.txt)" = "$GITHUB_RUN_NUMBER"
+      - name: Assemble separate ORAK mobile package
+        run: gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" -PorakMobilePackage=true assembleRelease
+      - name: Sign separate ORAK mobile package
+        env:
+          NEMO_SIGNING_BUNDLE: ${{ secrets.NEMO_SIGNING_BUNDLE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          printf '%s' "${NEMO_SIGNING_BUNDLE%%:*}" | base64 --decode > "$work/key.pk8"
+          printf '%s' "${NEMO_SIGNING_BUNDLE#*:}" | base64 --decode > "$work/cert.der"
+          unset NEMO_SIGNING_BUNDLE
+          echo "418631ad3b7e84a4262f4144a09dcacc923bff9f277ec311631be10ef38df826  $work/cert.der" | sha256sum --check
+          tools="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/35.0.0"
+          "$tools/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$work/aligned.apk"
+          "$tools/apksigner" sign --key "$work/key.pk8" --cert "$work/cert.der" --v4-signing-enabled false --out orak-mobile.apk "$work/aligned.apk"
+          "$tools/apksigner" verify --print-certs orak-mobile.apk
+          "$tools/aapt" dump badging orak-mobile.apk > "$work/mobile-badging.txt"
+          grep -q "package: name='ie.orak.mobile' versionCode='$GITHUB_RUN_NUMBER'" "$work/mobile-badging.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: ORAK-Android
           path: |
             app-release.apk
+            orak-mobile.apk
             release-version.txt
             release-notes.md
           retention-days: 3

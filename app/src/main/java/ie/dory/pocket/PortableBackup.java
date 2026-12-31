@@ -28,11 +28,11 @@ final class PortableBackup {
     }
     static JSONObject read(InputStream in,char[] password)throws Exception{
         ByteArrayOutputStream all=new ByteArrayOutputStream();byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(all.size()+n>LIMIT+64)throw new IOException("Backup too large");all.write(buf,0,n);}
-        byte[] bytes=all.toByteArray();if(bytes.length<52||!Arrays.equals(MAGIC,Arrays.copyOfRange(bytes,0,8)))throw new IOException("Not a Nemo backup");
+        byte[] bytes=all.toByteArray();if(bytes.length<52||!Arrays.equals(MAGIC,Arrays.copyOfRange(bytes,0,8)))throw new IOException("Not an ORAK backup");
         byte[] salt=Arrays.copyOfRange(bytes,8,24),iv=Arrays.copyOfRange(bytes,24,36);
         Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key(password,salt),new GCMParameterSpec(128,iv));c.updateAAD(MAGIC);c.updateAAD(salt);
         byte[] plain=c.doFinal(bytes,36,bytes.length-36);
-        try{JSONObject data=new JSONObject(new String(plain,StandardCharsets.UTF_8));if(data.getInt("version")!=1)throw new IOException("Unsupported backup version");return data;}
+        try{JSONObject data=new JSONObject(new String(plain,StandardCharsets.UTF_8));if(data.getInt("version")!=1&&data.getInt("version")!=2)throw new IOException("Unsupported backup version");return data;}
         finally{Arrays.fill(plain,(byte)0);}
     }
 }

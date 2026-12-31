@@ -120,7 +120,7 @@ public final class MainActivity extends Activity {
     private long autoResumeAt;
     private static final int PICK_BACKUP_OUT=305,PICK_BACKUP_IN=306;private static final int PICK_SCHEDULED_BACKUP=309;private char[] scheduledBackupPassword;
     private boolean backupBusy;
-    private char[] backupPassword;private static final int PICK_MEETING_EXPORT=308;private String exportMeetingContent,exportMeetingType,pendingMeetingExportId="";
+    private boolean migrationExport;private char[] backupPassword;private static final int PICK_MEETING_EXPORT=308;private String exportMeetingContent,exportMeetingType,pendingMeetingExportId="";
     private final Runnable ticker=new Runnable(){public void run(){
         if(closed)return;
         if(meetingChip!=null){if(observedMeeting&&!MeetingService.active&&foreground)Toast.makeText(MainActivity.this,MeetingService.status,Toast.LENGTH_LONG).show();observedMeeting=MeetingService.active;meetingChip.setVisibility(View.VISIBLE);int queued=runnableCurationCount("meeting-curation");meetingChip.setText(MeetingService.active?"● "+(MeetingService.finishing?"Finishing…":"Recording · tap to stop"):curatingMeeting?"AI notes · curating…":queued>0?"Notes queued · hold mic":TinyAsr.available()&&!TinyAsr.packsReady(MainActivity.this)?TinyAsr.packStatus():"Hold mic · Record + AI notes");if(!listening&&mic!=null){String desired=MeetingService.active?"stop":"mic";if(!desired.equals(mic.icon))mic.change(desired,MeetingService.active?"Finish meeting":"Dictate offline");}}
@@ -267,7 +267,7 @@ public final class MainActivity extends Activity {
         shell=new FrameLayout(this);shell.setFocusableInTouchMode(true);shell.addView(root,new FrameLayout.LayoutParams(-1,-1));setContentView(shell);shell.requestFocus();
         start.setOnClickListener(v->{autoResumeAttempts=0;autoResumeAt=0;boot();});reset.setOnClickListener(v->{if(!busy)newChat();});
         send.setOnClickListener(v->{if(generating)cancelGeneration("Stopped");else ask();});mic.setOnClickListener(v->dictate());mic.setOnLongClickListener(v->{if(MeetingService.active)stopMeeting();else startMeeting();return true;});mic.setContentDescription("Tap to dictate; hold to record and curate a meeting");
-        share.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"ORAK — offline Android AI\nhttps://github.com/MonsterMunch/nemos-baby/releases");startActivity(Intent.createChooser(i,"Share ORAK"));});
+        share.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"ORAK — offline Android AI\nhttps://github.com/MonsterMunch/orak/releases");startActivity(Intent.createChooser(i,"Share ORAK"));});
         initializeEventOnlyCuration();loadChats();logCurationSnapshot();if(state==null&&!acceptPhoneResult(getIntent()))receiveSharedContent(getIntent());input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;}public void afterTextChanged(Editable e){}});controls();ui.post(ticker);if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
     }
     private void buildScreenshotStrip(LinearLayout root){
@@ -641,7 +641,7 @@ public final class MainActivity extends Activity {
             if(candidate==null||candidate.signingInfo==null||installed.signingInfo==null||!getPackageName().equals(candidate.packageName)||candidate.getLongVersionCode()!=p.getLong("apk_code",-1)||candidate.getLongVersionCode()<=installedCode()||!Arrays.equals(candidate.signingInfo.getApkContentsSigners(),installed.signingInfo.getApkContentsSigners()))throw new SecurityException("Update signature or version does not match");
             if(!getPackageManager().canRequestPackageInstalls()){shownUpdateId=-1;startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName())));return;}
             DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);android.net.Uri uri=dm.getUriForDownloadedFile(id);if(uri==null)throw new IOException("Update URI missing");Intent install=new Intent(Intent.ACTION_VIEW);install.setDataAndType(uri,"application/vnd.android.package-archive");install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(install);
-        }catch(Exception e){log("APK install refused: "+e.getClass().getSimpleName());new AlertDialog.Builder(this).setTitle("Update not installed").setMessage("Could not verify or open this update. Use the official GitHub release instead.").setPositiveButton("Open releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/nemos-baby/releases")))).setNegativeButton("Close",null).show();}
+        }catch(Exception e){log("APK install refused: "+e.getClass().getSimpleName());new AlertDialog.Builder(this).setTitle("Update not installed").setMessage("Could not verify or open this update. Use the official GitHub release instead.").setPositiveButton("Open releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/orak/releases")))).setNegativeButton("Close",null).show();}
     }
     private void cancelAutoModelJobs(){
         DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);if(dm==null)return;for(int which=0;which<MODEL_FILES.length;which++){long id=modelJob(which);if(id>=0&&getPreferences(MODE_PRIVATE).getBoolean("auto_model_job_"+modelStorageKey(which),false)){dm.remove(id);saveJob(which,-1);getPreferences(MODE_PRIVATE).edit().remove("auto_model_job_"+modelStorageKey(which)).apply();}}
@@ -675,10 +675,10 @@ public final class MainActivity extends Activity {
         new Thread(()->{
             String url=null,version=null,notes="";long newest=-1;HttpURLConnection c=null;
             try{
-                c=(HttpURLConnection)new URL("https://api.github.com/repos/MonsterMunch/nemos-baby/releases?per_page=20").openConnection();c.setConnectTimeout(8000);c.setReadTimeout(10000);c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("User-Agent","NemosBaby-Android");
+                c=(HttpURLConnection)new URL("https://api.github.com/repos/MonsterMunch/orak/releases?per_page=20").openConnection();c.setConnectTimeout(8000);c.setReadTimeout(10000);c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("User-Agent","ORAK-Android");
                 if(releaseETag!=null&&cachedReleaseUrl!=null)c.setRequestProperty("If-None-Match",releaseETag);
                 int http=c.getResponseCode();if(http==304){url=cachedReleaseUrl;version=cachedReleaseLabel;notes=cachedReleaseNotes;newest=cachedReleaseCode;}else if(http==200){
-                Pattern p=Pattern.compile("(?:nemos-baby|orak)-v([0-9]+[.][0-9]+[.][0-9]+)-code([0-9]+)-build([0-9]+)[.]apk");
+                boolean mobile="ie.orak.mobile".equals(getPackageName());Pattern p=Pattern.compile(mobile?"orak-mobile-version([0-9]+)[.]apk":"(?:nemos-baby|orak)-v([0-9]+[.][0-9]+[.][0-9]+)-code([0-9]+)-build([0-9]+)[.]apk");
                 try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),java.nio.charset.StandardCharsets.UTF_8))){
                     StringBuilder json=new StringBuilder();String line;while((line=r.readLine())!=null)json.append(line);
                     JSONArray releases=new JSONArray(json.toString());
@@ -686,8 +686,8 @@ public final class MainActivity extends Activity {
                         JSONArray assets=release.optJSONArray("assets");if(assets==null)continue;for(int k=0;k<assets.length();k++){
                             JSONObject asset=assets.getJSONObject(k);Matcher m=p.matcher(asset.optString("name"));String link=asset.optString("browser_download_url");
                             if(m.matches()&&officialReleaseUrl(link)){
-                                long code=Long.parseLong(m.group(2));if(code>newest){newest=code;version="Version "+m.group(3);notes=release.optString("body","");url=link;
-                                    for(int a=0;a<assets.length();a++){JSONObject canonical=assets.optJSONObject(a);if(canonical!=null&&(canonical.optString("name").equals("nemos-baby-version"+m.group(3)+".apk")||canonical.optString("name").equals("orak-version"+m.group(3)+".apk"))){String direct=canonical.optString("browser_download_url");if(officialReleaseUrl(direct))url=direct;}}
+                                long code=Long.parseLong(m.group(mobile?1:2));if(code>newest){newest=code;version="Version "+m.group(mobile?1:3);notes=release.optString("body","");url=link;
+                                    if(!mobile)for(int a=0;a<assets.length();a++){JSONObject canonical=assets.optJSONObject(a);if(canonical!=null&&(canonical.optString("name").equals("nemos-baby-version"+m.group(3)+".apk")||canonical.optString("name").equals("orak-version"+m.group(3)+".apk"))){String direct=canonical.optString("browser_download_url");if(officialReleaseUrl(direct))url=direct;}}
                                 }
                             }
                         }
@@ -698,7 +698,7 @@ public final class MainActivity extends Activity {
             String target=url,latest=version,changeNotes=notes;long code=newest;
             runOnUiThread(()->{
                 updateChecking=false;if(closed)return;if(target==null){if(!pollAppUpdate(false))showUpdateState(System.currentTimeMillis()<releaseBackoffUntil?"GitHub rate limited · retry after "+new SimpleDateFormat("HH:mm",Locale.ROOT).format(new Date(releaseBackoffUntil)):"Could not check GitHub · retry in 60 seconds",cachedReleaseCode>installedCode());}else if(code>installedCode()){if(!pollAppUpdate(false))showUpdateState("Available: "+latest,true);}else if(!pollAppUpdate(false))showUpdateState("Up to date · last checked "+now(),false);if(automatic){if(target!=null&&code>installedCode()&&getPreferences(MODE_PRIVATE).getBoolean("auto_app_updates",true))queueAppUpdate(target,latest,code,changeNotes,true);return;}AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("ORAK update").setNegativeButton("Close",null);
-                if(target==null){dialog.setMessage("Installed: "+versionDisplay()+"\nCould not check the latest release.").setPositiveButton("Releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/nemos-baby/releases"))));}
+                if(target==null){dialog.setMessage("Installed: "+versionDisplay()+"\nCould not check the latest release.").setPositiveButton("Releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/orak/releases"))));}
                 else if(code<=installedCode()){showReleaseDialog("Up to date","Installed: "+versionDisplay(),changeNotes,null,null);return;}
                 else{showReleaseDialog("Update available","Installed: "+versionDisplay()+"\nAvailable: "+latest,changeNotes,"Download",(d,w)->queueAppUpdate(target,latest,code,changeNotes,false));return;}
                 dialog.show();
@@ -721,7 +721,7 @@ public final class MainActivity extends Activity {
         }catch(Exception e){runOnUiThread(()->{if(!closed&&dialog.isShowing())dev.setText(cached.isEmpty()?"Development status unavailable offline.":cached+"\n(cached; refresh unavailable)");});}},"release-development").start();
     }
     private String readPublicGithub(String route)throws Exception{
-        HttpURLConnection conn=(HttpURLConnection)new URL("https://api.github.com/repos/MonsterMunch/nemos-baby/"+route).openConnection();conn.setConnectTimeout(7000);conn.setReadTimeout(7000);conn.setRequestProperty("Accept","application/vnd.github+json");conn.setRequestProperty("User-Agent","NemosBaby-Android");
+        HttpURLConnection conn=(HttpURLConnection)new URL("https://api.github.com/repos/MonsterMunch/orak/"+route).openConnection();conn.setConnectTimeout(7000);conn.setReadTimeout(7000);conn.setRequestProperty("Accept","application/vnd.github+json");conn.setRequestProperty("User-Agent","ORAK-Android");
         try{if(conn.getResponseCode()!=200)throw new IOException("GitHub status unavailable");try(BufferedReader r=new BufferedReader(new InputStreamReader(conn.getInputStream(),java.nio.charset.StandardCharsets.UTF_8))){StringBuilder value=new StringBuilder();char[] buffer=new char[4096];int n;while((n=r.read(buffer))!=-1){if(value.length()+n>1000000)throw new IOException("Metadata too large");value.append(buffer,0,n);}return value.toString();}}finally{conn.disconnect();}
     }
     private File catalogFile(int which){return new File(getFilesDir(),which<LEGACY_HASHES.length&&MODEL_HASHES[which].equals(LEGACY_HASHES[which])?LEGACY_FILES[which]:"model-"+which+"-"+MODEL_HASHES[which]+".gguf");}
@@ -1656,8 +1656,8 @@ public final class MainActivity extends Activity {
         e.apply();
     }
     private void showBackup(){
-        if(busy||libraryBusy||!vaultReady||modelMaintenance||MeetingService.active){Toast.makeText(this,"Finish the current operation first",Toast.LENGTH_SHORT).show();return;}
-        new AlertDialog.Builder(this).setTitle("Encrypted backup & restore").setMessage("Export chats, screenshots, saved meeting transcripts, indexed document text and model/voice settings using a password. Model weights, original documents, update jobs and logs are excluded. Restore adds copies of chats and documents, and applies saved settings. Keep your backup and password safe; deleted chats can still exist in backups.").setNegativeButton("Scheduled backups",(d,w)->showScheduledBackup()).setNeutralButton("Restore",(d,w)->backupPassphrase(false)).setPositiveButton("Export",(d,w)->backupPassphrase(true)).show();
+        if(busy||libraryBusy||entityIndexRunning||!vaultReady||modelMaintenance||MeetingService.active){Toast.makeText(this,"Finish the current operation first",Toast.LENGTH_SHORT).show();return;}
+        new AlertDialog.Builder(this).setTitle("Encrypted backup & transfer").setItems(new String[]{"Export ordinary backup","Restore backup or ORAK transfer","Export ORAK package transfer","Scheduled backups"},(d,w)->{migrationExport=w==2;if(w==3)showScheduledBackup();else if(w==2)new AlertDialog.Builder(this).setTitle("Transfer to the new ORAK package").setMessage("Creates a password-encrypted archive preserving source IDs, saved chats and meetings, indexed documents, identity reviews, aliases, model evidence and curation receipts. Model files must be downloaded again. Keep the original app installed until the transfer is verified.").setNegativeButton("Cancel",null).setPositiveButton("Export",(a,b)->backupPassphrase(true)).show();else backupPassphrase(w==0);}).setNegativeButton("Close",null).show();
     }
     private void showScheduledBackup(){
         boolean enabled=ScheduledBackup.enabled(this);new AlertDialog.Builder(this).setTitle("Daily encrypted backup").setMessage(ScheduledBackup.status(this)+"\n\nOpt in to daily portable encrypted snapshots in a folder you choose. Your password is protected by Android Keystore so scheduled backups can run without you present. Keep the password separately. Up to three generated backups are retained; old exports remain.").setNegativeButton("Close",null).setNeutralButton(enabled?"Disable":"Cancel",(d,w)->{if(enabled)try{ScheduledBackup.disable(this);Toast.makeText(this,"Scheduled backups stopped",Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(this,"Could not disable schedule",Toast.LENGTH_LONG).show();}}).setPositiveButton(enabled?"Reconfigure":"Enable",(d,w)->{
@@ -1677,25 +1677,26 @@ public final class MainActivity extends Activity {
             if(pass.length()<12||pass.length()>256){pass.setError("Use 12–256 characters");return;}
             if(export&&!android.text.TextUtils.equals(pass.getText(),confirm.getText())){confirm.setError("Passwords do not match");return;}
             if(backupPassword!=null)Arrays.fill(backupPassword,'\0');backupPassword=new char[pass.length()];pass.getText().getChars(0,pass.length(),backupPassword,0);pass.getText().clear();confirm.getText().clear();dialog.dismiss();
-            Intent picker=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(export?"application/octet-stream":"*/*");if(export)picker.putExtra(Intent.EXTRA_TITLE,"nemo-"+new SimpleDateFormat("yyyy-MM-dd-HHmm",Locale.ROOT).format(new Date())+".nemobak");
+            Intent picker=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(export?"application/octet-stream":"*/*");if(export)picker.putExtra(Intent.EXTRA_TITLE,(migrationExport?"orak-transfer-":"orak-backup-")+new SimpleDateFormat("yyyy-MM-dd-HHmm",Locale.ROOT).format(new Date())+".nemobak");
             try{startActivityForResult(picker,export?PICK_BACKUP_OUT:PICK_BACKUP_IN);}catch(Exception ex){Arrays.fill(backupPassword,'\0');backupPassword=null;Toast.makeText(this,"File picker unavailable",Toast.LENGTH_LONG).show();}
         }));dialog.show();
     }
     private void finishBackupPicker(int request,int result,Intent data){
         char[] password=backupPassword;backupPassword=null;
         if(password==null)return;
-        if(result!=RESULT_OK||data==null||data.getData()==null||busy||libraryBusy||!vaultReady){Arrays.fill(password,'\0');return;}
-        boolean export=request==PICK_BACKUP_OUT;android.net.Uri uri=data.getData();saveChats();if(saveWarning){Arrays.fill(password,'\0');return;}
+        if(result!=RESULT_OK||data==null||data.getData()==null||busy||libraryBusy||entityIndexRunning||MeetingService.active||!vaultReady){Arrays.fill(password,'\0');return;}
+        boolean export=request==PICK_BACKUP_OUT;final boolean transferExport=export&&migrationExport;migrationExport=false;android.net.Uri uri=data.getData();saveChats();if(saveWarning){Arrays.fill(password,'\0');return;}
         libraryBusy=true;backupBusy=true;controls();state(export?"Encrypting backup…":"Authenticating backup…",BrainView.LOAD);
         imageWorker.execute(()->{
             String report;boolean restored=false;JSONObject settings=null;
             try{
                 if(export){
-                    JSONObject snapshot=new JSONObject().put("version",1).put("chats",vault.load()).put("documents",new LocalDocuments(this).exportIndex()).put("meetings",new ChatVault(this,true).load()).put("settings",backupSettings());
+                    JSONObject snapshot=transferExport?MigrationArchive.capture(this,backupSettings()):new JSONObject().put("version",1).put("chats",vault.load()).put("documents",new LocalDocuments(this).exportIndex()).put("meetings",new ChatVault(this,true).load()).put("settings",backupSettings());
                     try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Cannot open destination");PortableBackup.write(out,snapshot,password);}
-                    report="Encrypted backup saved.";
+                    report=transferExport?"Encrypted ORAK transfer saved. Keep the original app installed.":"Encrypted backup saved.";
                 }else{
                     JSONObject snapshot;try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("Cannot open backup");snapshot=PortableBackup.read(in,password);}
+                    if(snapshot.getInt("version")==2){report=MigrationArchive.restore(this,snapshot);settings=snapshot.optJSONObject("settings");restored=true;}else{
                     JSONArray incoming=snapshot.getJSONArray("chats"),docs=snapshot.getJSONArray("documents");
                     if(incoming.length()>500)throw new IOException("Backup exceeds restore limits");
                     int successes=0,docCount=0,meetCount=0,failed=0;restored=true;
@@ -1708,6 +1709,7 @@ public final class MainActivity extends Activity {
                     for(int i=0;i<docs.length();i++)try{docCount+=library.restoreIndex(new JSONArray().put(docs.getJSONObject(i)));}catch(Exception e){failed++;}
                     JSONArray meetings=snapshot.optJSONArray("meetings");if(meetings!=null){ChatVault mv=new ChatVault(this,true);mv.load();for(int i=0;i<meetings.length();i++)try{JSONObject note=meetings.getJSONObject(i);if(note.getString("transcript").length()>500000||note.getString("title").length()>160)throw new IOException("Meeting too large");put(note,"id",UUID.randomUUID().toString());mv.save(note,false);MeetingSourceIndex.enqueue(this,note.getString("id"));meetCount++;}catch(Exception e){failed++;}}
                     settings=snapshot.optJSONObject("settings");report="Restored "+successes+" chat(s), "+docCount+" document(s) and "+meetCount+" meeting(s). "+failed+" item(s) failed or exceeded limits. Existing data was retained.";
+                    }
                 }
             }catch(javax.crypto.AEADBadTagException e){report="Wrong password or damaged backup. Nothing was restored.";}
             catch(Exception e){report="Backup operation failed: "+(e instanceof IOException?e.getMessage():e.getClass().getSimpleName())+(restored?" · some items may have been imported":"");}

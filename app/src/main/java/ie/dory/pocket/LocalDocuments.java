@@ -221,6 +221,45 @@ final class LocalDocuments {
     JSONArray exportIndex()throws Exception{
         JSONArray result=new JSONArray();long bytes=0;for(String id:ids()){JSONObject doc=read(id);if(doc==null)continue;bytes+=doc.toString().getBytes(StandardCharsets.UTF_8).length;if(bytes>24L*1024*1024)throw new IOException("Document backup exceeds 24 MB of indexed text; export smaller libraries or retain original files separately");result.put(doc);}return result;
     }
+    /** Transfer logical knowledge, never Keystore keys or encrypted database blobs. */
+    JSONObject exportMigrationGraph()throws Exception{synchronized(LocalDocuments.class){
+        JSONObject out=new JSONObject();JSONArray mentions=new JSONArray(),questions=new JSONArray(),aliases=new JSONArray(),scanned=new JSONArray(),models=new JSONArray();
+        try(SQLiteDatabase db=database()){
+            try(Cursor c=db.rawQuery("SELECT rowid,doc,part,span_start,span_end,kind FROM entity_mentions ORDER BY rowid",null)){while(c.moveToNext())mentions.put(new JSONArray().put(c.getLong(0)).put(c.getString(1)).put(c.getInt(2)).put(c.getInt(3)).put(c.getInt(4)).put(c.getInt(5)));}
+            try(Cursor c=db.rawQuery("SELECT a,b,answer,answered_at FROM entity_questions",null)){while(c.moveToNext()){long a=c.getLong(0),b=c.getLong(1);JSONObject first=mentionById(db,a);if(first==null||mentionById(db,b)==null)throw new IOException("Missing reviewed source");questions.put(new JSONArray().put(a).put(b).put(c.isNull(2)?0:decryptAnswer(first.getString("id"),a,b,c.getBlob(2))).put(c.getLong(3)));}}
+            try(Cursor c=db.rawQuery("SELECT mention,alias FROM entity_aliases",null)){while(c.moveToNext()){long row=c.getLong(0);JSONObject first=mentionById(db,row);if(first==null)throw new IOException("Missing alias source");byte[] blob=c.getBlob(1);Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.DECRYPT_MODE,key(first.getString("id"),false),new GCMParameterSpec(128,Arrays.copyOf(blob,12)));cipher.updateAAD(aliasAad(row));aliases.put(new JSONArray().put(row).put(new String(cipher.doFinal(blob,12,blob.length-12),StandardCharsets.UTF_8)));}}
+            try(Cursor c=db.rawQuery("SELECT doc FROM entity_v2_scanned",null)){while(c.moveToNext())scanned.put(c.getString(0));}
+            try(Cursor c=db.rawQuery("SELECT doc,part,payload,state,attempts,retry_at FROM model_evidence",null)){while(c.moveToNext()){String id=c.getString(0);int part=c.getInt(1);models.put(new JSONArray().put(id).put(part).put(c.isNull(2)?JSONObject.NULL:openGraph(id,modelAad(part),c.getBlob(2))).put(c.getInt(3)).put(c.getInt(4)).put(c.getLong(5)));}}
+        }
+        return out.put("mentions",mentions).put("questions",questions).put("aliases",aliases).put("scanned",scanned).put("modelEvidence",models);
+    }}
+    void restoreMigrationDocuments(JSONArray docs)throws Exception{synchronized(LocalDocuments.class){
+        for(int i=0;i<docs.length();i++){
+            JSONObject doc=docs.getJSONObject(i);String id=valid(doc.getString("id"));int chars=doc.getInt("chars");JSONArray chunks=doc.getJSONArray("chunks");
+            if(chars<=0||chars>MAX_TEXT||chunks.length()<1||chunks.length()>3000)throw new IOException("Invalid migration source");
+            for(int j=0;j<chunks.length();j++)if(chunks.getJSONObject(j).getString("text").length()>600)throw new IOException("Invalid migration passage");
+            JSONObject existing=read(id);if(existing!=null){if(!existing.toString().equals(doc.toString()))throw new IOException("Migration source ID conflict");continue;}
+            storeDocument(doc);
+        }
+    }}
+    void restoreMigrationGraph(JSONObject graph)throws Exception{synchronized(LocalDocuments.class){
+        JSONArray mentions=graph.getJSONArray("mentions"),questions=graph.getJSONArray("questions"),aliases=graph.getJSONArray("aliases"),scanned=graph.getJSONArray("scanned"),models=graph.getJSONArray("modelEvidence");Map<Long,Long> mapped=new HashMap<>();
+        try(SQLiteDatabase db=database()){
+            db.beginTransaction();try{
+                Mac mac=termMac();for(int i=0;i<mentions.length();i++){
+                    JSONArray row=mentions.getJSONArray(i);String id=row.getString(1);int part=row.getInt(2),start=row.getInt(3),end=row.getInt(4),kind=row.getInt(5);JSONObject doc=read(id);if(doc==null)throw new IOException("Missing migration mention source");String value=doc.getJSONArray("chunks").getJSONObject(part).getString("text");
+                    if(start<0||end<=start||end>value.length())throw new IOException("Invalid migration mention span");String tag=hash(mac,"entity-preview-v1:"+(demoDocument(doc)?"demo:":"real:")+EntityCandidates.normalize(value.substring(start,end)));
+                    db.execSQL("INSERT OR IGNORE INTO entity_mentions(tag,doc,part,span_start,span_end,kind) VALUES(?,?,?,?,?,?)",new Object[]{tag,id,part,start,end,kind});
+                    try(Cursor c=db.rawQuery("SELECT rowid FROM entity_mentions WHERE tag=? AND doc=? AND part=? AND span_start=?",new String[]{tag,id,Integer.toString(part),Integer.toString(start)})){if(!c.moveToFirst())throw new IOException("Mention remap failed");mapped.put(row.getLong(0),c.getLong(0));}
+                }
+                for(int i=0;i<scanned.length();i++){String id=scanned.getString(i);if(read(id)==null)throw new IOException("Missing scanned source");db.execSQL("INSERT OR IGNORE INTO entity_v2_scanned(doc) VALUES(?)",new Object[]{id});db.delete("graph_v2_scanned","doc=?",new String[]{id});}
+                for(int i=0;i<models.length();i++){JSONArray row=models.getJSONArray(i);String id=row.getString(0);int part=row.getInt(1);if(read(id)==null)throw new IOException("Missing model evidence source");byte[] payload=row.isNull(2)?null:sealGraph(id,modelAad(part),row.getJSONObject(2));db.execSQL("INSERT OR REPLACE INTO model_evidence(doc,part,payload,state,attempts,retry_at) VALUES(?,?,?,?,?,?)",new Object[]{id,part,payload,row.getInt(3),row.getInt(4),row.getLong(5)});}
+                for(int i=0;i<questions.length();i++){JSONArray q=questions.getJSONArray(i);Long x=mapped.get(q.getLong(0)),y=mapped.get(q.getLong(1));if(x==null||y==null||x.equals(y))throw new IOException("Decision remap failed");long a=Math.min(x,y),b=Math.max(x,y);JSONObject first=mentionById(db,a),second=mentionById(db,b);int answer=q.getInt(2);if(first==null||second==null||first.optBoolean("demo")!=second.optBoolean("demo")||answer<0||answer>3)throw new IOException("Invalid migrated decision");db.execSQL("INSERT OR REPLACE INTO entity_questions(a,b,answer,answered_at) VALUES(?,?,?,?)",new Object[]{a,b,answer==0?null:encryptAnswer(first.getString("id"),a,b,answer),q.getLong(3)});}
+                for(int i=0;i<aliases.length();i++){JSONArray alias=aliases.getJSONArray(i);Long row=mapped.get(alias.getLong(0));if(row==null)throw new IOException("Alias remap failed");JSONObject mention=mentionById(db,row);String label=alias.getString(1);if(mention==null||label.length()>100)throw new IOException("Invalid migrated alias");Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key(mention.getString("id"),false));cipher.updateAAD(aliasAad(row));byte[] enc=cipher.doFinal(label.getBytes(StandardCharsets.UTF_8));db.execSQL("INSERT OR REPLACE INTO entity_aliases(mention,alias,tag) VALUES(?,?,?)",new Object[]{row,ByteBuffer.allocate(12+enc.length).put(cipher.getIV()).put(enc).array(),hash(mac,"entity-preview-v1:"+(mention.optBoolean("demo")?"demo:":"real:")+EntityCandidates.normalize(label))});}
+                db.setTransactionSuccessful();
+            }finally{db.endTransaction();}
+        }
+    }}
     int restoreIndex(JSONArray incoming)throws Exception{
         int count=0;
         for(int i=0;i<incoming.length();i++){
