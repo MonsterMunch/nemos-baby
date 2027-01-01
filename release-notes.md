@@ -1,5 +1,13 @@
 # What's new
 
+- GraphRAG now offers an explicit source-linked path between two indexed concepts, with up to eight hops, candidate matching-words links and explicit identity decisions. New graph passages are automatically queued once for local-model evidence enrichment (when a model is loaded and idle); old unprocessed passages can be explicitly queued without replaying completed ones. Exact source quotes are validated and claims remain unverified.
+- Knowledge gaps are incrementally detected from source questions, local-model uncertainty proposals, ambiguous identities, conflicting claims and insufficient local retrieval coverage. The encrypted inbox separates tutorial and personal data, links sources, suggests editable spoken or typed queries, and supports resolve/dismiss with reversible review history.
+- Automatically capture isolated self-test failures in a persistent, deduplicated defect inbox. A later pass is retained without automatically closing the defect. Full regression can run once per version while charging with a model ready, in addition to automatic smoke checks. Blocked/cancelled tests are not defects.
+- Optional direct GitHub reporting uses a user-configured encrypted fine-grained token restricted to the repository. It sends source-free failure metadata only, searches for existing defect markers, records issue receipts and retries pending reports. No embedded credentials or personal source uploads. Without a token, defects remain local and can be opened as GitHub drafts.
+- Added isolated tests for knowledge gap receipts, review undo and scope, explicit graph paths, and failure deduplication. Tests not executed by the developer; device execution and CI publication remain unverified.
+
+## Previous batch
+
 ## Maison Ridicule learning campaign — five-issue batch
 - Optional, bounded Wikipedia downloads use the actual public API, preserve revision URL, date, contributor attribution and CC BY-SA 4.0 notice. Offline notes remain available without download; repeat loads reuse the saved revision.
 - Original PDF and UTF-8 supplier fixtures use the production extraction routines. The synthetic two-voice sample is decoded by TinyASR when verified packs are installed, displaying actual transcript, speaker estimates and reference wording. No user microphone is involved.

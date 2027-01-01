@@ -1,0 +1,41 @@
+package ie.dory.pocket;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Build;
+import org.json.*;
+import java.util.*;
+import java.util.regex.*;
+
+/** Persistent source-free self-test defect journal. Never records prompts, transcripts or raw logs. */
+final class DefectJournal {
+    private static final Pattern LINE=Pattern.compile("^([A-Z]{2,6}-[0-9]{3}) ([^:\\r\\n]{1,100}): (FAIL|PASS|BLOCKED)(?: \\(([^\\r\\n]{0,180})\\))? · (\\d+)ms$");
+    private final SharedPreferences prefs;
+    DefectJournal(Context context){this(context.getSharedPreferences("orak-selftest-defects-v1",0));}
+    DefectJournal(SharedPreferences prefs){this.prefs=prefs;}
+    private JSONArray read(){try{return new JSONArray(prefs.getString("items","[]"));}catch(Exception e){return new JSONArray();}}
+    synchronized JSONArray entries(){return read();}
+    private static String safe(String text,int max){String value=text==null?"":text.replaceAll("[^\\p{L}\\p{N} .,_/%+()·-]"," ").trim();return value.substring(0,Math.min(value.length(),max));}
+    private static String reason(String value){return safe(value,160);}
+    private static JSONObject find(JSONArray rows,String id){for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&row.optString("id").equals(id))return row;}return null;}
+    private void save(JSONArray rows)throws Exception{if(!prefs.edit().putString("items",rows.toString()).commit())throw new java.io.IOException("Defect journal not saved");}
+    synchronized void capture(String run,String version,String profile,String report,long now)throws Exception{
+        JSONArray rows=read();boolean changed=false;
+        for(String line:report.split("\\R")){Matcher match=LINE.matcher(line);if(!match.matches())continue;String id=match.group(1),status=match.group(3);JSONObject row=find(rows,id);
+            if(status.equals("FAIL")){
+                if(row==null){if(rows.length()>=150)continue;row=new JSONObject().put("id",id).put("first",now).put("count",0);rows.put(row);}
+                if(run.equals(row.optString("lastRun")))continue;
+                // Failure reason is from fixed isolated assertions or exception class, never raw source data.
+                row.put("name",safe(match.group(2),100)).put("reason",reason(match.group(4))).put("durationMs",Long.parseLong(match.group(5))).put("last",now).put("version",safe(version,30)).put("profile",safe(profile,30)).put("device",safe(Build.MODEL,60)).put("android",Build.VERSION.SDK_INT).put("count",row.optInt("count")+1).put("lastRun",run).put("status","FAIL");changed=true;
+            }else if(status.equals("PASS")&&row!=null&&!run.equals(row.optString("lastPassRun"))){
+                row.put("lastPassRun",run).put("lastPass",now).put("status","PASS AFTER FAILURE · review");changed=true;
+            }
+        }if(changed)save(rows);
+    }
+    synchronized void reported(String id,int issue,String url,int occurrence)throws Exception{
+        JSONArray rows=read();JSONObject row=find(rows,id);if(row==null)return;
+        row.put("issue",issue).put("url",url).put("reportedCount",Math.max(row.optInt("reportedCount"),occurrence)).put("reportedAt",System.currentTimeMillis());save(rows);
+    }
+    static String title(JSONObject row){return "ORAK device regression "+row.optString("id")+" — "+row.optString("name");}
+    static String body(JSONObject row){return "ORAK-SELFTEST-"+row.optString("id")+"\n\nIsolated device self-test failed. No personal sources, prompts, raw logs or transcripts included.\n\nCheck: "+row.optString("name")+" ("+row.optString("id")+")\nVersion: "+row.optString("version")+"\nProfile: "+row.optString("profile")+"\nDevice: "+row.optString("device")+" · Android API "+row.optInt("android")+"\nFailure: "+row.optString("reason")+"\nDuration: "+row.optLong("durationMs")+" ms\nOccurrences: "+row.optInt("count")+"\nCurrent status: "+row.optString("status")+"\nLast observed: "+new Date(row.optLong("last"))+"\nReproduction: run the same isolated check via Device self-tests.\nExpected: PASS. Observed: FAIL.";}
+}

@@ -96,6 +96,9 @@ final class LocalDocuments {
             try(Cursor c=db.rawQuery("PRAGMA secure_delete=ON",null)){
                 if(!c.moveToFirst()||c.getInt(0)!=1)throw new IOException("Secure index deletion unavailable");
             }
+            db.execSQL("CREATE TABLE IF NOT EXISTS gap_scanned(doc TEXT PRIMARY KEY)");
+            db.execSQL("CREATE TABLE IF NOT EXISTS knowledge_gaps(sig TEXT PRIMARY KEY,doc TEXT NOT NULL,scope INTEGER NOT NULL,priority INTEGER NOT NULL,payload BLOB NOT NULL,decision INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL DEFAULT 0)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS knowledge_gaps_scope ON knowledge_gaps(scope,decision,priority)");
             db.execSQL("CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY,chars INTEGER NOT NULL,parts INTEGER NOT NULL)");
             db.execSQL("CREATE TABLE IF NOT EXISTS chunks(doc TEXT NOT NULL,part INTEGER NOT NULL,len INTEGER NOT NULL,PRIMARY KEY(doc,part))");
             db.execSQL("CREATE TABLE IF NOT EXISTS postings(term TEXT NOT NULL,doc TEXT NOT NULL,part INTEGER NOT NULL,tf INTEGER NOT NULL,PRIMARY KEY(term,doc,part))");
@@ -123,6 +126,7 @@ final class LocalDocuments {
         }catch(Exception e){db.close();throw e;}
     }}
     private void removeIndex(SQLiteDatabase db,String id){
+        db.delete("knowledge_gaps","doc=?",new String[]{id});db.delete("gap_scanned","doc=?",new String[]{id});
         db.delete("model_evidence","doc=?",new String[]{id});db.delete("model_entity_origins","doc=?",new String[]{id});
         db.delete("entity_v2_scanned","doc=?",new String[]{id});db.delete("graph_v2_scanned","doc=?",new String[]{id});db.delete("graph_relations","doc=?",new String[]{id});db.delete("knowledge_claims","doc=?",new String[]{id});
         db.execSQL("DELETE FROM entity_aliases WHERE mention IN (SELECT rowid FROM entity_mentions WHERE doc=?)",new Object[]{id});db.delete("graph_edges","doc=?",new String[]{id});db.delete("graph_scanned","doc=?",new String[]{id});
@@ -661,7 +665,7 @@ final class LocalDocuments {
                             db.execSQL("INSERT INTO knowledge_claims(doc,part,seq,topic,payload) VALUES(?,?,?,?,?)",new Object[]{id,i,seq,tag,sealGraph(id,claimAad(i,seq),payload)});seq++;total++;
                         }
                     }
-                    replayModelEvidence(db,doc);db.execSQL("INSERT OR IGNORE INTO graph_scanned(doc) VALUES(?)",new Object[]{id});db.execSQL("INSERT OR IGNORE INTO graph_v2_scanned(doc) VALUES(?)",new Object[]{id});db.setTransactionSuccessful();count++;
+                    replayModelEvidence(db,doc);db.execSQL("INSERT OR IGNORE INTO model_evidence(doc,part,state) SELECT doc,part,0 FROM chunks WHERE doc=?",new Object[]{id});db.execSQL("INSERT OR IGNORE INTO graph_scanned(doc) VALUES(?)",new Object[]{id});db.execSQL("INSERT OR IGNORE INTO graph_v2_scanned(doc) VALUES(?)",new Object[]{id});db.setTransactionSuccessful();count++;
                 }finally{db.endTransaction();}
             }
         }return count;
@@ -669,11 +673,12 @@ final class LocalDocuments {
 
     private static String modelAad(int part){return "model-evidence-v1:"+part;}
     /** An optional idle-only bounded pass, using an already loaded model. */
-    JSONObject nextModelEvidence()throws Exception{synchronized(LocalDocuments.class){
+    JSONObject nextModelEvidence()throws Exception{return nextModelEvidence(true);}
+    JSONObject nextModelEvidence(boolean historical)throws Exception{synchronized(LocalDocuments.class){
         if(dir.getUsableSpace()<RESERVE+4L*1024*1024)return null;
         try(SQLiteDatabase db=database()){
             try(Cursor c=db.rawQuery("SELECT COUNT(*) FROM model_evidence WHERE state=1",null)){if(c.moveToFirst()&&c.getInt(0)>=20000)return null;}
-            ArrayList<Match> pending=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT c.doc,c.part FROM chunks c JOIN graph_v2_scanned g ON g.doc=c.doc LEFT JOIN model_evidence m ON m.doc=c.doc AND m.part=c.part WHERE m.doc IS NULL OR (m.state=0 AND m.retry_at<=?) ORDER BY c.doc,c.part LIMIT 24",new String[]{Long.toString(System.currentTimeMillis())})){while(c.moveToNext())pending.add(new Match(c.getString(0),c.getInt(1)));}
+            ArrayList<Match> pending=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT c.doc,c.part FROM chunks c JOIN graph_v2_scanned g ON g.doc=c.doc LEFT JOIN model_evidence m ON m.doc=c.doc AND m.part=c.part WHERE "+(historical?"m.doc IS NULL OR ":"")+"(m.state=0 AND m.retry_at<=?) ORDER BY c.doc,c.part LIMIT 24",new String[]{Long.toString(System.currentTimeMillis())})){while(c.moveToNext())pending.add(new Match(c.getString(0),c.getInt(1)));}
             for(Match item:pending){JSONObject doc=read(item.id);if(doc==null)continue;JSONObject part=doc.getJSONArray("chunks").getJSONObject(item.part);String text=part.optString("text");
                 if(!sourcePassage(doc,part)||text.length()<40){db.execSQL("INSERT OR REPLACE INTO model_evidence(doc,part,state) VALUES(?,?,2)",new Object[]{item.id,item.part});continue;}
                 return new JSONObject().put("id",item.id).put("part",item.part).put("title",doc.optString("name")).put("text",text);
@@ -683,6 +688,12 @@ final class LocalDocuments {
     void deferModelEvidence(String id,int part)throws Exception{synchronized(LocalDocuments.class){
         try(SQLiteDatabase db=database()){int attempts=0;try(Cursor c=db.rawQuery("SELECT attempts FROM model_evidence WHERE doc=? AND part=?",new String[]{id,String.valueOf(part)})){if(c.moveToFirst())attempts=c.getInt(0);}attempts++;
             if(read(id)!=null)db.execSQL("INSERT OR REPLACE INTO model_evidence(doc,part,state,attempts,retry_at) VALUES(?,?,?,?,?)",new Object[]{id,part,attempts>=3?2:0,attempts,System.currentTimeMillis()+300000L*attempts});
+        }
+    }}
+    int queueUnenrichedExisting()throws Exception{synchronized(LocalDocuments.class){
+        try(SQLiteDatabase db=database()){
+            db.execSQL("INSERT OR IGNORE INTO model_evidence(doc,part,state) SELECT c.doc,c.part,0 FROM chunks c JOIN graph_v2_scanned g ON g.doc=c.doc");
+            try(Cursor c=db.rawQuery("SELECT COUNT(*) FROM model_evidence WHERE state=0",null)){return c.moveToFirst()?c.getInt(0):0;}
         }
     }}
     int[] modelEvidenceCounts()throws Exception{synchronized(LocalDocuments.class){
@@ -705,6 +716,7 @@ final class LocalDocuments {
             JSONObject relation=new JSONObject().put("predicate",r.getString("predicate")).put("quote",r.getString("quote")).put("status","Model-proposed · exact source wording · unverified");
             db.execSQL("INSERT OR REPLACE INTO graph_relations(a,b,doc,part,payload) VALUES(?,?,?,?,?)",new Object[]{from,to,id,part,sealGraph(id,relationAad(from,to),relation)});
         }
+        JSONArray gs=payload.optJSONArray("gaps");if(gs!=null)for(int i=0;i<gs.length();i++){JSONObject gap=gs.getJSONObject(i);putGap(db,id,demoDocument(doc),2,"Model-proposed question",gap.getString("question"),gap.getString("quote"),doc.getJSONArray("chunks").getJSONObject(part).optString("location"),doc.optString("name"),gap.getString("quote"));}
         for(int i=0;i<cs.length();i++){JSONObject c=cs.getJSONObject(i);String subject=c.getString("topic"),property=c.getString("property");String project=KnowledgeEvidence.topic(doc.optString("name"),doc.getJSONArray("chunks").getJSONObject(0).optString("text"));
             String scope=EntityCandidates.normalize(subject);if(!project.isEmpty()&&EntityCandidates.normalize(project).equals(scope))scope=EntityCandidates.normalize(project);
             String keyed=hash(termMac(),"claim-topic-v2:"+(demoDocument(doc)?"demo:":"real:")+scope);int seq=100+i;
@@ -721,7 +733,7 @@ final class LocalDocuments {
             db.execSQL("INSERT OR REPLACE INTO model_evidence(doc,part,payload,state) VALUES(?,?,?,1)",new Object[]{id,part,sealGraph(id,modelAad(part),validated)});
             projectModelEvidence(db,doc,part,validated);queueEntityQuestions(db,id);db.setTransactionSuccessful();
         }finally{db.endTransaction();}}
-        return validated.getJSONArray("entities").length()+validated.getJSONArray("relations").length()+validated.getJSONArray("claims").length();
+        return validated.getJSONArray("entities").length()+validated.getJSONArray("relations").length()+validated.getJSONArray("claims").length()+validated.getJSONArray("gaps").length();
     }}
     /** Explicit comparison is permitted even for entirely different spellings. */
     JSONObject compareEntityMentions(long x,long y)throws Exception{synchronized(LocalDocuments.class){
@@ -732,7 +744,8 @@ final class LocalDocuments {
         }
     }}
     /** Attribute every conflicting value to its source. Import order is not event chronology. */
-    JSONArray claimTimeline(String query)throws Exception{synchronized(LocalDocuments.class){
+    JSONArray claimTimeline(String query)throws Exception{return claimTimeline(query,100);}
+    JSONArray claimTimeline(String query,int limit)throws Exception{synchronized(LocalDocuments.class){
         JSONArray out=new JSONArray();ArrayList<JSONObject> rows=new ArrayList<>();Map<String,JSONObject> docs=new HashMap<>();
         boolean demo=demoQuery(query);String wanted=EntityCandidates.normalize(query).replaceAll("\\b(?:demo|fictional)\\b","").trim();
         Set<String> dedup=new HashSet<>();Map<String,Set<String>> currentValues=new HashMap<>(),historical=new HashMap<>();
@@ -750,9 +763,48 @@ final class LocalDocuments {
         rows.sort((a,b)->{int t=a.optString("topic").compareToIgnoreCase(b.optString("topic"));if(t!=0)return t;t=a.optString("property").compareToIgnoreCase(b.optString("property"));return t!=0?t:Long.compare(b.optLong("observedAt"),a.optLong("observedAt"));});
         for(JSONObject claim:rows){String key=claim.optString("group"),norm=claim.optString("normalizedValue"),status=claim.optString("assertionStatus");Set<String> old=historical.getOrDefault(key,Collections.emptySet());Set<String> values=new HashSet<>(currentValues.getOrDefault(key,Collections.emptySet()));values.removeAll(old);
             String interpretation=claim.optString("property").equals("Date mention")?"Date wording only · event role unknown":status.startsWith("Explicitly superseded")||status.startsWith("Historical")?"Historical evidence":old.contains(norm)?"Also appears in historical evidence · review":status.startsWith("Provisional")?"Provisional · not a final decision":status.startsWith("Negated or conditional")?"Conditional or negated source wording · not a current fact":values.size()>1?"Possible conflicting values · review":values.size()==1?"Current candidate · not verified":"Unverified source assertion";
-            claim.put("interpretation",interpretation);claim.remove("group");claim.remove("normalizedValue");out.put(claim);if(out.length()>=100)break;
+            claim.put("interpretation",interpretation);claim.remove("group");claim.remove("normalizedValue");out.put(claim);if(out.length()>=Math.max(1,Math.min(4000,limit)))break;
         }return out;
     }}
+
+    private static final String QUERY_GAP_KEY="00000000-0000-4000-8000-000000000130";
+    private static final Pattern GAP_WORDING=Pattern.compile("(?i)(?:[^.!?;]{0,70}\\b(?:open question|unresolved|not confirmed|not yet known|unclear|unknown|please (?:check|ask) whether|no (?:agreed deadline|evidence|customer research)|need to (?:confirm|verify|establish))\\b[^.!?;]{0,160}|\\b(?:who|what|when|where|why|how|whether|is|are|can|does)\\b[^.!?;]{4,160}\\?)");
+    private void putGap(SQLiteDatabase db,String doc,boolean demo,int priority,String type,String question,String quote,String location,String title,String discriminator)throws Exception{
+        question=question.trim();if(question.length()<4)return;if(question.length()>250)question=question.substring(0,250);
+        String sig=hash(termMac(),"gap-v1:"+doc+":"+type+":"+EntityCandidates.normalize(discriminator));
+        if(QUERY_GAP_KEY.equals(doc))key(doc,true);
+        JSONObject value=new JSONObject().put("type",type).put("question",question).put("quote",quote).put("location",location).put("title",title).put("doc",QUERY_GAP_KEY.equals(doc)?"":doc).put("demo",demo);
+        db.execSQL("INSERT OR IGNORE INTO knowledge_gaps(sig,doc,scope,priority,payload,updated) VALUES(?,?,?,?,?,?)",new Object[]{sig,doc,demo?1:0,priority,sealGraph(doc,"gap-v1:"+sig,value),System.currentTimeMillis()});
+    }
+    /** Incremental source-only gap projection; independent receipts never queue old LLM curation. */
+    int scanKnowledgeGaps(int limit)throws Exception{synchronized(LocalDocuments.class){
+        int scanned=0;ArrayList<String> todo=new ArrayList<>();
+        try(SQLiteDatabase db=database()){
+            try(Cursor c=db.rawQuery("SELECT id FROM docs WHERE id NOT IN (SELECT doc FROM gap_scanned) ORDER BY id LIMIT ?",new String[]{String.valueOf(Math.max(1,Math.min(50,limit)))})){while(c.moveToNext())todo.add(c.getString(0));}
+            for(String id:todo){JSONObject doc=read(id);if(doc==null)continue;db.beginTransaction();try{
+                JSONArray parts=doc.getJSONArray("chunks");int total=0;for(int i=0;i<parts.length()&&total<30;i++){JSONObject part=parts.getJSONObject(i);if(!sourcePassage(doc,part))continue;Matcher matcher=GAP_WORDING.matcher(part.optString("text"));while(matcher.find()&&total++<30){String quote=matcher.group().trim();putGap(db,id,demoDocument(doc),2,"Source question","Resolve or verify: "+quote,quote,part.optString("location"),doc.optString("name"),quote);}}
+                db.execSQL("INSERT OR IGNORE INTO gap_scanned(doc) VALUES(?)",new Object[]{id});db.setTransactionSuccessful();scanned++;
+            }finally{db.endTransaction();}}
+        }return scanned;
+    }}
+    void recordRetrievalGap(String query,boolean noEvidence)throws Exception{synchronized(LocalDocuments.class){
+        if(query==null||query.trim().length()<6)return;
+        try(SQLiteDatabase db=database()){putGap(db,QUERY_GAP_KEY,demoQuery(query),noEvidence?3:1,"Retrieval coverage",query,noEvidence?"No matching local evidence returned.":"Only one source passage returned; independent corroboration was not available.","Local retrieval", "Knowledge question", (demoQuery(query)?"demo:":"real:")+query);}
+    }}
+    /** Merge current identity/claim review candidates into the same durable inbox without merging identities. */
+    JSONArray knowledgeGaps(boolean demo,boolean reviewed)throws Exception{synchronized(LocalDocuments.class){
+        scanKnowledgeGaps(30);
+        JSONArray identities=entityQuestions(false),claims=claimTimeline(demo?"demo":"",4000);
+        try(SQLiteDatabase db=database()){
+            for(int i=0;i<identities.length();i++){JSONObject row=identities.getJSONObject(i),a=row.getJSONObject("a"),b=row.getJSONObject("b");if(a.optBoolean("demo")!=demo)continue;String x=a.optString("label"),y=b.optString("label");putGap(db,a.getString("id"),demo,3,"Identity ambiguity","Are "+x+" and "+y+" the same entity?",row.optString("uncertainty")+"; other source: "+b.optString("title"),a.optString("location"),a.optString("title"),a.optString("id")+"|"+b.optString("id")+"|"+x+"|"+y);}
+            for(int i=0;i<claims.length();i++){JSONObject c=claims.getJSONObject(i);if(!c.optString("interpretation").startsWith("Possible conflicting"))continue;String topic=c.optString("topic"),property=c.optString("property");putGap(db,c.getString("id"),demo,3,"Conflicting claims","What is the current supported "+property+" for "+topic+"?",c.optString("quote"),c.optString("location"),c.optString("title"),topic+"|"+property);}
+            JSONArray out=new JSONArray();try(Cursor c=db.rawQuery("SELECT sig,doc,payload,priority,decision,updated FROM knowledge_gaps WHERE scope=? AND decision"+(reviewed?"<>0":"=0")+" ORDER BY priority DESC,updated DESC LIMIT 100",new String[]{demo?"1":"0"})){while(c.moveToNext()){String sig=c.getString(0),doc=c.getString(1);if(!QUERY_GAP_KEY.equals(doc)&&read(doc)==null)continue;JSONObject v=openGraph(doc,"gap-v1:"+sig,c.getBlob(2));v.put("id",sig).put("priority",c.getInt(3)).put("decision",c.getInt(4)).put("updated",c.getLong(5));out.put(v);}}return out;
+        }
+    }}
+    void reviewGap(String sig,int decision)throws Exception{synchronized(LocalDocuments.class){
+        if(decision<0||decision>2)throw new IOException("Invalid gap decision");try(SQLiteDatabase db=database()){db.execSQL("UPDATE knowledge_gaps SET decision=?,updated=? WHERE sig=?",new Object[]{decision,System.currentTimeMillis(),sig});}
+    }}
+    void purgeDemoQueryGaps()throws Exception{synchronized(LocalDocuments.class){try(SQLiteDatabase db=database()){db.delete("knowledge_gaps","doc=? AND scope=1",new String[]{QUERY_GAP_KEY});}}}
     private static final class Identities{
         final Map<Long,Long> parents=new HashMap<>();
         final List<long[]> different=new ArrayList<>();
@@ -875,6 +927,28 @@ final class LocalDocuments {
                 }
             }
         }return result;
+    }}
+    private Set<Long> exactMentions(SQLiteDatabase db,String name,boolean demo)throws Exception{
+        String normalized=EntityCandidates.normalize(name);Set<Long> rows=new LinkedHashSet<>();if(normalized.isEmpty())return rows;
+        String tag=hash(termMac(),"entity-preview-v1:"+(demo?"demo:":"real:")+normalized);
+        try(Cursor c=db.rawQuery("SELECT rowid FROM entity_mentions WHERE tag=? UNION SELECT mention FROM entity_aliases WHERE tag=? LIMIT 30",new String[]{tag,tag})){while(c.moveToNext())rows.add(c.getLong(0));}return rows;
+    }
+    /** Find a bounded path between exact indexed terms. Every hop carries a source or explicit decision. */
+    JSONArray graphPathBetween(String from,String to,boolean demo)throws Exception{synchronized(LocalDocuments.class){
+        try(SQLiteDatabase db=database()){
+            Set<Long> starts=exactMentions(db,from,demo),targets=exactMentions(db,to,demo);JSONArray out=new JSONArray();if(starts.isEmpty()||targets.isEmpty())return out;
+            Identities ids=identities(db);ArrayDeque<Long> queue=new ArrayDeque<>();Map<Long,Long> prev=new HashMap<>();Map<Long,String> edges=new HashMap<>();Map<Long,Integer> depth=new HashMap<>();
+            for(long start:starts){queue.add(start);prev.put(start,-1L);depth.put(start,0);}
+            long end=-1;while(!queue.isEmpty()&&prev.size()<1200){long row=queue.remove();if(targets.contains(row)){end=row;break;}int d=depth.get(row);if(d>=8)continue;
+                Map<Long,String> neighbors=new LinkedHashMap<>();for(long next:ids.members(row))if(next!=row)neighbors.put(next,"User-confirmed identity");
+                for(long next:adjacent(db,row))if(!neighbors.containsKey(next))neighbors.put(next,edgeEvidence(db,row,next));
+                for(long next:spellingLinks(db,ids,row))if(!neighbors.containsKey(next))neighbors.put(next,"Matching wording across sources · identity unconfirmed");
+                for(Map.Entry<Long,String> edge:neighbors.entrySet()){long next=edge.getKey();if(prev.containsKey(next))continue;JSONObject node=graphNode(db,ids,next);if(node==null||node.optBoolean("demo")!=demo)continue;
+                    prev.put(next,row);edges.put(next,edge.getValue());depth.put(next,d+1);queue.add(next);}
+            }
+            if(end<0)return out;ArrayList<Long> path=new ArrayList<>();for(long row=end;row!=-1;row=prev.get(row))path.add(row);Collections.reverse(path);
+            for(long row:path){JSONObject node=graphNode(db,ids,row);node.put("relationship",edges.getOrDefault(row,"Start · source mention"));out.put(node);}return out;
+        }
     }}
     private JSONArray graphFuse(String query,JSONArray lexical,JSONArray semantic,int limit,java.util.function.Consumer<String> stage)throws Exception{
         boolean demo=demoQuery(query);lexical=scoped(lexical,demo);semantic=scoped(semantic,demo);
