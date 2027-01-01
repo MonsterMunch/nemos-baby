@@ -91,7 +91,7 @@ final class WebRetrieval {
         }
     }
     static JSONArray citationCopy(JSONArray results)throws org.json.JSONException{
-        JSONArray copy=new JSONArray();for(int i=0;i<results.length();i++){JSONObject row=new JSONObject(results.getJSONObject(i).toString());row.remove("pageText");copy.put(row);}return copy;
+        JSONArray copy=new JSONArray();for(int i=0;i<results.length();i++){JSONObject source=results.optJSONObject(i);if(source==null||!safeLink(source.optString("url")))continue;JSONObject row=new JSONObject(source.toString());row.remove("pageText");copy.put(row);}return copy;
     }
     static String evidence(JSONArray results){
         StringBuilder data=new StringBuilder();

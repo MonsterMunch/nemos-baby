@@ -103,6 +103,76 @@ final class PhoneSelfTest {
         });
         check("MTG-007","Legacy fictional meeting classification",()->{JSONObject legacy=new JSONObject().put("demo",true).put("transcript",DemoMeeting.TRANSCRIPT);require(MainActivity.isKnownDemo(legacy),"known legacy demo not identified");require(!MainActivity.isKnownDemo(new JSONObject().put("demo",false).put("transcript",DemoMeeting.TRANSCRIPT))&&!MainActivity.isKnownDemo(new JSONObject().put("demo",true).put("transcript",GuidedDemo.MEETINGS[0]))&&!MainActivity.isKnownDemo(new JSONObject().put("demo",true).put("transcript","Unrelated synthetic meeting")),"legacy cleanup could remove unrelated meeting");});
     }
+    private void updateChecks(){
+        check("UPD-003","Installed signed APK metadata matches running package",()->{
+            android.content.pm.PackageInfo running=UpdateEvidence.installed(context);
+            android.content.pm.PackageInfo archive=context.getPackageManager().getPackageArchiveInfo(context.getApplicationInfo().sourceDir,android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+            require(archive!=null&&running.packageName.equals(archive.packageName)&&running.getLongVersionCode()==archive.getLongVersionCode(),"installed APK package or version differs");
+            require(UpdateEvidence.signerDigest(running).equals(UpdateEvidence.signerDigest(archive)),"installed APK certificate differs");
+        });
+        check("UPD-004","Wrong package or signer is rejected before installation",()->{
+            android.content.pm.PackageInfo installed=UpdateEvidence.installed(context);
+            android.content.pm.Signature[] signer=installed.signingInfo.getApkContentsSigners();long version=installed.getLongVersionCode();
+            require(UpdateEvidence.matches(installed.packageName,version,signer,installed.packageName,version+1,signer,version+1),"compatible signed update rejected");
+            require(!UpdateEvidence.matches(installed.packageName,version,signer,"invalid.qa.package",version+1,signer,version+1),"wrong package accepted");
+            android.content.pm.Signature[] wrong={new android.content.pm.Signature(new byte[]{1,2,3,4})};
+            require(!UpdateEvidence.matches(installed.packageName,version,signer,installed.packageName,version+1,wrong,version+1),"wrong signer accepted");
+        });
+        check("UPD-005","Reinstall, downgrade and mismatched queued APK rejected",()->{
+            android.content.pm.PackageInfo installed=UpdateEvidence.installed(context);long v=installed.getLongVersionCode();
+            android.content.pm.Signature[] signer=installed.signingInfo.getApkContentsSigners();String name=installed.packageName;
+            require(!UpdateEvidence.matches(name,v,signer,name,v,signer,v),"same version accepted");
+            require(!UpdateEvidence.matches(name,v,signer,name,v-1,signer,v-1),"downgrade accepted");
+            require(!UpdateEvidence.matches(name,v,signer,name,v+1,signer,v+2),"wrong queued version accepted");
+        });
+        check("UPD-001","Real signed in-place upgrade receipt",()->{
+            android.content.pm.PackageInfo installed=UpdateEvidence.installed(context);
+            needs(UpdateEvidence.exactUpgrade(context,installed),"requires next real in-app signed upgrade");
+            require(UpdateEvidence.identityPreserved(context,installed),"installed package identity or signing certificate changed");
+            require(installed.lastUpdateTime>=installed.firstInstallTime,"package replacement timestamps invalid");
+        });
+        check("UPD-006","Actual update preserves encrypted vault record and key",()->{
+            android.content.pm.PackageInfo installed=UpdateEvidence.installed(context);
+            needs(UpdateEvidence.exactUpgrade(context,installed),"requires next real in-app signed upgrade");
+            require(UpdateEvidence.vaultPreserved(context),"encrypted update probe missing or unreadable after upgrade");
+        });
+        check("UPD-007","Actual update preserves enrolled reporting credential",()->{
+            android.content.pm.PackageInfo installed=UpdateEvidence.installed(context);
+            needs(UpdateEvidence.exactUpgrade(context,installed),"requires next real in-app signed upgrade");
+            SharedPreferences receipt=UpdateEvidence.receipt(context);
+            needs(receipt.getBoolean("credential",false)&&receipt.getBoolean("credentialReadable",false),"no readable credential enrolled before upgrade");
+            DefectReporter reporter=new DefectReporter(context);
+            require(reporter.configured()&&reporter.credentialReadable(),"reporting credential unavailable after upgrade");
+            require(reporter.enabled()==receipt.getBoolean("enabled",false),"reporting opt-in state changed after upgrade");
+        });
+    }
+    private void recordingCheckpointFixture(ChatVault mv,LocalDocuments vault,SharedPreferences source,int scenario)throws Exception{
+        String id=UUID.randomUUID().toString();long created=System.currentTimeMillis();
+        SharedPreferences tasks=context.getSharedPreferences("orak-qa-recording-curation",Context.MODE_PRIVATE);
+        require(tasks.edit().clear().commit(),"recording test reset failed");
+        try{
+            if(scenario==0){
+                MeetingCheckpoint.save(mv,source,tasks,id,"Meeting",created,"Synthetic recording checkpoint",false,new JSONArray());
+                JSONObject saved=ChatVault.isolatedAcceptance(context,true).read(id);
+                require(saved!=null&&!saved.optBoolean("complete")&&saved.optString("transcript").equals("Synthetic recording checkpoint"),"partial recording not restored");
+                require(source.contains(id)&&tasks.getLong(id,-1)==0,"recording queue intent missing");
+            }else if(scenario==1){
+                MeetingCheckpoint.save(mv,source,tasks,id,"Meeting",created,"First synthetic phrase.",false,new JSONArray());
+                JSONArray segments=new JSONArray().put(new JSONObject().put("speaker",1).put("text","Second synthetic phrase."));
+                MeetingCheckpoint.save(mv,source,tasks,id,"Meeting",created,"First synthetic phrase. Second synthetic phrase.",true,segments);
+                JSONObject saved=ChatVault.isolatedAcceptance(context,true).read(id);
+                require(saved.optBoolean("complete")&&saved.optLong("created")==created&&saved.optString("transcript").endsWith("Second synthetic phrase."),"final recording failed to replace checkpoint");
+                require(saved.getJSONArray("speakerSegments").length()==1&&tasks.contains(id),"speaker evidence or curation receipt lost");
+            }else{
+                MeetingCheckpoint.save(mv,source,tasks,id,"Meeting",created,"Interrupted synthetic recording.",false,new JSONArray());
+                try{MeetingCheckpoint.save(mv,source,tasks,id,"Meeting",created," ",true,new JSONArray());throw new Assertion("empty final recording overwrote checkpoint");}catch(IOException expected){}
+                JSONObject saved=ChatVault.isolatedAcceptance(context,true).read(id);
+                require(saved!=null&&!saved.optBoolean("complete")&&saved.optString("transcript").equals("Interrupted synthetic recording."),"last confirmed recording lost");
+                MeetingSourceIndex.reconcile(source,mv,vault,false);
+                require(vault.meetingSourceStatus(id,saved.getString("transcript"))>0,"interrupted recording no longer searchable");
+            }
+        }finally{MainActivity.deleteMeetingEvidence(mv,vault,id,source,tasks);}
+    }
     private void policies(Context context){
         check("POL-001","Context budget",()->{int prompt=3000,output=InferencePolicy.outputBudget(2048,prompt);require(output>0&&prompt+output+InferencePolicy.TEMPLATE_RESERVE<=InferencePolicy.CONTEXT,"context exceeds limit");require(InferencePolicy.outputBudget(512,4096)==0,"oversize prompt accepted");});
         check("POL-002","First output and idle timeout boundaries",()->{require(InferencePolicy.timeout(89999,89999,false)==null,"early first timeout");require(InferencePolicy.timeout(90000,90000,false)!=null,"missing first timeout");require(InferencePolicy.timeout(100000,44999,true)==null,"early idle timeout");require(InferencePolicy.timeout(100000,45000,true)!=null,"missing idle timeout");require(InferencePolicy.timeout(600000,1,true)!=null,"missing total timeout");});
@@ -258,8 +328,191 @@ final class PhoneSelfTest {
             }
         }finally{for(String id:new String[]{legacy,personal,current})MainActivity.deleteMeetingEvidence(mv,vault,id,queue);}
     }
+    private File fixtureFile(String name,byte[] bytes)throws Exception{
+        File folder=new File(context.getCacheDir(),"orak-qa-fixtures");
+        if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Fixture directory unavailable");
+        File target=new File(folder,name);
+        try(FileOutputStream out=new FileOutputStream(target)){out.write(bytes);}
+        return target;
+    }
+    private android.net.Uri fixtureUri(File file){
+        return androidx.core.content.FileProvider.getUriForFile(context,context.getPackageName()+".qa-fixtures",file);
+    }
+    private Set<String> fixtureDocIds(LocalDocuments vault)throws Exception{
+        Set<String> ids=new HashSet<>();JSONArray docs=vault.exportIndex();
+        for(int i=0;i<docs.length();i++)ids.add(docs.getJSONObject(i).getString("id"));return ids;
+    }
+    private void documentFixture(LocalDocuments vault,int scenario)throws Exception{
+        Set<String> initial=fixtureDocIds(vault);ArrayList<File> files=new ArrayList<>();
+        try{
+            if(scenario==0||scenario==1){
+                byte[] text="Quivar orchard has a unique café harvest.".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                File file=fixtureFile("qa-first.txt",text);files.add(file);
+                vault.importDocument(fixtureUri(file),phase->{});
+                JSONArray hits=vault.search("Quivar orchard",10);sourceHits(vault,hits);
+                require(vault.count()==initial.size()+1&&hits.getJSONObject(0).getString("excerpt").contains("café"),"UTF-8 content provider import failed");
+                if(scenario==1){
+                    File alias=fixtureFile("qa-alias.txt",text);files.add(alias);vault.importDocument(fixtureUri(alias),phase->{});
+                    require(vault.count()==initial.size()+1,"same imported content duplicated");JSONObject doc=vault.detail(hits.getJSONObject(0).getString("id"));
+                    require(doc.getJSONArray("aliases").toString().contains("qa-alias.txt"),"alternate source name lost");
+                }
+            }else if(scenario==2){
+                File file=fixtureFile("qa-invalid.txt",new byte[]{(byte)0xc3,0x28});files.add(file);
+                try{vault.importDocument(fixtureUri(file),phase->{});throw new Assertion("invalid UTF-8 accepted");}catch(IOException expected){}
+                require(vault.count()==initial.size(),"invalid input created vault record");
+            }else if(scenario==3){
+                ByteArrayOutputStream out=new ByteArrayOutputStream();
+                try(java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(out)){
+                    zip.putNextEntry(new java.util.zip.ZipEntry("chapter.xhtml"));zip.write("<html><body><h1>Varnel book</h1><p>Unique synthetic chapter.</p><script>HiddenScriptMarker</script></body></html>".getBytes(java.nio.charset.StandardCharsets.UTF_8));zip.closeEntry();
+                }
+                File file=fixtureFile("qa-book.epub",out.toByteArray());files.add(file);vault.importDocument(fixtureUri(file),phase->{});
+                JSONArray hits=vault.search("Varnel book",5);sourceHits(vault,hits);
+                require(vault.count()==initial.size()+1&&hits.getJSONObject(0).getString("excerpt").contains("Unique synthetic chapter.")&&!hits.getJSONObject(0).getString("excerpt").contains("HiddenScriptMarker"),"EPUB extraction or script filtering failed");
+            }else if(scenario==4){
+                File file=fixtureFile("qa-unsupported.bin",new byte[]{1,2,3});files.add(file);
+                try{vault.importDocument(fixtureUri(file),phase->{});throw new Assertion("unsupported document accepted");}catch(IOException expected){}
+                File bad=fixtureFile("qa-empty.epub",new byte[]{1,2,3});files.add(bad);
+                try{vault.importDocument(fixtureUri(bad),phase->{});throw new Assertion("invalid EPUB accepted");}catch(IOException expected){}
+                require(vault.count()==initial.size(),"unsupported format created records");
+            }else{
+                for(int n=0;n<25;n++){
+                    if(cancelled.getAsBoolean())throw new Blocked("cancelled");
+                    File file=fixtureFile("qa-bulk-"+n+".txt",("Varnelunique"+n+" synthetic file record.").getBytes(java.nio.charset.StandardCharsets.UTF_8));files.add(file);
+                    vault.importDocument(fixtureUri(file),phase->{});
+                }
+                require(vault.count()==initial.size()+25,"large import omitted records");
+                JSONArray hits=LocalDocuments.isolatedAcceptance(context).search("Varnelunique24",5);sourceHits(vault,hits);
+                require(hits.getJSONObject(0).getString("excerpt").contains("Varnelunique24"),"25th file not retrievable after reopen");
+            }
+        }finally{
+            for(File file:files)file.delete();
+            for(String id:fixtureDocIds(vault))if(!initial.contains(id))vault.delete(id);
+        }
+    }
+    private void webFixture(LocalDocuments vault,int scenario)throws Exception{
+        String query="Quivar synthetic website",url="https://example.invalid/qa-fixture";
+        int baseline=vault.count();String localOrigin="qa-web-preservation:"+UUID.randomUUID();
+        try{
+            JSONObject source=new JSONObject().put("url",url).put("title","Quivar fixture").put("excerpt","Synthetic web excerpt.");
+            if(scenario==1||scenario==2)source.put("pageFetched",true).put("pageText","Quivar full page evidence.");
+            JSONArray responses=new JSONArray().put(source).put(new JSONObject().put("url","javascript:invalid").put("title","Unsafe link").put("excerpt","Invalid citation"));
+            if(scenario==2)vault.importKnowledgeEntry(localOrigin,"sample","Unrelated local fixture","Local-only fixture text.","");
+            vault.saveWeb(query,responses);
+            JSONObject cached=LocalDocuments.isolatedAcceptance(context).cachedWeb("  QUIVAR synthetic website  ");
+            require(cached!=null&&cached.getJSONArray("webSources").length()==1,"cache normalization or unsafe citation filtering failed");
+            require(cached.getJSONArray("webSources").getJSONObject(0).getString("url").equals(url)&&!cached.toString().contains("pageText"),"cached citation provenance incorrect");
+            if(scenario==0){
+                source.put("excerpt","Updated synthetic web excerpt.");vault.saveWeb(query,new JSONArray().put(source));
+                require(vault.count()==baseline+1&&vault.cachedWeb(query).toString().contains("Updated synthetic web excerpt."),"refresh left duplicate or stale cache");
+            }else if(scenario==1){
+                JSONArray hits=vault.search("Quivar full page evidence",10);sourceHits(vault,hits);boolean found=false;
+                for(int n=0;n<hits.length();n++){JSONObject hit=hits.getJSONObject(n);found|=hit.getString("excerpt").contains("Quivar full page evidence.")&&hit.optString("url").equals(url);}
+                require(found,"full-page cache not available offline with source");
+                require(context.getSharedPreferences("orak-qa-web-curation",Context.MODE_PRIVATE).getAll().size()==1,"isolated web curation receipt missing");
+            }else{
+                require(vault.clearWebEntries()==2&&vault.cachedWeb(query)==null&&vault.count()==baseline+1,"web deletion removed local knowledge or left cache");
+                require(vault.hasKnowledgeEntry(localOrigin,"sample"),"local entry lost during web cleanup");
+                require(context.getSharedPreferences("orak-qa-web-curation",Context.MODE_PRIVATE).getAll().isEmpty(),"stale web curation queue");
+            }
+        }finally{vault.clearWebEntries();vault.deleteOrigin(localOrigin);}
+    }
+    private <T> T onMain(java.util.concurrent.Callable<T> action)throws Exception{
+        java.util.concurrent.FutureTask<T> task=new java.util.concurrent.FutureTask<>(action);
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(task);
+        try{return task.get(5,java.util.concurrent.TimeUnit.SECONDS);}
+        finally{task.cancel(false);}
+    }
+    private MainActivity qaActivity()throws Blocked{
+        needs(context instanceof MainActivity,"requires live MainActivity");return (MainActivity)context;
+    }
+    private void viewChecks(){
+        check("UI-004","Native Markdown heading, emphasis and link rendering",()->{
+            MainActivity activity=qaActivity();require(onMain(()->{
+                android.widget.TextView view=new android.widget.TextView(activity);new MarkdownRenderer(activity).render(view,"# Fixture heading\n\n**Bold phrase** [site](https://example.invalid)");
+                CharSequence rendered=view.getText();if(!(rendered instanceof android.text.Spanned))return false;android.text.Spanned spans=(android.text.Spanned)rendered;
+                return rendered.toString().contains("Fixture heading")&&rendered.toString().contains("Bold phrase")&&!rendered.toString().contains("**")
+                    &&spans.getSpans(0,spans.length(),android.text.style.ClickableSpan.class).length==1&&spans.getSpans(0,spans.length(),android.text.style.UnderlineSpan.class).length>=1;
+            }),"native formatted response or clickable link missing");
+        });
+        check("UI-005","Plain URL turns into a clickable underlined native span",()->{
+            MainActivity activity=qaActivity();require(onMain(()->{
+                android.widget.TextView view=new android.widget.TextView(activity);new MarkdownRenderer(activity).render(view,"Visit https://example.com/resource.");
+                if(!(view.getText() instanceof android.text.Spanned))return false;android.text.Spanned spans=(android.text.Spanned)view.getText();
+                android.text.style.ClickableSpan[] links=spans.getSpans(0,spans.length(),android.text.style.ClickableSpan.class);
+                return links.length==1&&spans.subSequence(spans.getSpanStart(links[0]),spans.getSpanEnd(links[0])).toString().equals("https://example.com/resource")&&view.getLinksClickable();
+            }),"plain web link not clickable or punctuation included");
+        });
+        check("UI-006","Repeated response rendering clears obsolete link spans",()->{
+            MainActivity activity=qaActivity();require(onMain(()->{
+                android.widget.TextView view=new android.widget.TextView(activity);MarkdownRenderer renderer=new MarkdownRenderer(activity);
+                renderer.render(view,"[Old link](https://example.invalid)");renderer.render(view,"New synthetic response.");
+                if(!view.getText().toString().equals("New synthetic response."))return false;
+                return !(view.getText() instanceof android.text.Spanned)||((android.text.Spanned)view.getText()).getSpans(0,view.getText().length(),android.text.style.ClickableSpan.class).length==0;
+            }),"obsolete response or link retained");
+        });
+        check("UI-007","Live composer accessibility and microphone actions",()->{MainActivity activity=qaActivity();require(onMain(activity::qaAccessibleComposer),"composer controls not accessible or missing actions");});
+        check("UI-008","Live knowledge and model navigation accessibility",()->{MainActivity activity=qaActivity();require(onMain(activity::qaAccessibleKnowledgeNavigation),"knowledge navigation not discoverable");});
+        check("UI-009","Actual Android meeting swipe dispatch",()->{
+            MainActivity activity=qaActivity();require(onMain(()->{
+                android.widget.LinearLayout parent=new android.widget.LinearLayout(activity);android.widget.Button row=new android.widget.Button(activity);parent.addView(row);
+                int[] deleted={0};activity.attachMeetingSwipe(row,()->deleted[0]++);
+                for(int sign:new int[]{-1,1}){
+                    long now=SystemClock.uptimeMillis();float distance=activity.getResources().getDisplayMetrics().density*100*sign;
+                    for(int action:new int[]{android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_MOVE,android.view.MotionEvent.ACTION_UP}){
+                        android.view.MotionEvent event=android.view.MotionEvent.obtain(now,now+5,action,action==android.view.MotionEvent.ACTION_DOWN?0:distance,0,0);
+                        try{row.dispatchTouchEvent(event);}finally{event.recycle();}
+                    }
+                }
+                return deleted[0]==2&&row.getTranslationX()==0;
+            }),"actual meeting row swipe did not request confirmation once each direction");
+        });
+        check("MOD-001","Live catalogue entries and selected picker are coherent",()->{MainActivity activity=qaActivity();require(onMain(activity::qaCatalogueCoherent),"catalogue metadata or selected model invalid");});
+        check("MOD-002","Live settings and cached model label agree",()->{MainActivity activity=qaActivity();require(onMain(activity::qaModelSettingsCoherent),"model settings or displayed download state invalid");});
+        check("MOD-003","Pinned custom catalogue input refuses unsafe metadata",()->{
+            String sha=String.join("",Collections.nCopies(64,"a")),revision=String.join("",Collections.nCopies(40,"b")),base="https://huggingface.co/fixture/model/resolve/";
+            require(MainActivity.safeCustomModel(base+revision+"/fixture.gguf",sha,2000000),"valid pinned model rejected");
+            require(!MainActivity.safeCustomModel(base+"main/fixture.gguf",sha,2000000)&&!MainActivity.safeCustomModel("https://example.invalid/fixture.gguf",sha,2000000)
+                &&!MainActivity.safeCustomModel(base+revision+"/fixture.gguf","bad",2000000)&&!MainActivity.safeCustomModel(base+revision+"/fixture.gguf",sha,0),"unsafe custom model metadata accepted");
+        });
+    }
+    private void speechPlaybackChecks(){
+        check("TTS-001","Offline English voice selection excludes network and unavailable voices",()->{
+            Set<android.speech.tts.Voice> voices=new HashSet<>();
+            android.speech.tts.Voice good=new android.speech.tts.Voice("fixture-offline",Locale.UK,300,300,false,Collections.emptySet());
+            voices.add(good);
+            voices.add(new android.speech.tts.Voice("fixture-network",Locale.UK,500,300,true,Collections.emptySet()));
+            voices.add(new android.speech.tts.Voice("fixture-not-installed",Locale.UK,500,300,false,Collections.singleton("notInstalled")));
+            voices.add(new android.speech.tts.Voice("fixture-foreign",Locale.FRANCE,500,300,false,Collections.emptySet()));
+            require(OfflineSpeech.choose(voices)==good&&OfflineSpeech.choose(Collections.emptySet())==null,"offline voice selector accepted unavailable or online engine");
+        });
+        check("TTS-002","Long offline speech utterances preserve all text and Unicode",()->{
+            String value="Fixture "+String.join("",Collections.nCopies(500,"speech 🧠 "))+"end";
+            List<String> parts=OfflineSpeech.chunks(value,127);
+            require(parts.size()>1&&String.join("",parts).equals(value),"speech chunking lost or altered text");
+            for(String part:parts)require(part.length()<=127&&!part.isEmpty()&&!Character.isHighSurrogate(part.charAt(part.length()-1))&&!Character.isLowSurrogate(part.charAt(0)),"speech chunk exceeds limit or splits Unicode");
+        });
+        if(full)check("TTS-003","Actual installed offline engine synthesizes synthetic phrase",()->{
+            java.util.concurrent.CountDownLatch init=new java.util.concurrent.CountDownLatch(1),done=new java.util.concurrent.CountDownLatch(1);
+            final int[] initialized={-1},completion={-1};
+            android.speech.tts.TextToSpeech engine=new android.speech.tts.TextToSpeech(context,result->{initialized[0]=result;init.countDown();});
+            File file=null;
+            try{
+                needs(init.await(15,java.util.concurrent.TimeUnit.SECONDS)&&initialized[0]==android.speech.tts.TextToSpeech.SUCCESS,"installed TTS engine unavailable");
+                android.speech.tts.Voice voice=OfflineSpeech.choose(engine.getVoices());needs(voice!=null,"installed offline English voice required");
+                require(engine.setVoice(voice)==android.speech.tts.TextToSpeech.SUCCESS&&OfflineSpeech.installedEnglish(engine.getVoice()),"offline voice could not be selected");
+                file=File.createTempFile("orak-qa-speech-",".wav",context.getCacheDir());
+                engine.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener(){
+                    public void onStart(String id){}
+                    public void onDone(String id){completion[0]=1;done.countDown();}
+                    public void onError(String id){completion[0]=0;done.countDown();}
+                });
+                require(engine.synthesizeToFile("This is an isolated ORAK voice test.",new android.os.Bundle(),file,"orak-qa-voice")==android.speech.tts.TextToSpeech.SUCCESS,"offline synthesis failed to start");
+                require(done.await(30,java.util.concurrent.TimeUnit.SECONDS)&&completion[0]==1&&file.length()>44,"offline voice failed to synthesize sound");
+            }finally{engine.stop();engine.shutdown();if(file!=null)file.delete();}
+        });else blocked("TTS-003","Actual offline engine synthesis","full regression only");
+    }
     private void exercise(Context context,Inference inference){
-        policies(context);extraPolicies();exportChecks();
+        policies(context);extraPolicies();exportChecks();updateChecks();viewChecks();speechPlaybackChecks();
         if(full){backup();vectorCrypto(context);}
         else blocked("BAK-001","Encrypted backup and adverse cases","full regression only");
         LocalDocuments lib=null;ChatVault chat=null,meetings=null;SharedPreferences queue=context.getSharedPreferences("orak-qa-meeting-source",Context.MODE_PRIVATE);
@@ -327,6 +580,18 @@ final class PhoneSelfTest {
                     measured("scoped query "+(SystemClock.uptimeMillis()-started)+"ms");
                 }finally{vault.deleteOrigin(origin);}require(vault.count()==previous,"workload cleanup incomplete");
             });else blocked("RAG-009","Cross-scope retrieval under competing fixture load","full regression only");
+            check("DOC-001","Actual Android content-provider UTF-8 document import",()->{needs(reset,"fixture reset failed");documentFixture(vault,0);});
+            check("DOC-002","Actual repeated file import deduplicates and retains alias",()->{needs(reset,"fixture reset failed");documentFixture(vault,1);});
+            check("DOC-003","Malformed UTF-8 rejected without vault mutation",()->{needs(reset,"fixture reset failed");documentFixture(vault,2);});
+            check("DOC-004","Actual EPUB content-provider extraction",()->{needs(reset,"fixture reset failed");documentFixture(vault,3);});
+            check("DOC-005","Unsupported and invalid document formats rejected",()->{needs(reset,"fixture reset failed");documentFixture(vault,4);});
+            if(full)check("DOC-006","Twenty-five document imports and last source retrieval",()->{needs(reset,"fixture reset failed");documentFixture(vault,5);});else blocked("DOC-006","Large document import","full regression only");
+            check("WEB-001","Web cache normalization, unsafe citation and refresh dedup",()->{needs(reset,"fixture reset failed");webFixture(vault,0);});
+            check("WEB-002","Full webpage preserved offline with attribution",()->{needs(reset,"fixture reset failed");webFixture(vault,1);});
+            check("WEB-003","Clear web entries and queue without deleting other sources",()->{needs(reset,"fixture reset failed");webFixture(vault,2);});
+            check("REC-001","Recording checkpoint persists encrypted partial transcript and queues",()->{needs(reset,"fixture reset failed");recordingCheckpointFixture(mv,vault,queue,0);});
+            check("REC-002","Recording finalization replaces checkpoint and retains speaker evidence",()->{needs(reset,"fixture reset failed");recordingCheckpointFixture(mv,vault,queue,1);});
+            check("REC-003","Empty final recording preserves searchable interrupted checkpoint",()->{needs(reset,"fixture reset failed");recordingCheckpointFixture(mv,vault,queue,2);});
             check("NOTE-001","Meeting notes checkpoint and generated title persist",()->{needs(reset,"fixture reset failed");meetingCheckpointFixture(mv,0);});
             check("NOTE-002","Invalid or empty meeting notes cannot advance receipt",()->{needs(reset,"fixture reset failed");meetingCheckpointFixture(mv,1);});
             check("NOTE-003","Meeting notes resume from stored offset, preserve manual title",()->{needs(reset,"fixture reset failed");meetingCheckpointFixture(mv,2);});
@@ -362,7 +627,6 @@ final class PhoneSelfTest {
         if(full)speech(context);else blocked("ASR-002","Synthetic native speech pipeline","full regression only");
         blocked("ASR-001","Live microphone transcription","requires explicit microphone interaction");
         blocked("UI-001","Real touch and accessibility flows","requires Android UI instrumentation");
-        blocked("UPD-001","Signed APK replacement and restart","requires an actual update across versions");
         blocked("RES-001","Process death during live recording","requires Android lifecycle instrumentation");
         blocked("MIG-002","Cross-package installation and restore","requires both installed packages and explicit transfer");
     }

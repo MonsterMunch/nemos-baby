@@ -21,6 +21,10 @@ final class DefectReporter {
     DefectReporter(Context c){prefs=c.getSharedPreferences("orak-defect-report-settings",0);}
     boolean enabled(){return prefs.getBoolean("enabled",false)&&!prefs.getString("token","").isEmpty();}
     boolean configured(){return !prefs.getString("token","").isEmpty();}
+    boolean credentialReadable(){
+        if(!configured())return false;
+        try{String value=token();return value.startsWith("github_pat_")&&value.length()>=30&&value.length()<=250;}catch(Exception e){return false;}
+    }
     void disable(){prefs.edit().putBoolean("enabled",false).apply();}
     void setEnabled(boolean enable){prefs.edit().putBoolean("enabled",enable&&configured()).apply();}
     void clear()throws Exception{KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);ks.deleteEntry(ALIAS);prefs.edit().clear().commit();}

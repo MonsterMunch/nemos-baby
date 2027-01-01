@@ -296,7 +296,7 @@ final class LocalDocuments {
     void clear()throws Exception{synchronized(LocalDocuments.class){
         ArrayList<String> aliases=Collections.list(keys.aliases());for(String alias:aliases)if(alias.startsWith(documentPrefix)||alias.equals(indexAlias))keys.deleteEntry(alias);
         for(String id:ids())file(id).delete();
-        File index=new File(base,"document-index-v2.db");if(index.exists()&&!SQLiteDatabase.deleteDatabase(index))throw new IOException("Could not remove index");reconciled=false;indexKey=null;VectorCrypto.reset(context,qa);
+        File index=new File(base,"document-index-v2.db");if(index.exists()&&!SQLiteDatabase.deleteDatabase(index))throw new IOException("Could not remove index");reconciled=false;indexKey=null;VectorCrypto.reset(context,qa);if(qa)webQueue().edit().clear().commit();
     }}
     boolean folderSeen(String signature)throws Exception{
         try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT 1 FROM folder_seen WHERE signature=?",new String[]{hash(termMac(),signature)})){return c.moveToFirst();}
@@ -310,12 +310,13 @@ final class LocalDocuments {
             if(c.moveToFirst()){JSONObject doc=read(c.getString(0));if(doc!=null&&doc.has("webSources"))return doc;}return null;
         }
     }
+    private android.content.SharedPreferences webQueue(){return context.getSharedPreferences(qa?"orak-qa-web-curation":"web-curation",Context.MODE_PRIVATE);}
     void saveWeb(String query,JSONArray sources)throws Exception{
         JSONObject previous=cachedWeb(query);long now=System.currentTimeMillis();String date=new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.ROOT).format(new Date(now));JSONArray chunks=new JSONArray();int chars=0;
         String title="Web · "+clean(query);if(title.length()>160)title=title.substring(0,160);
         for(int i=0;i<sources.length();i++){JSONObject source=sources.getJSONObject(i);String url=source.optString("url");if(!WebRetrieval.safeLink(url))continue;
             if(source.optBoolean("pageFetched")){String page=source.optString("pageText"),canonical=WebRetrieval.canonical(url);String digest=java.util.UUID.nameUUIDFromBytes(page.getBytes(StandardCharsets.UTF_8)).toString();String origin="web:"+canonical;String part="page:"+digest;importKnowledgeEntry(origin,part,"Web page · "+source.optString("title"),"Retrieved "+date+"\n"+canonical+"\n\n"+page,url);
-                String pageId=UUID.nameUUIDFromBytes(("nemo-knowledge:"+origin+":"+part).getBytes(StandardCharsets.UTF_8)).toString();context.getSharedPreferences("web-curation",Context.MODE_PRIVATE).edit().putLong(pageId,0).apply();}
+                String pageId=UUID.nameUUIDFromBytes(("nemo-knowledge:"+origin+":"+part).getBytes(StandardCharsets.UTF_8)).toString();if(!page.trim().isEmpty()&&!webQueue().edit().putLong(pageId,0).commit())throw new IOException("Web curation queue unavailable");}
             String body=query+" — "+source.optString("title")+" — "+source.optString("excerpt")+(source.optBoolean("pageFetched")?" — Full page indexed separately: "+WebRetrieval.canonical(url):"");chars+=body.length();int start=chunks.length();chunk(chunks,body,"Retrieved "+date+" · source "+(i+1));for(int j=start;j<chunks.length();j++)chunks.getJSONObject(j).put("url",url);
         }
         if(chunks.length()==0)return;
@@ -324,7 +325,7 @@ final class LocalDocuments {
     }
     int clearWebEntries()throws Exception{
         ArrayList<String> matching=new ArrayList<>();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT doc FROM web_docs",null)){while(c.moveToNext())matching.add(c.getString(0));}
-        for(String id:matching)delete(id);return matching.size();
+        for(String id:matching){delete(id);if(!webQueue().edit().remove(id).commit())throw new IOException("Web curation queue cleanup failed");}return matching.size();
     }
     void deleteOrigin(String origin)throws Exception{
         ArrayList<String> matches=new ArrayList<>();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT doc FROM origins WHERE origin=?",new String[]{hash(termMac(),origin)})){while(c.moveToNext())matches.add(c.getString(0));}

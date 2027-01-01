@@ -130,7 +130,7 @@ public final class MainActivity extends Activity {
     private static void setTextIfChanged(TextView view,String value){if(view!=null&&!value.contentEquals(view.getText()))view.setText(value);}
     private final Runnable ticker=new Runnable(){public void run(){
         if(closed)return;
-        if(meetingChip!=null){if(observedMeeting&&!MeetingService.active&&foreground)Toast.makeText(MainActivity.this,MeetingService.status,Toast.LENGTH_LONG).show();observedMeeting=MeetingService.active;if(meetingChip.getVisibility()!=View.VISIBLE)meetingChip.setVisibility(View.VISIBLE);long chipNow=SystemClock.elapsedRealtime();if(chipNow>=nextMeetingChipPoll){nextMeetingChipPoll=chipNow+2000;cachedMeetingChipQueue=runnableCurationCount("meeting-curation");}int queued=cachedMeetingChipQueue;setTextIfChanged(meetingChip,MeetingService.active?"● "+(MeetingService.finishing?"Finishing…":"Recording · tap to stop"):curatingMeeting?"AI notes · curating…":queued>0?"Notes queued · hold mic":TinyAsr.available()&&!TinyAsr.packsReady(MainActivity.this)?TinyAsr.packStatus():"Hold mic · Record + AI notes");if(!listening&&mic!=null){String desired=MeetingService.active?"stop":"mic";if(!desired.equals(mic.icon))mic.change(desired,MeetingService.active?"Finish meeting":"Dictate offline");}}
+        if(meetingChip!=null){if(observedMeeting&&!MeetingService.active&&foreground)Toast.makeText(MainActivity.this,MeetingService.status,Toast.LENGTH_LONG).show();observedMeeting=MeetingService.active;if(meetingChip.getVisibility()!=View.VISIBLE)meetingChip.setVisibility(View.VISIBLE);long chipNow=SystemClock.elapsedRealtime();if(chipNow>=nextMeetingChipPoll){nextMeetingChipPoll=chipNow+2000;cachedMeetingChipQueue=runnableCurationCount("meeting-curation");}int queued=cachedMeetingChipQueue;setTextIfChanged(meetingChip,MeetingService.active?"● "+(MeetingService.finishing?"Finishing…":"Recording · tap to stop"):curatingMeeting?"AI notes · curating…":queued>0?"Notes queued · hold mic":TinyAsr.available()&&!TinyAsr.packsReady(MainActivity.this)?TinyAsr.packStatus():"Hold mic · Record + AI notes");if(!listening&&mic!=null){String desired=MeetingService.active?"stop":"mic";if(!desired.equals(mic.icon))mic.change(desired,MeetingService.active?"Finish meeting":"Tap to dictate; hold to record and curate a meeting");}}
         if(foreground){runPendingChatDeletion();if(chatDeletionRunning){ui.postDelayed(this,250);return;}}
         if(foreground&&pendingMeetingDelete!=null)runPendingMeetingDelete();
         if(foreground&&pendingDemoCleanup!=null)runPendingDemoCleanup();
@@ -189,6 +189,7 @@ public final class MainActivity extends Activity {
         String icon; final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);final boolean primary;final boolean voiceIcon;
         IconButton(String icon,String label,boolean primary){super(MainActivity.this);this.icon=icon;this.primary=primary;this.voiceIcon=icon.equals("mic");setContentDescription(label);setFocusable(true);setClickable(true);setBackground(surface(primary?ACCENT:PANEL,22,primary?0:EDGE));}
         void change(String icon,String label){this.icon=icon;setContentDescription(label);invalidate();}
+        @Override public CharSequence getAccessibilityClassName(){return android.widget.Button.class.getName();}
         @Override public void setEnabled(boolean enabled){super.setEnabled(enabled);setAlpha(enabled?1f:.38f);}
         @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);canvas.save();canvas.translate(getWidth()/2f,getHeight()/2f);
             float s=voiceIcon?Math.min(getWidth(),getHeight())/44f:dp(1);canvas.scale(s,s);paint.setColor(primary?BG:TEXT);
@@ -688,11 +689,17 @@ public final class MainActivity extends Activity {
     private void cancelAppUpdate(){SharedPreferences p=getPreferences(MODE_PRIVATE);long id=p.getLong("apk_job",-1);if(id>=0&&p.getBoolean("apk_auto",false)){((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).remove(id);p.edit().remove("apk_job").remove("apk_name").remove("apk_code").apply();}}
     private void queueAppUpdate(String url,String label,long code,String notes,boolean automatic){
         SharedPreferences p=getPreferences(MODE_PRIVATE);DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
-        if(code<=installedCode()||dm==null)return;long old=p.getLong("apk_job",-1);if(old>=0){if(p.getLong("apk_code",-1)>=code){if(p.getLong("apk_code",-1)==code)p.edit().putString("apk_label",label).putString("apk_notes",notes).apply();if(!automatic)pollAppUpdate(true);return;}dm.remove(old);}
+        if(code<=installedCode()||dm==null)return;if(cachedReleaseCode>code){if(!automatic)checkUpdate(false);return;}long old=p.getLong("apk_job",-1);if(old>=0){if(p.getLong("apk_code",-1)>=code){if(p.getLong("apk_code",-1)==code)p.edit().putString("apk_label",label).putString("apk_notes",notes).apply();if(!automatic)pollAppUpdate(true);return;}dm.remove(old);}
         try{String name="nemo-update-code"+code+".apk";File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);if(dir==null)throw new IOException("Download storage unavailable");File file=new File(dir,name);if(file.exists()&&!file.delete())throw new IOException("Cannot reset APK");
             DownloadManager.Request req=new DownloadManager.Request(android.net.Uri.parse(url)).setTitle("ORAK "+label).setDescription("Downloaded update — confirm installation").setMimeType("application/vnd.android.package-archive").setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,name).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setAllowedOverMetered(true).setAllowedOverRoaming(true);
             long id=dm.enqueue(req);p.edit().putLong("apk_job",id).putLong("apk_code",code).putString("apk_name",name).putString("apk_label",label).putString("apk_notes",notes).putBoolean("apk_auto",automatic).apply();shownUpdateId=-1;showUpdateState("Downloading "+label,true);log("App update download queued · code="+code);if(!automatic)Toast.makeText(this,"Downloading update…",Toast.LENGTH_SHORT).show();
         }catch(Exception e){log("APK download setup failed: "+e.getClass().getSimpleName());if(!automatic)Toast.makeText(this,"Could not start download",Toast.LENGTH_LONG).show();}
+    }
+    private long pVersionQueued(){return getPreferences(MODE_PRIVATE).getLong("apk_code",-1);}
+    private void discardSupersededUpdate(){
+        SharedPreferences p=getPreferences(MODE_PRIVATE);long id=p.getLong("apk_job",-1);
+        if(id>=0){DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);if(dm!=null)dm.remove(id);}
+        p.edit().remove("apk_job").remove("apk_name").remove("apk_code").apply();shownUpdateId=-1;
     }
     private boolean pollAppUpdate(boolean manual){
         SharedPreferences p=getPreferences(MODE_PRIVATE);long id=p.getLong("apk_job",-1);if(id<0)return false;DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);if(dm==null)return false;
@@ -705,13 +712,13 @@ public final class MainActivity extends Activity {
         }catch(Exception e){log("APK status failed: "+e.getClass().getSimpleName());return false;}
     }
     private void installDownloadedUpdate(long id){
-        if(closed||!foreground||busy||generating){Toast.makeText(this,"Finish the current operation before installing",Toast.LENGTH_SHORT).show();return;}saveChats();log("User requested APK installation");
+        if(closed||!foreground||busy||generating||libraryBusy||listening||MeetingService.active){Toast.makeText(this,"Finish the current operation before installing",Toast.LENGTH_SHORT).show();return;}saveChats();if(saveWarning){Toast.makeText(this,"Save failed · update cancelled to protect chat",Toast.LENGTH_LONG).show();return;}log("User requested APK installation");
         SharedPreferences p=getPreferences(MODE_PRIVATE);try{
             if(id!=p.getLong("apk_job",-1))return;if(cachedReleaseCode>p.getLong("apk_code",-1)){Toast.makeText(this,"A newer published update is available",Toast.LENGTH_SHORT).show();checkUpdate(false);return;}File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);String name=p.getString("apk_name","");if(dir==null||!name.matches("nemo-update-code[0-9]+\\.apk"))throw new SecurityException("Invalid update path");
             File apk=new File(dir,name);android.content.pm.PackageInfo candidate=getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);android.content.pm.PackageInfo installed=getPackageManager().getPackageInfo(getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
-            if(candidate==null||candidate.signingInfo==null||installed.signingInfo==null||!getPackageName().equals(candidate.packageName)||candidate.getLongVersionCode()!=p.getLong("apk_code",-1)||candidate.getLongVersionCode()<=installedCode()||!Arrays.equals(candidate.signingInfo.getApkContentsSigners(),installed.signingInfo.getApkContentsSigners()))throw new SecurityException("Update signature or version does not match");
+            if(!UpdateEvidence.valid(installed,candidate,p.getLong("apk_code",-1)))throw new SecurityException("Update signature or version does not match");
             if(!getPackageManager().canRequestPackageInstalls()){shownUpdateId=-1;startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName())));return;}
-            DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);android.net.Uri uri=dm.getUriForDownloadedFile(id);if(uri==null)throw new IOException("Update URI missing");Intent install=new Intent(Intent.ACTION_VIEW);install.setDataAndType(uri,"application/vnd.android.package-archive");install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(install);
+            DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);android.net.Uri uri=dm.getUriForDownloadedFile(id);if(uri==null)throw new IOException("Update URI missing");UpdateEvidence.prepare(this,installed,candidate);Intent install=new Intent(Intent.ACTION_VIEW);install.setDataAndType(uri,"application/vnd.android.package-archive");install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(install);
         }catch(Exception e){log("APK install refused: "+e.getClass().getSimpleName());new AlertDialog.Builder(this).setTitle("Update not installed").setMessage("Could not verify or open this update. Use the official GitHub release instead.").setPositiveButton("Open releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/orak/releases")))).setNegativeButton("Close",null).show();}
     }
     private void cancelAutoModelJobs(){
@@ -738,8 +745,13 @@ public final class MainActivity extends Activity {
         },"model-update").start();
     }
     private static boolean officialReleaseUrl(String url){
-        String normalized=url.toLowerCase(Locale.ROOT);
-        return normalized.startsWith("https://github.com/monstermunch/nemos-baby/releases/download/")||normalized.startsWith("https://github.com/monstermunch/orak/releases/download/");
+        try{
+            java.net.URI u=new java.net.URI(url);
+            if(!"https".equalsIgnoreCase(u.getScheme())||!"github.com".equalsIgnoreCase(u.getHost())||u.getUserInfo()!=null||u.getPort()!=-1||u.getQuery()!=null||u.getFragment()!=null)return false;
+            String[] path=u.getPath().split("/",-1);
+            if(path.length!=7||!"monstermunch".equalsIgnoreCase(path[1])||!("orak".equalsIgnoreCase(path[2])||"nemos-baby".equalsIgnoreCase(path[2]))||!"releases".equals(path[3])||!"download".equals(path[4]))return false;
+            return path[5].matches("[A-Za-z0-9._-]+")&&path[6].matches("[A-Za-z0-9._-]+")&&!path[5].equals(".")&&!path[5].equals("..")&&!path[6].equals(".")&&!path[6].equals("..");
+        }catch(Exception e){return false;}
     }
     static final class ReleaseChoice {
         final String url,label,notes;final long code;
@@ -749,7 +761,7 @@ public final class MainActivity extends Activity {
         String url=null,label=null,notes="";long newest=-1;Pattern p=Pattern.compile(mobile?"orak-mobile-version([0-9]+)[.]apk":"(?:nemos-baby|orak)-v([0-9]+[.][0-9]+[.][0-9]+)-code([0-9]+)-build([0-9]+)[.]apk");
         for(int j=0;j<releases.length();j++){JSONObject release=releases.optJSONObject(j);if(release==null||release.optBoolean("draft")||release.optBoolean("prerelease"))continue;
             JSONArray assets=release.optJSONArray("assets");if(assets==null)continue;for(int k=0;k<assets.length();k++){JSONObject asset=assets.optJSONObject(k);if(asset==null)continue;Matcher match=p.matcher(asset.optString("name"));String link=asset.optString("browser_download_url");if(!match.matches()||!officialReleaseUrl(link))continue;
-                long code;try{code=Long.parseLong(match.group(mobile?1:2));}catch(NumberFormatException invalid){continue;}if(code<=newest)continue;newest=code;label="Version "+match.group(mobile?1:3);notes=release.optString("body","");url=link;
+                long code;try{code=Long.parseLong(match.group(mobile?1:2));}catch(NumberFormatException invalid){continue;}if(!mobile&&!match.group(2).equals(match.group(3)))continue;if(code<=newest)continue;newest=code;label="Version "+match.group(mobile?1:3);notes=release.optString("body","");url=link;
                 if(!mobile)for(int a=0;a<assets.length();a++){JSONObject canonical=assets.optJSONObject(a);if(canonical==null)continue;String name=canonical.optString("name"),direct=canonical.optString("browser_download_url");if((name.equals("nemos-baby-version"+match.group(3)+".apk")||name.equals("orak-version"+match.group(3)+".apk"))&&officialReleaseUrl(direct))url=direct;}
             }
         }
@@ -772,7 +784,7 @@ public final class MainActivity extends Activity {
             }catch(Exception e){log("Update check: "+e.getClass().getSimpleName());}finally{if(c!=null)c.disconnect();}
             String target=url,latest=version,changeNotes=notes;long code=newest;
             runOnUiThread(()->{
-                boolean interactive=!automatic||manualUpdateRequested;manualUpdateRequested=false;updateChecking=false;if(closed)return;if(target==null){if(!pollAppUpdate(false))showUpdateState(System.currentTimeMillis()<releaseBackoffUntil?"GitHub rate limited · retry after "+new SimpleDateFormat("HH:mm",Locale.ROOT).format(new Date(releaseBackoffUntil)):"Could not check GitHub · retry in 60 seconds",cachedReleaseCode>installedCode());}else if(code>installedCode()){if(!pollAppUpdate(false))showUpdateState("Available: "+latest,true);}else if(!pollAppUpdate(false))showUpdateState("Up to date · last checked "+now(),false);if(!interactive){if(target!=null&&code>installedCode()&&getPreferences(MODE_PRIVATE).getBoolean("auto_app_updates",true))queueAppUpdate(target,latest,code,changeNotes,true);return;}AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("ORAK update").setNegativeButton("Close",null);
+                boolean interactive=!automatic||manualUpdateRequested;manualUpdateRequested=false;updateChecking=false;if(closed)return;if(target!=null&&code>pVersionQueued()&&pVersionQueued()>installedCode()){discardSupersededUpdate();}if(target==null){if(!pollAppUpdate(false))showUpdateState(System.currentTimeMillis()<releaseBackoffUntil?"GitHub rate limited · retry after "+new SimpleDateFormat("HH:mm",Locale.ROOT).format(new Date(releaseBackoffUntil)):"Could not check GitHub · retry in 60 seconds",cachedReleaseCode>installedCode());}else if(code>installedCode()){if(!pollAppUpdate(false))showUpdateState("Available: "+latest,true);}else if(!pollAppUpdate(false))showUpdateState("Up to date · last checked "+now(),false);if(!interactive){if(target!=null&&code>installedCode()&&getPreferences(MODE_PRIVATE).getBoolean("auto_app_updates",true))queueAppUpdate(target,latest,code,changeNotes,true);return;}AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("ORAK update").setNegativeButton("Close",null);
                 if(target==null){dialog.setMessage("Installed: "+versionDisplay()+"\nCould not check the latest release.").setPositiveButton("Releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/orak/releases"))));}
                 else if(code<=installedCode()){showReleaseDialog("Up to date","Installed: "+versionDisplay(),changeNotes,null,null);return;}
                 else{long pending=getPreferences(MODE_PRIVATE).getLong("apk_code",-1);if(pending==code&&pollAppUpdate(true))return;showReleaseDialog("Update available","Installed: "+versionDisplay()+"\nAvailable: "+latest,changeNotes,"Download",(d,w)->queueAppUpdate(target,latest,code,changeNotes,false));return;}
@@ -849,7 +861,7 @@ public final class MainActivity extends Activity {
                 }).show();
             }).create();cleanup.show();
     }
-    private static boolean safeCustomModel(String url,String sha,long size){return url.matches("https://huggingface\\.co/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/resolve/[a-f0-9]{40}/[A-Za-z0-9._-]+\\.gguf")&&sha.matches("[a-f0-9]{64}")&&size>1000000&&size<=20000000000L&&!url.contains("/../")&&!url.contains("/./");}
+    static boolean safeCustomModel(String url,String sha,long size){return url.matches("https://huggingface\\.co/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/resolve/[a-f0-9]{40}/[A-Za-z0-9._-]+\\.gguf")&&sha.matches("[a-f0-9]{64}")&&size>1000000&&size<=20000000000L&&!url.contains("/../")&&!url.contains("/./");}
     private void appendCustomModel(JSONObject entry)throws Exception{
         String name=entry.getString("name"),url=entry.getString("url"),hash=entry.getString("sha");long size=entry.getLong("size");if(!safeCustomModel(url,hash,size)||name.trim().isEmpty()||name.length()>80)throw new IOException("Invalid custom model");for(String existing:MODEL_HASHES)if(hash.equals(existing))throw new IOException("Model already in catalogue");int n=MODEL_NAMES.length;MODEL_NAMES=Arrays.copyOf(MODEL_NAMES,n+1);MODEL_FILES=Arrays.copyOf(MODEL_FILES,n+1);MODEL_URLS=Arrays.copyOf(MODEL_URLS,n+1);MODEL_HASHES=Arrays.copyOf(MODEL_HASHES,n+1);MODEL_SIZES=Arrays.copyOf(MODEL_SIZES,n+1);MODEL_NAMES[n]=name+" (custom · experimental)";int slash=url.lastIndexOf('/');MODEL_URLS[n]=url.substring(0,slash+1);MODEL_FILES[n]=url.substring(slash+1);MODEL_HASHES[n]=hash;MODEL_SIZES[n]=size;
     }
@@ -1469,6 +1481,30 @@ public final class MainActivity extends Activity {
         JSONObject previous=rows.optJSONObject(rows.length()-2);if(previous==null||!"user".equals(previous.optString("role")))return;
         startRequest(previous.optString("content",""),b);
     }
+    boolean qaCatalogueCoherent(){
+        int count=MODEL_NAMES.length;
+        if(count<4||MODEL_FILES.length!=count||MODEL_URLS.length!=count||MODEL_HASHES.length!=count||MODEL_SIZES.length!=count||variant<0||variant>=count)return false;
+        Set<String> hashes=new HashSet<>();
+        for(int i=0;i<count;i++)if(MODEL_NAMES[i].trim().isEmpty()||!MODEL_FILES[i].endsWith(".gguf")||!MODEL_URLS[i].startsWith("https://")||!MODEL_HASHES[i].matches("[a-f0-9]{64}")||MODEL_SIZES[i]<=0||!hashes.add(MODEL_HASHES[i]))return false;
+        return modelPicker!=null&&modelPicker.getText().toString().equals(MODEL_NAMES[variant]+"  ▾");
+    }
+    boolean qaModelSettingsCoherent(){
+        int available=Runtime.getRuntime().availableProcessors();
+        int threads=configuredThreads(variant);String label=modelLabel(variant);
+        return threads>=1&&threads<=Math.min(8,Math.max(available,1))&&!label.isEmpty()&&label.startsWith(MODEL_NAMES[variant])
+            &&(installedModel(variant)?label.contains("Installed"):!label.contains("Installed"));
+    }
+    boolean qaAccessibleComposer(){
+        return input!=null&&input.isFocusable()&&input.getHint()!=null&&input.getHint().length()>0&&send!=null&&send.isClickable()
+            &&send.isFocusable()&&send.getContentDescription()!=null&&mic!=null&&mic.isClickable()&&mic.isLongClickable()
+            &&mic.isFocusable()&&mic.getContentDescription()!=null&&"android.widget.Button".contentEquals(mic.getAccessibilityClassName());
+    }
+    boolean qaAccessibleKnowledgeNavigation(){
+        return modelPicker!=null&&modelPicker.isClickable()&&modelPicker.getContentDescription()!=null
+            &&docsChip!=null&&docsChip.isClickable()&&docsChip.isLongClickable()&&docsChip.getContentDescription()!=null
+            &&meetingChip!=null&&meetingChip.isClickable()&&meetingChip.getContentDescription()!=null
+            &&updateButton!=null&&updateButton.isClickable();
+    }
     private void updateJump(){if(jumpLatest!=null)jumpLatest.setVisibility(!followOutput&&chatViewport.getVisibility()==View.VISIBLE?View.VISIBLE:View.GONE);}
     private void scrollToBottom(){if(!followOutput||userTouching||scrollQueued)return;scrollQueued=true;scroll.post(()->{scrollQueued=false;if(!followOutput||userTouching||closed)return;programmaticScroll=true;try{scroll.scrollTo(0,Math.max(0,messages.getHeight()+scroll.getPaddingTop()+scroll.getPaddingBottom()-scroll.getHeight()));}finally{programmaticScroll=false;}updateJump();});}
     private JSONObject message(String role,String value)throws JSONException{return new JSONObject().put("role",role).put("content",value);}
@@ -1911,7 +1947,7 @@ public final class MainActivity extends Activity {
     }
     private void runPendingMeetingDelete(){if(pendingMeetingDelete==null||busy||libraryBusy||entityIndexRunning||demoWritePending||MeetingService.active)return;Runnable action=pendingMeetingDelete;pendingMeetingDelete=null;action.run();}
     static boolean horizontalDeleteSwipe(float dx,float dy,float threshold){return Math.abs(dx)>=threshold&&Math.abs(dx)>1.5f*Math.abs(dy);}
-    private void attachMeetingSwipe(View row,Runnable delete){
+    void attachMeetingSwipe(View row,Runnable delete){
         final float[] origin=new float[2];final boolean[] horizontal={false};int threshold=dp(72),slop=android.view.ViewConfiguration.get(this).getScaledTouchSlop();
         row.setOnTouchListener((v,event)->{switch(event.getActionMasked()){
             case MotionEvent.ACTION_DOWN:origin[0]=event.getRawX();origin[1]=event.getRawY();horizontal[0]=false;return false;
@@ -2575,15 +2611,15 @@ public final class MainActivity extends Activity {
         pendingSpeech=answer;if(ttsReady){playPendingSpeech();return;}if(ttsStarting)return;ttsStarting=true;
         try{tts=new android.speech.tts.TextToSpeech(this,result->runOnUiThread(()->{
             ttsStarting=false;if(closed||tts==null)return;if(result!=android.speech.tts.TextToSpeech.SUCCESS){pendingSpeech=null;tts.shutdown();tts=null;Toast.makeText(this,"Offline voice unavailable",Toast.LENGTH_SHORT).show();return;}
-            java.util.Set<android.speech.tts.Voice> voices=tts.getVoices();android.speech.tts.Voice selected=null;
-            if(voices!=null)for(android.speech.tts.Voice voice:voices){if(voice.isNetworkConnectionRequired()||voice.getFeatures()!=null&&voice.getFeatures().contains("notInstalled")||!"en".equals(voice.getLocale().getLanguage()))continue;if(selected==null||voice.getQuality()>selected.getQuality())selected=voice;}
+            android.speech.tts.Voice selected=OfflineSpeech.choose(tts.getVoices());
             if(selected==null||tts.setVoice(selected)!=android.speech.tts.TextToSpeech.SUCCESS){pendingSpeech=null;tts.shutdown();tts=null;Toast.makeText(this,"No installed offline English voice. Open Android text-to-speech settings.",Toast.LENGTH_LONG).show();return;}
             ttsReady=true;playPendingSpeech();
         }));}catch(Exception e){ttsStarting=false;pendingSpeech=null;log("Offline TTS unavailable");}
     }
     private void playPendingSpeech(){String value=pendingSpeech;pendingSpeech=null;if(value==null||!foreground||tts==null||!ttsReady||MeetingService.active||listening)return;
-        android.speech.tts.Voice voice=tts.getVoice();if(voice==null||voice.isNetworkConnectionRequired()||voice.getFeatures()!=null&&voice.getFeatures().contains("notInstalled")){Toast.makeText(this,"Offline voice unavailable",Toast.LENGTH_SHORT).show();return;}
-        tts.stop();int max=Math.min(3000,android.speech.tts.TextToSpeech.getMaxSpeechInputLength());for(int start=0;start<value.length();){int end=Math.min(start+max,value.length());if(end<value.length()){int cut=value.lastIndexOf(' ',end);if(cut>start+max/2)end=cut;else if(Character.isHighSurrogate(value.charAt(end-1)))end--;}String part=value.substring(start,end);int result=tts.speak(part,start==0?android.speech.tts.TextToSpeech.QUEUE_FLUSH:android.speech.tts.TextToSpeech.QUEUE_ADD,null,UUID.randomUUID().toString());if(result==android.speech.tts.TextToSpeech.ERROR){Toast.makeText(this,"Offline playback failed",Toast.LENGTH_SHORT).show();break;}start=end;}
+        android.speech.tts.Voice voice=tts.getVoice();if(!OfflineSpeech.installedEnglish(voice)){Toast.makeText(this,"Offline voice unavailable",Toast.LENGTH_SHORT).show();return;}
+        tts.stop();int max=Math.min(3000,android.speech.tts.TextToSpeech.getMaxSpeechInputLength()),index=0;for(String part:OfflineSpeech.chunks(value,max)){int result=tts.speak(part,index++==0?android.speech.tts.TextToSpeech.QUEUE_FLUSH:android.speech.tts.TextToSpeech.QUEUE_ADD,null,UUID.randomUUID().toString());if(result==android.speech.tts.TextToSpeech.ERROR){Toast.makeText(this,"Offline playback failed",Toast.LENGTH_SHORT).show();break;}}
+
     }
     private EditText dialogVoiceField;
     private Button dialogVoiceButton;

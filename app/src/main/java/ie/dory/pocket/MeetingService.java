@@ -31,7 +31,7 @@ public final class MeetingService extends Service {
             PendingIntent stop=PendingIntent.getService(this,7303,new Intent(this,MeetingService.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
             Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Nemo's Baby · meeting transcription").setContentText("Microphone active · offline · tap Stop to finish").setContentIntent(open).addAction(new Notification.Action.Builder(null,"Stop",stop).build()).setOngoing(true).setVisibility(Notification.VISIBILITY_PRIVATE).build();
             if(Build.VERSION.SDK_INT>=34)startForeground(NOTICE,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);else startForeground(NOTICE,n);
-            vault=new ChatVault(this,true);vault.load();id=UUID.randomUUID().toString();created=System.currentTimeMillis();title="Meeting";MainActivity.appLog(getFilesDir(),"Meeting record start · id="+id);transcript="";status="Preparing TinyASR…";active=true;finishing=false;ending=false;
+            vault=new ChatVault(this,true);vault.initialize();id=UUID.randomUUID().toString();created=System.currentTimeMillis();title="Meeting";MainActivity.appLog(getFilesDir(),"Meeting record start · id="+id);transcript="";status="Preparing TinyASR…";active=true;finishing=false;ending=false;
             asr=new TinyAsr(this,new TinyAsr.Listener(){
                 public void status(String value){MeetingService.status=value;}
                 public void text(String value,boolean finished){main.post(()->{if(ending)return;transcript=value;if(finished){finishMeeting("Meeting saved",true);}else if(SystemClock.elapsedRealtime()-lastWrite>=10000)checkpoint(false);});}
@@ -43,14 +43,21 @@ public final class MeetingService extends Service {
         }catch(Exception e){active=false;finishing=false;status="Meeting microphone unavailable · "+e.getClass().getSimpleName();stopSelf();}
         return START_NOT_STICKY;
     }
-    private void checkpoint(boolean done){
-        if(vault==null||id==null||transcript.isEmpty())return;
-        if(!done&&!ending&&transcript.equals(lastSaved))return;
-        try{JSONObject note=new JSONObject().put("id",id).put("title",title).put("created",created).put("updated",System.currentTimeMillis()).put("transcript",transcript).put("complete",done).put("speakerSegments",speakerSegments);MeetingSourceIndex.enqueue(this,id);vault.save(note,false);if(!getSharedPreferences("meeting-curation",MODE_PRIVATE).edit().putLong(id,0).commit())throw new java.io.IOException("Queue persistence failed");MainActivity.appLog(getFilesDir(),"Meeting checkpoint · id="+id+" · complete="+done+" · curation queued");lastSaved=transcript;lastWrite=SystemClock.elapsedRealtime();}
-        catch(Exception e){status="Meeting transcript or queue could not be saved";MainActivity.appLog(getFilesDir(),"Meeting checkpoint failed · id="+id+" · "+e.getClass().getSimpleName());}
+    private boolean checkpoint(boolean done){
+        if(vault==null||id==null||transcript.trim().isEmpty())return false;
+        if(!done&&!ending&&transcript.equals(lastSaved))return true;
+        try{
+            MeetingCheckpoint.save(vault,getSharedPreferences("meeting-source-index-v1",MODE_PRIVATE),
+                getSharedPreferences("meeting-curation",MODE_PRIVATE),id,title,created,transcript,done,speakerSegments);
+            MainActivity.appLog(getFilesDir(),"Meeting checkpoint · id="+id+" · complete="+done+" · curation queued");
+            lastSaved=transcript;lastWrite=SystemClock.elapsedRealtime();return true;
+        }catch(Exception e){
+            status="Meeting transcript or queue could not be saved";
+            MainActivity.appLog(getFilesDir(),"Meeting checkpoint failed · id="+id+" · "+e.getClass().getSimpleName());return false;
+        }
     }
     private void stopRecording(){if(asr!=null&&!ending){finishing=true;status="Finalizing meeting…";MainActivity.appLog(getFilesDir(),"Meeting stop requested · id="+id);asr.stop();}else stopSelf();}
-    private void finishMeeting(String message,boolean complete){ending=true;status=transcript.isEmpty()?"No speech detected · no meeting saved":message+" · AI notes queued";checkpoint(complete);asr=null;active=false;finishing=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
+    private void finishMeeting(String message,boolean complete){ending=true;if(transcript.trim().isEmpty()){status=lastSaved.isEmpty()?"No speech detected · no meeting saved":"No final speech result · earlier checkpoint kept";}else if(checkpoint(complete)){status=message+" · AI notes queued";}else{status=lastSaved.isEmpty()?"Meeting save failed · no confirmed checkpoint":"Final save failed · earlier checkpoint kept";}asr=null;active=false;finishing=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
     @Override public IBinder onBind(Intent i){return null;}
-    @Override public void onDestroy(){if(asr!=null){asr.cancel();ending=true;checkpoint(false);asr=null;status="Meeting interrupted · partial transcript kept";}active=false;finishing=false;main.removeCallbacksAndMessages(null);stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+    @Override public void onDestroy(){if(asr!=null){asr.cancel();ending=true;boolean saved=checkpoint(false);asr=null;status=saved||!lastSaved.isEmpty()?"Meeting interrupted · last confirmed checkpoint kept":"Meeting interrupted · no confirmed transcript";}active=false;finishing=false;main.removeCallbacksAndMessages(null);stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 }

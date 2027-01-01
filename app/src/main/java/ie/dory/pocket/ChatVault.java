@@ -25,11 +25,16 @@ final class ChatVault {
     ChatVault(Context context) throws Exception {this(context,false);}
     ChatVault(Context context,boolean meetings) throws Exception {this(context,meetings,false);}
     static ChatVault isolatedAcceptance(Context context,boolean meetings)throws Exception{return new ChatVault(context,meetings,true);}
+    static ChatVault updateAcceptance(Context context)throws Exception{return new ChatVault(context,false,"update-probe");}
     private ChatVault(Context context,boolean meetings,boolean qa)throws Exception {
-        this.meetings=meetings;PREFIX=(qa?"orak.qa.":"")+(meetings?"nemo.meeting.v1.":"nemo.chat.v1.");
-        root=qa?new File(context.getFilesDir(),"acceptance-sandbox"):context.getFilesDir();dir=new File(root,meetings?"meeting-vault":"chat-vault");
+        this(context,meetings,qa?"qa":"");
+    }
+    private ChatVault(Context context,boolean meetings,String scope)throws Exception {
+        this.meetings=meetings;PREFIX=(scope.isEmpty()?"":"orak."+scope+".")+(meetings?"nemo.meeting.v1.":"nemo.chat.v1.");
+        root=scope.isEmpty()?context.getFilesDir():new File(context.getFilesDir(),"qa".equals(scope)?"acceptance-sandbox":"update-probe");
+        dir=new File(root,meetings?"meeting-vault":"chat-vault");
         if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Chat vault unavailable");
-        prefs=context.getSharedPreferences((qa?"orak-qa-":"")+(meetings?"meeting-vault":"chat-vault"),Context.MODE_PRIVATE);
+        prefs=context.getSharedPreferences((scope.isEmpty()?"":"orak-"+scope+"-")+(meetings?"meeting-vault":"chat-vault"),Context.MODE_PRIVATE);
         keys=KeyStore.getInstance("AndroidKeyStore");keys.load(null);
     }
     private static String validId(String id) throws IOException {
@@ -79,6 +84,7 @@ final class ChatVault {
         // Never re-import an old plaintext file after deletion, even if cleanup was interrupted.
         if(!prefs.edit().putBoolean("migrated",true).commit())throw new IOException("Could not finish legacy migration");
     }
+    void initialize()throws Exception {migrate();}
     JSONArray load()throws Exception {
         migrate();JSONArray chats=new JSONArray();Set<String> ids=new TreeSet<>();
         File[] paths=dir.listFiles();if(paths==null)throw new IOException("Vault listing unavailable");
