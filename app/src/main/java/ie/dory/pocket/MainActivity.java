@@ -86,7 +86,7 @@ public final class MainActivity extends Activity {
     private boolean followOutput=true,userTouching,programmaticScroll,scrollQueued,hideKeyboardOnReturn=true;
     private float lastScrollTouchY;
     private EditText input;
-    private ChatVault vault;private boolean vaultReady,saveWarning;private int unreadableChats;private final ChatCheckpointWriter chatCheckpoints=new ChatCheckpointWriter();private long chatSaveEpoch;
+    private ChatVault vault;private boolean vaultReady,saveWarning,startupLoading;private final ArrayDeque<Intent> startupIntents=new ArrayDeque<>();private int unreadableChats;private final ChatCheckpointWriter chatCheckpoints=new ChatCheckpointWriter();private long chatSaveEpoch;
     private LinearLayout screenshotStrip;private ImageView screenshotPreview;private TextView screenshotStatus;private Button screenshotRead;
     private boolean imageImporting,ocrRunning;private int screenshotEpoch;
     private volatile long engineStartedAt;private volatile long engineSession;private volatile String curationTask="",curationStage="";private volatile long curationStarted,curationLastOutput;private volatile int curationDone,curationTotal,curationOutput;
@@ -283,7 +283,7 @@ public final class MainActivity extends Activity {
         start.setOnClickListener(v->{autoResumeAttempts=0;autoResumeAt=0;boot();});reset.setOnClickListener(v->{if(!busy)newChat();});
         send.setOnClickListener(v->{if(generating)cancelGeneration("Stopped");else ask();});mic.setOnClickListener(v->dictate());mic.setOnLongClickListener(v->{if(MeetingService.active)stopMeeting();else startMeeting();return true;});mic.setContentDescription("Tap to dictate; hold to record and curate a meeting");
         share.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"ORAK — offline Android AI\nhttps://github.com/MonsterMunch/orak/releases");startActivity(Intent.createChooser(i,"Share ORAK"));});
-        initializeEventOnlyCuration();loadChats();logCurationSnapshot();if(state==null&&!acceptPhoneResult(getIntent()))receiveSharedContent(getIntent());input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;lastInteractionAt=SystemClock.uptimeMillis();}public void afterTextChanged(Editable e){}});controls();ui.post(ticker);if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
+        initializeEventOnlyCuration();input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){chatDirty=true;lastInteractionAt=SystemClock.uptimeMillis();}public void afterTextChanged(Editable e){}});restoreChatsAtStartup(state==null?getIntent():null);
     }
     private void buildScreenshotStrip(LinearLayout root){
         screenshotStrip=new LinearLayout(this);screenshotStrip.setGravity(Gravity.CENTER_VERTICAL);screenshotStrip.setPadding(dp(6),dp(5),dp(6),dp(5));screenshotStrip.setBackground(shape(PANEL,18,EDGE));
@@ -302,7 +302,7 @@ public final class MainActivity extends Activity {
             }else{try{Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(pick,PICK_CHAT_SCREENSHOT);}catch(Exception e){Toast.makeText(this,"Screenshot picker unavailable",Toast.LENGTH_SHORT).show();}}
         }).setNegativeButton("Cancel",null).show();
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);if(!acceptPhoneResult(intent))receiveSharedContent(intent);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);if(startupLoading){if(intent!=null)startupIntents.add(intent);return;}if(!acceptPhoneResult(intent))receiveSharedContent(intent);}
     private void receiveSharedContent(Intent intent){
         if(intent==null||intent.getType()==null)return;
         String type=intent.getType();String action=intent.getAction();
@@ -1312,7 +1312,7 @@ public final class MainActivity extends Activity {
     private int configuredThreads(int model){int available=Runtime.getRuntime().availableProcessors();return InferencePolicy.threads(getPreferences(MODE_PRIVATE).getInt("threads_"+model,6),available);}
     private boolean dory(int model){return model<2;}
     private void boot(){
-        if(busy||ready||closed||libraryBusy||modelMaintenance)return;
+        if(startupLoading||busy||ready||closed||libraryBusy||modelMaintenance)return;
         long required=ModelStoragePolicy.downloadSpace(MODEL_SIZES[variant]);File partial=new File(getFilesDir(),catalogFile(variant).getName()+".part");
         if(!installedModel(variant)&&modelJob(variant)<0&&!directMode(variant)&&partial.length()!=MODEL_SIZES[variant]&&getFilesDir().getUsableSpace()<required){autoResumeAt=0;suggestModelCleanup(variant,required);return;}
         autoResumeAt=0;busy=true;downloadCommand=0;downloadBytes=0;watchingDownload=!installedModel(variant);log("Boot model "+MODEL_NAMES[variant]);controls();loading("Preparing model…",-1); final int chosen=variant;
@@ -1754,13 +1754,47 @@ public final class MainActivity extends Activity {
         try{chatSaveEpoch++;chatCheckpoints.await();put(currentChat,"draft",input.getText().toString());vault.save(currentChat,true);chatDirty=false;chatSavedAt=SystemClock.elapsedRealtime();saveWarning=false;}
         catch(Exception e){chatDirty=true;warnChatSave(e);}
     }
+    static final class StartupChatSnapshot {
+        final ChatVault.ReadableRecords records;final String selected;
+        StartupChatSnapshot(ChatVault.ReadableRecords records,String selected){this.records=records;this.selected=selected;}
+    }
+    static StartupChatSnapshot readStartupVault(ChatVault storage)throws Exception{
+        if(Looper.myLooper()==Looper.getMainLooper())throw new IllegalStateException("Startup vault read cannot run on main");
+        return new StartupChatSnapshot(storage.loadReadable(),storage.active());
+    }
+    private void restoreChatsAtStartup(Intent initial){
+        startupLoading=true;if(initial!=null)startupIntents.add(initial);input.setEnabled(false);
+        FrameLayout overlay=new FrameLayout(this);overlay.setBackgroundColor(BG);overlay.setClickable(true);
+        LinearLayout waiting=new LinearLayout(this);waiting.setOrientation(1);waiting.setGravity(Gravity.CENTER);
+        ProgressBar spinner=new ProgressBar(this);waiting.addView(spinner,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        TextView label=text("Opening encrypted chats…",16,TEXT);label.setPadding(dp(12),dp(16),dp(12),0);waiting.addView(label);overlay.addView(waiting,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
+        shell.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
+        navigationReader.execute(()->{
+            ChatVault storage=null;StartupChatSnapshot loaded=null;Exception failure=null;
+            try{storage=new ChatVault(this);loaded=readStartupVault(storage);}catch(Exception e){failure=e;}
+            final ChatVault opened=storage;final StartupChatSnapshot snapshot=loaded;final Exception error=failure;
+            ui.post(()->{
+                if(closed)return;
+                try{if(error!=null)throw error;applyLoadedChats(opened,snapshot.records,snapshot.selected);}
+                catch(Exception e){chatRestoreFailed(e);}
+                finally{startupLoading=false;shell.removeView(overlay);input.setEnabled(true);}
+                logCurationSnapshot();while(!startupIntents.isEmpty()&&!closed){Intent intent=startupIntents.remove();if(!acceptPhoneResult(intent))receiveSharedContent(intent);}
+                controls();ui.post(ticker);if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
+            });
+        });
+    }
     private void loadChats(){
-        currentChat=null;vaultReady=false;unreadableChats=0;
-        try{if(vault==null)vault=new ChatVault(this);ChatVault.ReadableRecords restored=vault.loadReadable();chats=restored.records;unreadableChats=restored.unreadable;
-            if(restored.unreadable>0){log("Unreadable encrypted chat records · "+restored.unreadable);Toast.makeText(this,restored.unreadable+" encrypted chat(s) unreadable. Existing files preserved; backup requires recovery.",Toast.LENGTH_LONG).show();if(chats.length()==0){newChat();return;}}
-            vaultReady=true;String selected=vault.active();JSONObject latest=null;for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c==null||chatDeletePending(c.optString("id")))continue;if(c.optString("id").equals(selected)){openChat(c);return;}if(latest==null||c.optLong("updated")>latest.optLong("updated"))latest=c;}if(latest!=null){openChat(latest);return;}}
-        catch(Exception e){log("Encrypted chat restore failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Chat storage unavailable. Existing files were kept; this session cannot be saved.",Toast.LENGTH_LONG).show();}
-        newChat();
+        try{ChatVault storage=vault==null?new ChatVault(this):vault;applyLoadedChats(storage,storage.loadReadable(),storage.active());}
+        catch(Exception e){chatRestoreFailed(e);}
+    }
+    private void chatRestoreFailed(Exception e){
+        currentChat=null;vaultReady=false;unreadableChats=0;chats=new JSONArray();
+        log("Encrypted chat restore failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Chat storage unavailable. Existing files were kept; this session cannot be saved.",Toast.LENGTH_LONG).show();newChat();
+    }
+    private void applyLoadedChats(ChatVault storage,ChatVault.ReadableRecords restored,String selected){
+        currentChat=null;vaultReady=false;vault=storage;chats=restored.records;unreadableChats=restored.unreadable;
+        if(restored.unreadable>0){log("Unreadable encrypted chat records · "+restored.unreadable);Toast.makeText(this,restored.unreadable+" encrypted chat(s) unreadable. Existing files preserved; backup requires recovery.",Toast.LENGTH_LONG).show();if(chats.length()==0){newChat();return;}}
+        vaultReady=true;JSONObject latest=null;for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c==null||chatDeletePending(c.optString("id")))continue;if(c.optString("id").equals(selected)){openChat(c);return;}if(latest==null||c.optLong("updated")>latest.optLong("updated"))latest=c;}if(latest!=null){openChat(latest);return;}newChat();
     }
     private void renameChat(JSONObject target,Button row,String date){
         if(!vaultReady){Toast.makeText(this,"Chat storage unavailable",Toast.LENGTH_SHORT).show();return;}
@@ -2693,7 +2727,7 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed(){if(drawer!=null)closeDrawer();else if(backupBusy)Toast.makeText(this,"Wait for backup to finish",Toast.LENGTH_SHORT).show();else super.onBackPressed();}
     private void hideComposerKeyboard(){if(input==null||shell==null)return;input.clearFocus();shell.requestFocus();InputMethodManager imm=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(imm!=null)imm.hideSoftInputFromWindow(input.getWindowToken(),0);WindowInsetsController insets=getWindow().getInsetsController();if(insets!=null)insets.hide(WindowInsets.Type.ime());}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused&&hideKeyboardOnReturn){hideKeyboardOnReturn=false;hideComposerKeyboard();}}
-    @Override protected void onResume(){super.onResume();foreground=true;maintainVoicePacks();hideKeyboardOnReturn=true;if(shell!=null)shell.requestFocus();ui.postDelayed(()->{if(!closed&&foreground){if(directRetryOnResume&&!busy&&!ready&&directMode(variant)&&autoResumeAttempts<3&&networkAvailable()){autoResumeAt=0;boot();}pollAppUpdate(false);checkAutomaticUpdates();maintainModels(false);}},1500);}
+    @Override protected void onResume(){super.onResume();foreground=true;maintainVoicePacks();hideKeyboardOnReturn=true;if(shell!=null)shell.requestFocus();ui.postDelayed(()->{if(!closed&&foreground&&!startupLoading){if(directRetryOnResume&&!busy&&!ready&&directMode(variant)&&autoResumeAttempts<3&&networkAvailable()){autoResumeAt=0;boot();}pollAppUpdate(false);checkAutomaticUpdates();maintainModels(false);}},1500);}
     @Override protected void onPause(){foreground=false;cancelDictation();stopSpeech();hideComposerKeyboard();hideKeyboardOnReturn=true;saveChats();log("Activity paused · generating="+generating+" · busy="+busy);super.onPause();}
     private Intent speechIntent(){
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);

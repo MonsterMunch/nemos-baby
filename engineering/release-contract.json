@@ -19,11 +19,12 @@
     },
     {
       "number": 136,
-      "summary": "Opening a chat schedules ordered encrypted selection persistence rather than writing on the UI thread. Switching from a clean, durably saved chat skips redundant encryption; failed dirty saves prevent unsafe navigation.",
+      "summary": "Startup vault decryption and chat selection persistence run off the UI thread. Loading screen protects input and queues shared intents until restore; unchanged durable chat switches avoid redundant encryption and failed dirty saves block navigation.",
       "checks": [
         "CHAT-009",
         "CHAT-007",
-        "UI-011"
+        "UI-011",
+        "CHAT-010"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/MainActivity.java",
@@ -103,10 +104,10 @@
     "performance": {
       "checks": [
         "CHAT-009",
-        "CHAT-007",
+        "CHAT-010",
         "UI-011"
       ],
-      "evidence": "No redundant vault write for an unchanged positively acknowledged chat; selection commit queued off main. Dirty transitions retain durability barrier. Startup and full rendering latency still unresolved."
+      "evidence": "Startup actual encrypted vault read is forbidden on main and dispatched to navigation worker; loading visibly guards shared input until restore. Selection persistence async; long-chat rendering latency remains open."
     },
     "privacy": {
       "checks": [
@@ -159,7 +160,7 @@
     {
       "number": 136,
       "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Main-thread chat restore, explicit save, render and navigation paths remain to eliminate or measure."
+      "evidence": "Startup encrypted read and selection commit now run off main; dirty saves and long-chat rendering still require measured phone latency and further work."
     },
     {
       "number": 137,

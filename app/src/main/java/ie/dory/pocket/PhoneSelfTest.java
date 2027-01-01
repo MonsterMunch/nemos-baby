@@ -1035,7 +1035,7 @@ final class PhoneSelfTest {
             byte[] originalA=readBounded(new FileInputStream(first),1024*1024),originalB=readBounded(new FileInputStream(second),1024*1024);
             byte[] damagedA=originalA.clone(),damagedB=originalB.clone();damagedA[damagedA.length-1]^=1;damagedB[damagedB.length-1]^=1;
             try(FileOutputStream out=new FileOutputStream(first)){out.write(damagedA);out.getFD().sync();}
-            ChatVault reopened=ChatVault.isolatedAcceptance(context,meetings);ChatVault.ReadableRecords partial=reopened.loadReadable();
+            ChatVault reopened=ChatVault.isolatedAcceptance(context,meetings);MainActivity.StartupChatSnapshot startup=MainActivity.readStartupVault(reopened);ChatVault.ReadableRecords partial=startup.records;require(onMain(()->{try{MainActivity.readStartupVault(reopened);return false;}catch(IllegalStateException expected){return true;}}),"startup vault read allowed on main thread");
             require(partial.unreadable==1&&partial.records.length()==1&&b.equals(partial.records.getJSONObject(0).getString("id")),"corrupt record hid healthy record or was not flagged");
             try{reopened.load();throw new Assertion("incomplete strict vault load accepted");}catch(javax.crypto.AEADBadTagException expected){}
             require(Arrays.equals(damagedA,readBounded(new FileInputStream(first),1024*1024)),"damaged ciphertext silently modified");
