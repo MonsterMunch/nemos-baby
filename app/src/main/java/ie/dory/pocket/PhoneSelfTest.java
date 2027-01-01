@@ -214,7 +214,7 @@ final class PhoneSelfTest {
     static {
         Map<String,Integer> faults=new LinkedHashMap<>();
         faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("BAK-003",5);faults.put("UPD-004",2);
-        faults.put("LLM-004",6);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",5);faults.put("ISO-004",4);
+        faults.put("LLM-004",6);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",5);faults.put("ISO-004",7);
         FAULT_COUNTS=Collections.unmodifiableMap(faults);
     }
     private static boolean validFaultMetric(String metric,int expected){return metric.startsWith("FAULTS "+expected+"/"+expected+": ");}
@@ -968,7 +968,16 @@ final class PhoneSelfTest {
                 require(SelfTestSchedule.smokeDue(reopened,"100",true)&&!SelfTestSchedule.fullDue(reopened,"100",true,true,true),"abandoned smoke bypassed by full");
                 require(SelfTestSchedule.requestStop(reopened)&&!SelfTestSchedule.smokeDue(reopened,"100",true)&&!SelfTestSchedule.fullDue(reopened,"100",true,true,true),"stop intent lost after simulated process death");
                 require(reopened.edit().putBoolean("selftest_interrupted",false).putBoolean("selftest_cancelled",true).commit()&&!SelfTestSchedule.smokeDue(reopened,"100",true)&&!SelfTestSchedule.fullDue(reopened,"100",true,true,true),"explicitly stopped smoke automatically retried");
-                measured("FAULTS 4/4: injected interruption/stop scenarios detected; retry cap "+SelfTestSchedule.MAX_INTERRUPTION_RETRIES);
+                require(reopened.edit().clear().commit()&&SelfTestSchedule.begin(reopened,"101",false),"engine retry fixture reset failed");
+                SharedPreferences.Editor recovery=reopened.edit().putBoolean("selftest_interrupted",false).putString("selftest_report","synthetic initial engine failure");
+                require(SelfTestSchedule.armEngineRetry(reopened,recovery,"101",false)&&recovery.commit(),"engine recovery retry not durable");
+                require(!SelfTestSchedule.smokeDue(reopened,"101",false)&&SelfTestSchedule.smokeDue(reopened,"101",true)&&!SelfTestSchedule.fullDue(reopened,"101",true,true,true)&&reopened.getString("selftest_report","").contains("initial engine failure"),"engine readiness retry lost initial failure or wrong profile selected");
+                require(SelfTestSchedule.begin(reopened,"101",false)&&!SelfTestSchedule.armEngineRetry(reopened,reopened.edit(),"101",false)&&!SelfTestSchedule.smokeDue(reopened,"101",true),"engine retry repeated indefinitely");
+                require(SelfTestSchedule.begin(reopened,"101",true),"full engine fixture begin failed");
+                SharedPreferences.Editor fullRecovery=reopened.edit().putBoolean("selftest_interrupted",false);
+                require(SelfTestSchedule.armEngineRetry(reopened,fullRecovery,"101",true)&&fullRecovery.commit()&&SelfTestSchedule.fullDue(reopened,"101",true,true,true)&&!SelfTestSchedule.fullDue(reopened,"101",true,false,true),"full engine retry ignored charging or was not scheduled");
+                require(SelfTestSchedule.requestStop(reopened)&&!SelfTestSchedule.fullDue(reopened,"101",true,true,true),"explicit stop did not suppress engine retry");
+                measured("FAULTS 7/7: interruption/stop, engine readiness, retry cap and full charging scenarios detected");
             }finally{isolated.edit().clear().commit();}
         });
         check("ISO-005","Foreground yield preserves full and smoke retry eligibility",()->{
@@ -1003,7 +1012,7 @@ final class PhoneSelfTest {
             StringBuilder allPass=new StringBuilder();for(String id:CHECK_IDS)allPass.append(id).append(" Synthetic receipt: PASS\n");
             require(dashboard(allPass.toString(),true,false,false).requirementsPassed==REQUIREMENT_CHECKS.size(),"complete mapped test evidence not credited");
             Dashboard faults=dashboard("RAG-001 Source: PASS (FAULTS 2/2: synthetic) · 1ms\nCHAT-010 Vault: PASS (FAULTS 1/2: incomplete) · 1ms\nBAK-003 Archive: FAIL (fixture) · 1ms\n",true,false,false);
-            require(faults.faultsDetected==2&&faults.faultsExpected==31&&faults.faultsUnmeasured==29,"incomplete or failed fault case credited as detected");
+            require(faults.faultsDetected==2&&faults.faultsExpected==34&&faults.faultsUnmeasured==32,"incomplete or failed fault case credited as detected");
             Dashboard stopped=dashboard("POL-004 Fourth: RUNNING\nPOL-005 Fifth: BLOCKED (cancelled)\n",true,false,true);
             require(stopped.totals.running==0&&stopped.totals.blocked==0&&stopped.totals.pending==CHECK_IDS.size()&&stopped.noRuns.stream().allMatch(row->row.contains("run stopped")),"stopped run still advertises active or blocked test");
             MainActivity activity=qaActivity();require(onMain(()->{

@@ -30,6 +30,34 @@
         "app/src/main/java/ie/dory/pocket/ChatCheckpointWriter.java",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
       ]
+    },
+    {
+      "number": 133,
+      "summary": "A native model failure that stops the engine now preserves the real failed receipt and allows a single persisted same-profile automatic retry once the engine is ready, instead of leaving subsequent tests unrun.",
+      "checks": [
+        "LLM-001",
+        "LLM-004",
+        "ISO-004"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/SelfTestSchedule.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
+        "scripts/engineering-release-gate.py"
+      ]
+    },
+    {
+      "number": 145,
+      "summary": "Engine recovery retry respects the existing charging, readiness, explicit stop and profile ordering policies; a retry cannot recur endlessly within a version.",
+      "checks": [
+        "ISO-004",
+        "ISO-005"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/SelfTestSchedule.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+      ]
     }
   ],
   "review": {
@@ -49,10 +77,12 @@
     },
     "adversarial": {
       "checks": [
+        "ISO-004",
         "RAG-004",
+        "LLM-004",
         "UI-010"
       ],
-      "evidence": "Three new controlled scope mutations: query wording, lexical fallback and persisted gap classification; CI enforces exact count."
+      "evidence": "Three added persisted engine-recovery scheduler faults: readiness/profile ordering, same-version exhaustion, and full charging/explicit stop. Fault matrix now 34."
     },
     "ai_quality": {
       "checks": [
@@ -64,11 +94,11 @@
     },
     "resilience": {
       "checks": [
-        "CHAT-009",
-        "CHAT-007",
-        "CHAT-008"
+        "ISO-004",
+        "ISO-005",
+        "CHAT-009"
       ],
-      "evidence": "Pending and failed writes cannot be credited as successful; ordered async selection preserves prior encrypted records and blocks switching after failed dirty save."
+      "evidence": "On unexpected local engine death, preserve failed receipt, bounded same-profile recovery and charging policy; chat selection is durably ordered."
     },
     "performance": {
       "checks": [
@@ -88,10 +118,9 @@
     "usability": {
       "checks": [
         "UI-010",
-        "RAG-004",
-        "TUT-009"
+        "ISO-004"
       ],
-      "evidence": "Selected scope stays active in tutorial and local questions; retry button indicates Web or Docs mode instead of hiding it."
+      "evidence": "Dashboard displays last report plus queued engine recovery status instead of silently leaving incomplete model tests unrun for a version."
     },
     "release": {
       "checks": [
@@ -115,7 +144,7 @@
     {
       "number": 133,
       "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Real native arithmetic timeout root cause remains unproven; loopback transport fault fixture shipped."
+      "evidence": "Native timeout root cause still unproven; persisted bounded post-engine-death profile recovery now staged, original failure remains reported."
     },
     {
       "number": 134,
@@ -175,7 +204,7 @@
     {
       "number": 145,
       "state": "DEVICE_PENDING",
-      "evidence": "Bounded interrupted profile recovery implemented; actual lifecycle receipt pending."
+      "evidence": "Bounded interruption and engine recovery retry policies implemented, persisted stop respected; actual phone lifecycle evidence pending."
     },
     {
       "number": 146,
