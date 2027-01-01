@@ -60,9 +60,20 @@ final class ChatVault {
         byte[] iv=cipher.getIV(), plain=chat.toString().getBytes(StandardCharsets.UTF_8), encrypted;
         try{encrypted=cipher.doFinal(plain);}finally{Arrays.fill(plain,(byte)0);}
         AtomicFile target=file(id);FileOutputStream out=null;
-        try{out=target.startWrite();out.write(iv.length);out.write(iv);out.write(encrypted);target.finishWrite(out);out=null;}
+        try{out=target.startWrite();out.write(iv.length);out.write(iv);out.write(encrypted);out.getFD().sync();target.finishWrite(out);out=null;}
         finally{if(out!=null)target.failWrite(out);}
+        // AtomicFile.finishWrite logs some commit failures rather than throwing.
+        // Check the commit identity against the actual base file without decrypting or copying the record.
+        verifyCommittedCiphertext(target.getBaseFile(),iv,encrypted);
         if(active&&!id.equals(active())&&!prefs.edit().putString("active",id).commit())throw new IOException("Could not save active chat");
+    }
+    private static void verifyCommittedCiphertext(File base,byte[] iv,byte[] encrypted)throws IOException{
+        try(RandomAccessFile committed=new RandomAccessFile(base,"r")){
+            if(committed.length()!=1L+iv.length+encrypted.length||committed.readUnsignedByte()!=iv.length)throw new IOException("Encrypted record commit not visible");
+            byte[] actualIv=new byte[iv.length],actualTag=new byte[16];committed.readFully(actualIv);
+            committed.seek(committed.length()-actualTag.length);committed.readFully(actualTag);
+            if(!java.security.MessageDigest.isEqual(actualIv,iv)||!java.security.MessageDigest.isEqual(actualTag,Arrays.copyOfRange(encrypted,encrypted.length-16,encrypted.length)))throw new IOException("Encrypted record commit not visible");
+        }
     }
     JSONObject read(String id)throws Exception {
         SecretKey secret=key(id,false);if(secret==null){if(committedCiphertext(id))throw new IOException("Encrypted record key unavailable; ciphertext preserved");return null;}

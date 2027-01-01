@@ -264,14 +264,17 @@ These are controlled faults fed through production components, not claims of sou
 | Priority area | Check | Seeded fault and observable detection | Device evidence |
 |---|---|---|---|
 | Retrieval provenance | RAG-001 | Two conflicting generated source records excluded; actual original transcript and citation retained | Pending |
+| Encrypted persistence | CHAT-007 | Force isolated AtomicFile start-write and base-name replacement failures; reject durable receipt, retain original encrypted bytes, then verify healthy retry | Pending |
+| Explicit scope | RAG-004 | Wording attempts to override explicit scope; source-only, lexical fallback and gap receipt must honor selection | Pending |
+| Inference transport | LLM-004 | Real loopback EOF, bare terminator, abnormal/length/conflicting reasons and stalled-body timeout; positive control and cancellation | Pending |
 | Encrypted persistence | CHAT-010 | Damage real isolated ciphertext in each of chat/meeting vaults, healthy reads, strict rejection, all-unreadable, restore exact original encrypted bytes | Pending |
 | Backup integrity | BAK-003 | Five mutated salt, nonce, authentication tag, magic and truncated archive inputs rejected by actual reader | Pending |
 | Signed installer preflight | UPD-004 | Two mutated package/signer inputs rejected by production compatibility predicate (not actual Android install) | Pending |
 | Diagnostic privacy | DEF-010 | Injected credential-like persisted event excluded from real production outbound JSON to synthetic transport | Pending |
 | Reporting resilience | DEF-005/006 | Ambiguous creation/reopen/comment, closed recovery-only, wrong issue identity and independent queue; retry/no duplicate/pending assertions | Pending |
-| Lifecycle recovery | ISO-004/005 | Simulated process ownership change, bounded cap, charging, stop, version rollover and foreground yield in real persisted scheduling logic | Pending |
+| Lifecycle recovery | ISO-004/005 | Simulated process ownership change, bounded cap, charging, stop, version rollover, native-engine readiness recovery, bounded same-profile retry and foreground yield in real persisted scheduling logic | Pending |
 
-The next tranche requires observed physical-device mutation/fault results, native inference interruption, storage failure and stale-write replay. Do not treat a finite seeded-fault matrix or positive test count as complete mutation coverage.
+The next tranche requires observed physical-device mutation/fault results, native model interruption and stale-write replay under actual device conditions; isolated storage-failure scenarios are now implemented. Do not treat a finite seeded-fault matrix or positive test count as complete mutation coverage.
 
 ### Controlled fault receipt gate
-Phone checks RAG-001 (2), CHAT-010 (2 vault types), BAK-003 (5), UPD-004 (2), DEF-010 (1), DEF-005 (1), DEF-006 (5), ISO-004 (7), LLM-004 (6), RAG-004 (3) must emit their exact expected `FAULTS` detection receipt to pass. The dashboard separates detected, expected and unmeasured controlled faults; smoke excludes the five archive cases. Missing key ciphertext is a strict-load failure, and save cannot overwrite it. CHAT-010 now exercises this on both actual isolated encrypted vaults. The 34-scenario count is a bounded fault matrix, not a universal mutation score. Device results remain pending.
+Phone checks RAG-001 (2), CHAT-010 (2 vault types), CHAT-007 (2), BAK-003 (5), UPD-004 (2), DEF-010 (1), DEF-005 (1), DEF-006 (5), ISO-004 (7), LLM-004 (6), RAG-004 (3) must emit their exact expected `FAULTS` detection receipt to pass. The dashboard separates detected, expected and unmeasured controlled faults; smoke excludes the five archive cases. Missing key ciphertext is a strict-load failure, and save cannot overwrite it. CHAT-010 now exercises this on both actual isolated encrypted vaults. The 36-scenario count is a bounded fault matrix, not a universal mutation score. Device results remain pending.

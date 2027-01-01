@@ -59,6 +59,47 @@
         "app/src/main/java/ie/dory/pocket/SelfTestSchedule.java",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
       ]
+    },
+    {
+      "number": 150,
+      "summary": "Encrypted vault saves explicitly sync and verify newly committed base-file identity before acknowledging success; isolated AtomicFile start-write and rename failures must reject the receipt and preserve recovery bytes.",
+      "checks": [
+        "CHAT-007",
+        "CHAT-009",
+        "CHAT-010"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/ChatVault.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
+        "scripts/engineering-release-gate.py"
+      ]
+    },
+    {
+      "number": 146,
+      "summary": "Risk-based fault catalogue now includes real isolated encrypted record write and rename failures, not only damaged existing ciphertext; exact receipt count increases to 36.",
+      "checks": [
+        "CHAT-007",
+        "CHAT-010",
+        "ISO-004",
+        "UI-010"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
+        "scripts/engineering-release-gate.py"
+      ]
+    },
+    {
+      "number": 147,
+      "summary": "Worker-only startup reader preserves healthy records in a partially unreadable vault; a fully unreadable vault remains fail-closed without modifying encrypted files.",
+      "checks": [
+        "CHAT-010",
+        "CHAT-007"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
+        "app/src/main/java/ie/dory/pocket/ChatVault.java"
+      ]
     }
   ],
   "review": {
@@ -78,12 +119,14 @@
     },
     "adversarial": {
       "checks": [
+        "CHAT-007",
+        "CHAT-010",
         "ISO-004",
         "RAG-004",
         "LLM-004",
         "UI-010"
       ],
-      "evidence": "Three added persisted engine-recovery scheduler faults: readiness/profile ordering, same-version exhaustion, and full charging/explicit stop. Fault matrix now 34."
+      "evidence": "36 mandatory controlled fault scenarios including real isolated AtomicFile start-write and replacement failures, exact original bytes and recovery; no personal files mutated."
     },
     "ai_quality": {
       "checks": [
@@ -95,11 +138,12 @@
     },
     "resilience": {
       "checks": [
-        "ISO-004",
-        "ISO-005",
-        "CHAT-009"
+        "CHAT-007",
+        "CHAT-009",
+        "CHAT-010",
+        "ISO-004"
       ],
-      "evidence": "On unexpected local engine death, preserve failed receipt, bounded same-profile recovery and charging policy; chat selection is durably ordered."
+      "evidence": "Explicit encrypted file sync plus newly committed identity check prevents false durability; failures preserve prior ciphertext and retry remains possible; bounded engine recovery."
     },
     "performance": {
       "checks": [
@@ -111,10 +155,12 @@
     },
     "privacy": {
       "checks": [
+        "CHAT-007",
+        "CHAT-010",
         "DEF-010",
         "RAG-004"
       ],
-      "evidence": "Explicit selected scope is carried into keyword, vector, graph and encrypted gap storage; synthetic fixtures only."
+      "evidence": "Write faults use UUID-isolated acceptance vault only; IO diagnostics contain no content. Original ciphertext protected and strict verification maintained."
     },
     "usability": {
       "checks": [
@@ -210,7 +256,7 @@
     {
       "number": 146,
       "state": "IMPLEMENTATION_OPEN",
-      "evidence": "31 controlled scenario fixtures implemented; strengthen high-risk production-path detection and verify actual phone outcomes."
+      "evidence": "36 controlled faults now implemented, including actual isolated storage write failure. Additional native engine and device lifecycle evidence still needed."
     },
     {
       "number": 147,
@@ -226,6 +272,11 @@
       "number": 149,
       "state": "DEVICE_PENDING",
       "evidence": "Abnormal and token-limited inference no longer treated as complete; actual stream and knowledge tests pending."
+    },
+    {
+      "number": 150,
+      "state": "DEVICE_PENDING",
+      "evidence": "Isolated filesystem write and rename failure verification implemented in production ChatVault; real phone regression receipt pending."
     }
   ]
 }

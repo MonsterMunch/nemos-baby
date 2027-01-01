@@ -213,7 +213,7 @@ final class PhoneSelfTest {
     private static final Map<String,Integer> FAULT_COUNTS;
     static {
         Map<String,Integer> faults=new LinkedHashMap<>();
-        faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("BAK-003",5);faults.put("UPD-004",2);
+        faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-007",2);faults.put("BAK-003",5);faults.put("UPD-004",2);
         faults.put("LLM-004",6);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",5);faults.put("ISO-004",7);
         FAULT_COUNTS=Collections.unmodifiableMap(faults);
     }
@@ -1012,7 +1012,7 @@ final class PhoneSelfTest {
             StringBuilder allPass=new StringBuilder();for(String id:CHECK_IDS)allPass.append(id).append(" Synthetic receipt: PASS\n");
             require(dashboard(allPass.toString(),true,false,false).requirementsPassed==REQUIREMENT_CHECKS.size(),"complete mapped test evidence not credited");
             Dashboard faults=dashboard("RAG-001 Source: PASS (FAULTS 2/2: synthetic) · 1ms\nCHAT-010 Vault: PASS (FAULTS 1/2: incomplete) · 1ms\nBAK-003 Archive: FAIL (fixture) · 1ms\n",true,false,false);
-            require(faults.faultsDetected==2&&faults.faultsExpected==34&&faults.faultsUnmeasured==32,"incomplete or failed fault case credited as detected");
+            require(faults.faultsDetected==2&&faults.faultsExpected==36&&faults.faultsUnmeasured==34,"incomplete or failed fault case credited as detected");
             Dashboard stopped=dashboard("POL-004 Fourth: RUNNING\nPOL-005 Fifth: BLOCKED (cancelled)\n",true,false,true);
             require(stopped.totals.running==0&&stopped.totals.blocked==0&&stopped.totals.pending==CHECK_IDS.size()&&stopped.noRuns.stream().allMatch(row->row.contains("run stopped")),"stopped run still advertises active or blocked test");
             MainActivity activity=qaActivity();require(onMain(()->{
@@ -1076,6 +1076,27 @@ final class PhoneSelfTest {
                 require(!writer.submit(cv,source.toString(),()->true,failure::set),"second snapshot bypassed pending write");
                 gate.countDown();writer.await();require(failure.get()==null&&cv.read(id).getString("draft").equals("Original synthetic draft"),"checkpoint was not immutable");
                 cv.save(source,true);require(ChatVault.isolatedAcceptance(context,false).read(id).getString("draft").equals("New synthetic draft"),"explicit save lost to background checkpoint");
+                // Force actual filesystem start-write and finish/rename failures in the isolated vault.
+                File dir=new File(context.getFilesDir(),"acceptance-sandbox/chat-vault"),base=new File(dir,id+".enc"),temp=new File(dir,id+".enc.new"),backup=new File(dir,id+".qa-original");
+                byte[] original=readBounded(new FileInputStream(base),1024*1024);
+                require(temp.mkdir(),"could not prepare isolated write fault");
+                try{
+                    java.util.concurrent.Future<Exception> failed=writer.submitRequired(cv,source.put("draft","Must not replace durable draft").toString(),()->true,e->{});
+                    require(failed.get(5,java.util.concurrent.TimeUnit.SECONDS)!=null&&!writer.successful()&&Arrays.equals(original,readBounded(new FileInputStream(base),1024*1024)),"failed start write credited or prior ciphertext changed");
+                }finally{require(!temp.exists()||temp.delete(),"isolated start-write fault cleanup failed");}
+                require(base.renameTo(backup),"could not preserve isolated original before rename fault");
+                File sentinel=new File(base,"qa-blocker");
+                try{
+                    require(base.mkdir()&&sentinel.createNewFile(),"could not block atomic rename");
+                    java.util.concurrent.Future<Exception> failed=writer.submitRequired(cv,source.toString(),()->true,e->{});
+                    require(failed.get(5,java.util.concurrent.TimeUnit.SECONDS)!=null&&!writer.successful(),"failed atomic rename credited as durable");
+                }finally{
+                    if(sentinel.exists())sentinel.delete();if(base.isDirectory())base.delete();if(temp.exists())temp.delete();
+                    require(backup.renameTo(base),"isolated original could not be restored");
+                }
+                require(Arrays.equals(original,readBounded(new FileInputStream(base),1024*1024))&&"New synthetic draft".equals(cv.read(id).getString("draft")),"prior ciphertext not preserved after adverse write");
+                require(writer.submitRequired(cv,source.put("draft","Successful retry after write fault").toString(),()->true,e->{}).get(5,java.util.concurrent.TimeUnit.SECONDS)==null&&writer.successful()&&"Successful retry after write fault".equals(cv.read(id).getString("draft")),"post-fault write recovery failed");
+                measured("FAULTS 2/2: isolated AtomicFile start-write and rename failure rejected; prior ciphertext and retry verified");
             }finally{gate.countDown();writer.await();writer.close();cv.delete(id);}
         });
         check("CHAT-009","Ordered required request and completion commits",()->{
