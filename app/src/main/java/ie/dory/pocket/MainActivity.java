@@ -122,9 +122,11 @@ public final class MainActivity extends Activity {
     private static final int PICK_BACKUP_OUT=305,PICK_BACKUP_IN=306;private static final int PICK_SCHEDULED_BACKUP=309;private char[] scheduledBackupPassword;
     private boolean backupBusy;
     private boolean migrationExport;private char[] backupPassword;private static final int PICK_MEETING_EXPORT=308;private String exportMeetingContent,exportMeetingType,pendingMeetingExportId="";
+    private long nextMeetingChipPoll;private int cachedMeetingChipQueue;
+    private static void setTextIfChanged(TextView view,String value){if(view!=null&&!value.contentEquals(view.getText()))view.setText(value);}
     private final Runnable ticker=new Runnable(){public void run(){
         if(closed)return;
-        if(meetingChip!=null){if(observedMeeting&&!MeetingService.active&&foreground)Toast.makeText(MainActivity.this,MeetingService.status,Toast.LENGTH_LONG).show();observedMeeting=MeetingService.active;meetingChip.setVisibility(View.VISIBLE);int queued=runnableCurationCount("meeting-curation");meetingChip.setText(MeetingService.active?"● "+(MeetingService.finishing?"Finishing…":"Recording · tap to stop"):curatingMeeting?"AI notes · curating…":queued>0?"Notes queued · hold mic":TinyAsr.available()&&!TinyAsr.packsReady(MainActivity.this)?TinyAsr.packStatus():"Hold mic · Record + AI notes");if(!listening&&mic!=null){String desired=MeetingService.active?"stop":"mic";if(!desired.equals(mic.icon))mic.change(desired,MeetingService.active?"Finish meeting":"Dictate offline");}}
+        if(meetingChip!=null){if(observedMeeting&&!MeetingService.active&&foreground)Toast.makeText(MainActivity.this,MeetingService.status,Toast.LENGTH_LONG).show();observedMeeting=MeetingService.active;if(meetingChip.getVisibility()!=View.VISIBLE)meetingChip.setVisibility(View.VISIBLE);long chipNow=SystemClock.elapsedRealtime();if(chipNow>=nextMeetingChipPoll){nextMeetingChipPoll=chipNow+2000;cachedMeetingChipQueue=runnableCurationCount("meeting-curation");}int queued=cachedMeetingChipQueue;setTextIfChanged(meetingChip,MeetingService.active?"● "+(MeetingService.finishing?"Finishing…":"Recording · tap to stop"):curatingMeeting?"AI notes · curating…":queued>0?"Notes queued · hold mic":TinyAsr.available()&&!TinyAsr.packsReady(MainActivity.this)?TinyAsr.packStatus():"Hold mic · Record + AI notes");if(!listening&&mic!=null){String desired=MeetingService.active?"stop":"mic";if(!desired.equals(mic.icon))mic.change(desired,MeetingService.active?"Finish meeting":"Dictate offline");}}
         if(foreground){runPendingChatDeletion();if(chatDeletionRunning){ui.postDelayed(this,250);return;}}
         if(foreground&&pendingDemoCleanup!=null)runPendingDemoCleanup();
         if(foreground&&pendingKnowledgeAction!=null){if(canRunKnowledgeAction()){Runnable action=pendingKnowledgeAction;pendingKnowledgeAction=null;action.run();}else if(!ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextCurationBoot){nextCurationBoot=SystemClock.elapsedRealtime()+30000;boot();}}
@@ -152,8 +154,8 @@ public final class MainActivity extends Activity {
             long elapsed=SystemClock.elapsedRealtime()-requestStarted;
             if(!cancelRequested){
                 long quiet=SystemClock.elapsedRealtime()-lastActivity;
-                status.setText(phase+" · "+duration(elapsed)+" · idle "+duration(quiet));
-                if(pending!=null)pending.meta.setText(pending.started+" · "+phase+" "+duration(elapsed)+" · "+streamEvents+" events");
+                setTextIfChanged(status,phase+" · "+duration(elapsed)+" · idle "+duration(quiet));
+                if(pending!=null)setTextIfChanged(pending.meta,pending.started+" · "+phase+" "+duration(elapsed)+" · "+streamEvents+" events");
                 String timeout=InferencePolicy.timeout(elapsed,quiet,receivedProgress);if(timeout!=null)cancelGeneration(timeout);
             }
         }
@@ -451,7 +453,7 @@ public final class MainActivity extends Activity {
     private boolean autoFullDue(){SharedPreferences p=getPreferences(MODE_PRIVATE);android.os.BatteryManager battery=(android.os.BatteryManager)getSystemService(BATTERY_SERVICE);return p.getBoolean("auto_selftest",true)&&p.getBoolean("auto_full_selftest",true)&&ready&&battery!=null&&battery.isCharging()&&(input==null||input.length()==0)&&!getString(R.string.app_build_number).equals(p.getString("selftest_attempted_full_version",""));}
     private long nextDefectUpload;private boolean defectUploadRunning;
     private void maybeSubmitDefects(){
-        if(defectUploadRunning||SystemClock.elapsedRealtime()<nextDefectUpload||!new DefectReporter(this).enabled())return;JSONArray entries=defects().entries();boolean pending=false;for(int i=0;i<entries.length();i++){JSONObject row=entries.optJSONObject(i);if(row!=null&&DefectJournal.pending(row)){pending=true;break;}}if(!pending)return;nextDefectUpload=SystemClock.elapsedRealtime()+15*60*1000;defectUploadRunning=true;
+        if(defectUploadRunning||SystemClock.elapsedRealtime()<nextDefectUpload||!new DefectReporter(this).enabled())return;JSONArray entries=defects().entries();boolean pending=false;for(int i=0;i<entries.length();i++){JSONObject row=entries.optJSONObject(i);if(row!=null&&DefectJournal.pending(row)){pending=true;break;}}if(!pending){nextDefectUpload=SystemClock.elapsedRealtime()+5000;return;}nextDefectUpload=SystemClock.elapsedRealtime()+15*60*1000;defectUploadRunning=true;
         knowledgeReader.execute(()->{try{new DefectReporter(this).submitPending(defects());}catch(Exception e){log("Automatic defect reporting deferred · "+e.getClass().getSimpleName());}finally{runOnUiThread(()->{defectUploadRunning=false;refreshSelfTestDefectCounter();});}});
     }
     private void runDeviceSelfTest(){
@@ -1551,11 +1553,11 @@ public final class MainActivity extends Activity {
                                 if(InferencePolicy.hasProgress(part,thought,null)){receivedProgress=true;lastActivity=SystemClock.elapsedRealtime();}
                                 if(!thought.isEmpty()){
                                     if(reasoning.length()==0)log("First model reasoning at "+seconds(lastActivity-requestStarted));reasoning.append(thought);reasoningChars=reasoning.length();
-                                    if(!firstText)phase="Model reasoning";if(lastThoughtPaint==0||lastActivity-lastThoughtPaint>=100){lastThoughtPaint=lastActivity;String visible=reasoning.toString();runOnUiThread(()->{if(!closed){result.thought.setVisibility(View.VISIBLE);renderMarkdown(result.thought,"**Model reasoning**\n\n"+visible);put(result.record,"reasoning",visible);touchChat();scrollToBottom();}});}
+                                    if(!firstText)phase="Model reasoning";if(lastThoughtPaint==0||lastActivity-lastThoughtPaint>=250){lastThoughtPaint=lastActivity;String visible=reasoning.toString();runOnUiThread(()->{if(!closed){result.thought.setVisibility(View.VISIBLE);renderMarkdown(result.thought,"**Model reasoning**\n\n"+visible);put(result.record,"reasoning",visible);touchChat();scrollToBottom();}});}
                                 }
                                 if(!part.isEmpty()){
                                     if(firstAt==0){firstAt=SystemClock.elapsedRealtime();firstText=true;phase="Generating answer";log("First answer at "+seconds(firstAt-requestStarted));state("Responding…",BrainView.REPLY);}
-                                    answer.append(part);answerChars=answer.length();if(lastPaint==0||lastActivity-lastPaint>=100){lastPaint=lastActivity;String current=answer.toString();runOnUiThread(()->{if(!closed){renderMarkdown(result.body,current);put(result.record,"content",current);touchChat();scrollToBottom();}});}
+                                    answer.append(part);answerChars=answer.length();if(lastPaint==0||lastActivity-lastPaint>=250){lastPaint=lastActivity;String current=answer.toString();runOnUiThread(()->{if(!closed){renderMarkdown(result.body,current);put(result.record,"content",current);touchChat();scrollToBottom();}});}
                                 }
                             }
                         }
