@@ -11,16 +11,22 @@ ORAK is a fast, private, cumulative, offline-first Android knowledge vault. Reco
 | Measure | Count |
 |---|---:|
 | Baseline product/operational requirements | 42 |
-| Requirements with at least one executable onboard check | 30 (71.4%) |
-| Requirements without an executable corresponding check | 12 (28.6%) |
-| Distinct executable check IDs | 58 |
-| Smoke-eligible check IDs (also in full) | 42 |
+| Requirements with at least one executable onboard check | 31 (73.8%) |
+| Requirements without an executable corresponding check | 11 (26.2%) |
+| Distinct executable check IDs | 62 |
+| Smoke-eligible check IDs (also in full) | 46 |
 | Additional full-only check IDs | 16 |
-| Distinct requirement-to-check links (many-to-many) | 68 |
+| Distinct requirement-to-check links (many-to-many) | 72 |
 | Always-blocked placeholder IDs (not counted as tests) | 5 |
 | Full end-to-end device verification demonstrated by this audit | Not established |
 
-This is **structural coverage, not pass rate or evidence of completed requirements**. Counts were extracted from the actual `check(id, name, ...)` calls in [PhoneSelfTest.java](https://github.com/MonsterMunch/orak/blob/main/app/src/main/java/ie/dory/pocket/PhoneSelfTest.java), blob `d2736a346bba38b9657774e2fd54d8992ada44d6`. Smoke/full eligibility follows the source branches. Model, voice packs, MiniLM, cancellation or dependent fixture failures can cause eligible checks to be blocked; even smoke need not execute every check. One of the 58 checks is fixture reset ISO-001; 57 exercise product behavior. Some checks exercise more than one requirement; each ID counts once per requirement and once in the global distinct count. Cleanup/reporting status IDs ISO-002, ISO-003 and SEM-003 are harness setup/cleanup records, not additional executable product checks. Five unconditional blocked placeholders below are not tests. The audit read source and historical issue titles/handover, not the phone's current execution report. No developer tests were run.
+This is **structural coverage, not pass rate or evidence of completed requirements**. Counts were extracted from the actual `check(id, name, ...)` calls in [PhoneSelfTest.java](https://github.com/MonsterMunch/orak/blob/main/app/src/main/java/ie/dory/pocket/PhoneSelfTest.java), blob `d8ba206b182e6cc99e247eca2419415772369ca0`. Smoke/full eligibility follows the source branches. Model, voice packs, MiniLM, cancellation or dependent fixture failures can cause eligible checks to be blocked; even smoke need not execute every check. One of the 62 checks is fixture reset ISO-001; 61 exercise product behavior. Some checks exercise more than one requirement; each ID counts once per requirement and once in the global distinct count. Cleanup/reporting status IDs ISO-002, ISO-003 and SEM-003 are harness setup/cleanup records, not additional executable product checks. Five unconditional blocked placeholders below are not tests. The audit read source and historical issue titles/handover, not the phone's current execution report. No developer tests were run.
+
+## Standing minimum coverage mandate (David, 1 January 2027)
+
+[Coverage completion issue #141](https://github.com/MonsterMunch/orak/issues/141) is the continuing development priority. Each requirement needs at least **three distinct meaningful executable checks running on the actual phone**, normally normal behavior, negative/boundary behavior, and lifecycle/integration or performance as appropriate. Include real production paths, not merely helper checks; never inflate counts by splitting a single assertion, repeating a test or counting blocked placeholders. All observed failures must use the automatic local persistent journal and configured GitHub reporting pipeline with safe diagnostics, deduplication, retry and recurrence/recovery receipts. Do not send synthetic failures to GitHub. Device execution and successful reporting must be verified separately from structural coverage. Run automatically per installed version according to smoke/full scheduling; guided device prerequisites for microphone, actual touch, signed APK installation and migration cannot be counted as unattended coverage until implemented.
+
+Current minimum-three coverage: **9/42** requirements (21.4%); **33/42** below three, including **11** with zero. Minimum **68** additional requirement-to-check links to reach three per requirement, not necessarily 68 distinct tests because a meaningful scenario may cover multiple requirements. Additional tests are required when risk warrants it. The hourly maintenance task will implement missing cases in batches, maintain this matrix, and keep #141 open until relevant on-device evidence exists.
 
 ## Requirements-to-test matrix
 
@@ -64,8 +70,8 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 | REQ-034 | Updater selection — Find newest published compatible APK; avoid promotion of stale, draft or unsafe releases. | 1 | `UPD-002` | Release selection fixture; live GitHub fetch, download and green-arrow/version UI untested. |
 | REQ-035 | Signed APK install and persistence — Install newer compatible signed APK and restart with data and scoped reporting credential intact. | 0 | — | UPD-001 blocked; two actual versions needed; credential generally lost after uninstall/clear data. |
 | REQ-036 | Onboard schedule and self-test safety — Run smoke once per version and full regression once/version while charging and ready; keep isolated data out of personal vault; show progress/status. | 1 | `ISO-001` | Reset fixture check; cleanup also reported separately; automatic scheduling, cancellation, dashboard and personal-store noninterference untested. |
-| REQ-037 | Automatic local defects and recovery — Capture failures durably, deduplicate, count recurrence, distinguish blocked and pass-after-failure. | 1 | `DEF-001` | Isolated journal fixtures; actual failure-observer to dashboard path and restart untested. |
-| REQ-038 | Automatic GitHub reporting and credentials — With opt-in scoped token, submit failure/recurrence/recovery receipts automatically, retry without duplicate issues and preserve credentials across ordinary updates. | 0 | — | DEF-001 verifies local receipts, not actual submission; real authorized repo/sandbox integration, offline retry and token lifecycle untested. |
+| REQ-037 | Automatic local defects and recovery — Capture failures durably, deduplicate, count recurrence, distinguish blocked and pass-after-failure. | 2 | `DEF-001`, `DEF-007` | Isolated journal fixtures, including 160 unique failure records; actual failure-observer to dashboard path and restart untested. |
+| REQ-038 | Automatic GitHub reporting and credentials — With opt-in scoped token, submit failure/recurrence/recovery receipts automatically, retry without duplicate issues and preserve credentials across ordinary updates. | 3 | `DEF-004`, `DEF-005`, `DEF-006` | Production submission protocol via isolated no-network transport: creation, ambiguous response retry, recurrence and recovery. Real authorized HTTPS integration, automatic scheduler and actual credential lifecycle remain unverified. |
 | REQ-039 | Voice and manual defect reporting — Recognize explicit dictated/typed commands, show editable public report preview, then submit only on explicit approval. | 1 | `DEF-003` | Command parser only; actual speech, preview, cancel, submission and error handling untested. |
 | REQ-040 | Diagnostic privacy — Attach only bounded allowlisted operational evidence to automatic/manual reports; never submit private user data, raw logs, secrets or screenshots automatically. | 1 | `DEF-002` | Synthetic private markers, bounds and durable safe context; verify actual transmitted payload via controlled endpoint. |
 | REQ-041 | Offline speech playback — Read assistant responses aloud through supported offline speech engine. | 0 | — | Test actual playback, stop, engine missing and airplane mode. |
@@ -87,6 +93,10 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 | DEF-001 | Defect journal failure capture and recurrence | Smoke + full | REQ-037 |
 | DEF-002 | Public diagnostic privacy and bounds | Smoke + full | REQ-040 |
 | DEF-003 | Explicit local voice defect routing | Smoke + full | REQ-039 |
+| DEF-004 | Automatic report creation and receipt deduplication | Smoke + full | REQ-038 |
+| DEF-005 | Automatic report retries ambiguous submission | Smoke + full | REQ-038 |
+| DEF-006 | Automatic recurrence and recovery submission | Smoke + full | REQ-038 |
+| DEF-007 | Defect journal retains expanded suite failures | Smoke + full | REQ-037 |
 | DEV-001 | Android native engine payload | Smoke + full | REQ-001 |
 | DEV-002 | TinyASR native library loading | Smoke + full | REQ-010 |
 | GAP-001 | Source-linked gaps, receipt and review undo | Smoke + full | REQ-028 |
