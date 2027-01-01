@@ -38,28 +38,35 @@ final class DefectReporter {
         }finally{conn.disconnect();}
     }
     /** Retry safe: first look for a previously created marker when no local receipt exists. */
+    interface Transport { String request(String url,String method,JSONObject payload)throws Exception; }
     void submit(JSONObject row,DefectJournal journal)throws Exception{
+        if(!DefectJournal.pending(row))return;
+        String credential=token();
+        submitWithTransport(row,journal,(url,method,payload)->request(url,method,payload,credential));
+    }
+    /** Shared submission protocol; isolated self-tests provide a no-network transport. */
+    static void submitWithTransport(JSONObject row,DefectJournal journal,Transport transport)throws Exception{
         String id=row.getString("id");if(!id.matches("[A-Z]{2,6}-[0-9]{3}"))throw new IOException("Invalid check ID");
-        int occurrence=row.optInt("count");if(!DefectJournal.pending(row))return;boolean failurePending=occurrence>row.optInt("reportedCount");String token=token();
+        int occurrence=row.optInt("count");if(!DefectJournal.pending(row))return;boolean failurePending=occurrence>row.optInt("reportedCount");
         int issue=row.optInt("issue");String marker="ORAK-SELFTEST-"+id;
         if(issue==0){
             String query=URLEncoder.encode("repo:MonsterMunch/orak is:issue in:body "+marker,"UTF-8");
-            JSONObject search=new JSONObject(request("https://api.github.com/search/issues?q="+query,"GET",null,token));if(search.optBoolean("incomplete_results"))throw new IOException("Incomplete duplicate search");
+            JSONObject search=new JSONObject(transport.request("https://api.github.com/search/issues?q="+query,"GET",null));if(search.optBoolean("incomplete_results"))throw new IOException("Incomplete duplicate search");
             JSONArray items=search.getJSONArray("items");for(int i=0;i<items.length();i++){JSONObject item=items.getJSONObject(i);if(item.optString("body").contains(marker)){issue=item.getInt("number");break;}}
         }
-        if(issue==0){JSONObject result=new JSONObject(request(REPO+"/issues","POST",new JSONObject().put("title",DefectJournal.title(row)).put("body",DefectJournal.body(row)),token));issue=result.getInt("number");}
-        else if(failurePending){String commentMarker="ORAK-OCCURRENCE-"+id+"-"+occurrence+"-"+row.optString("lastRun");JSONArray comments=new JSONArray(request(REPO+"/issues/"+issue+"/comments?per_page=100&sort=created&direction=desc","GET",null,token));boolean exists=false;for(int i=0;i<comments.length();i++)if(comments.getJSONObject(i).optString("body").contains(commentMarker))exists=true;
-            if(!exists)request(REPO+"/issues/"+issue+"/comments","POST",new JSONObject().put("body",commentMarker+"\n\n"+DefectJournal.body(row)),token);}
+        if(issue==0){JSONObject result=new JSONObject(transport.request(REPO+"/issues","POST",new JSONObject().put("title",DefectJournal.title(row)).put("body",DefectJournal.body(row))));issue=result.getInt("number");}
+        else if(failurePending){String commentMarker="ORAK-OCCURRENCE-"+id+"-"+occurrence+"-"+row.optString("lastRun");JSONArray comments=new JSONArray(transport.request(REPO+"/issues/"+issue+"/comments?per_page=100&sort=created&direction=desc","GET",null));boolean exists=false;for(int i=0;i<comments.length();i++)if(comments.getJSONObject(i).optString("body").contains(commentMarker))exists=true;
+            if(!exists)transport.request(REPO+"/issues/"+issue+"/comments","POST",new JSONObject().put("body",commentMarker+"\n\n"+DefectJournal.body(row)));}
         journal.reported(id,issue,"https://github.com/MonsterMunch/orak/issues/"+issue,occurrence);
         if(DefectJournal.pendingPass(row)){
             String version=row.getString("passVersion");int passCount=row.getInt("passCount");
             // One evidence receipt per passing version and recorded failure count. Never closes an issue.
-            JSONObject target=new JSONObject(request(REPO+"/issues/"+issue,"GET",null,token));
+            JSONObject target=new JSONObject(transport.request(REPO+"/issues/"+issue,"GET",null));
             if("open".equals(target.optString("state"))){
                 String passMarker="ORAK-PASS-"+id+"-"+version+"-"+passCount;
-                JSONArray comments=new JSONArray(request(REPO+"/issues/"+issue+"/comments?per_page=100&sort=created&direction=desc","GET",null,token));
+                JSONArray comments=new JSONArray(transport.request(REPO+"/issues/"+issue+"/comments?per_page=100&sort=created&direction=desc","GET",null));
                 boolean exists=false;for(int i=0;i<comments.length();i++)if(comments.getJSONObject(i).optString("body").contains(passMarker))exists=true;
-                if(!exists)request(REPO+"/issues/"+issue+"/comments","POST",new JSONObject().put("body",passMarker+"\n\n"+DefectJournal.passBody(row)),token);
+                if(!exists)transport.request(REPO+"/issues/"+issue+"/comments","POST",new JSONObject().put("body",passMarker+"\n\n"+DefectJournal.passBody(row)));
             }
             journal.reportedPass(id,version,passCount);
         }
