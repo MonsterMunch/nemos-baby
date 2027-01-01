@@ -168,7 +168,7 @@ final class PhoneSelfTest {
         Map<String,String[]> requirements=new LinkedHashMap<>();
         requirements.put("REQ-001","DEV-001 LLM-001 LLM-002 LLM-003".split(" "));
         requirements.put("REQ-002","POL-001 POL-002 LLM-004".split(" "));
-        requirements.put("REQ-003","UI-003 ISO-005 UI-010 LLM-004 UI-011 CHAT-007 SEM-006 UI-012".split(" "));
+        requirements.put("REQ-003","UI-003 ISO-005 UI-010 LLM-004 UI-011 CHAT-007 SEM-006 UI-012 DEF-012".split(" "));
         requirements.put("REQ-004","POL-003 POL-004 MOD-003".split(" "));
         requirements.put("REQ-005","MOD-001 MOD-002 MOD-003".split(" "));
         requirements.put("REQ-006","UI-004 UI-005 UI-006 UI-007".split(" "));
@@ -185,7 +185,7 @@ final class PhoneSelfTest {
         requirements.put("REQ-017","EXP-001 EXP-002 EXP-003 CHAT-010".split(" "));
         requirements.put("REQ-018","MTG-007 MTG-008 MTG-009".split(" "));
         requirements.put("REQ-019","TUT-004 DOC-001 DOC-002 DOC-003 DOC-006".split(" "));
-        requirements.put("REQ-020","DOC-004 DOC-005 DOC-006".split(" "));
+        requirements.put("REQ-020","DOC-004 DOC-005 DOC-006 UI-012".split(" "));
         requirements.put("REQ-021","TUT-005 WEB-001 WEB-002 WEB-003".split(" "));
         requirements.put("REQ-022","SEM-002 CHAT-001 UPD-006".split(" "));
         requirements.put("REQ-023","RAG-001 POL-006 CUR-001".split(" "));
@@ -1080,6 +1080,14 @@ final class PhoneSelfTest {
                 }
                 cv.save(chatFixture(id).put("messages",turns),false);
                 JSONArray persisted=ChatVault.isolatedAcceptance(context,false).read(id).getJSONArray("messages");
+                android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(512,256,android.graphics.Bitmap.Config.ARGB_8888);
+                ByteArrayOutputStream encoded=new ByteArrayOutputStream();
+                try{image.eraseColor(0xff4488aa);require(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,encoded),"synthetic preview encode failed");}finally{image.recycle();}
+                String fixture=android.util.Base64.encodeToString(encoded.toByteArray(),android.util.Base64.NO_WRAP);
+                android.graphics.Bitmap thumbnail=MainActivity.decodeScreenshot(fixture,180);
+                require(thumbnail!=null,"production preview decode failed");
+                try{require(thumbnail.getWidth()<=180&&thumbnail.getHeight()<=180,"preview exceeded bounded dimensions");}finally{thumbnail.recycle();}
+                require(MainActivity.decodeScreenshot("not a valid bitmap",180)==null&&onMain(()->{try{MainActivity.decodeScreenshot(fixture,180);return false;}catch(IllegalStateException expected){return true;}}),"malformed or main-thread preview decode accepted");
                 long elapsed=onMain(()->{long start=android.os.SystemClock.elapsedRealtime();require(activity.qaPagedChatTimeline(persisted),"paged native history or interrupted reply restoration failed");return android.os.SystemClock.elapsedRealtime()-start;});
                 require(elapsed<=1500,"detached native history page rendering exceeded 1500ms");
                 JSONArray original=cv.read(id).getJSONArray("messages");
@@ -1239,6 +1247,18 @@ final class PhoneSelfTest {
                 java.util.concurrent.Future<?> second=pool.submit(()->{two.capture("next","99","smoke","QA-902 Synthetic check: FAIL (fixture) · 1ms",2);return null;});
                 first.get(5,java.util.concurrent.TimeUnit.SECONDS);second.get(5,java.util.concurrent.TimeUnit.SECONDS);
                 JSONArray rows=new DefectJournal(p).entries();require(rows.length()==2&&rows.getJSONObject(0).optInt("issue")==42&&DefectJournal.pending(rows.getJSONObject(1)),"concurrent journal update lost failure or receipt");
+                // Use the actual production summary reader; deliberately hold its journal lock while main remains responsive.
+                java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1);
+                java.util.concurrent.Future<DefectJournal.Summary> summary;
+                synchronized(p){
+                    summary=onMain(()->pool.submit(()->{entered.countDown();return new DefectJournal(p).summary();}));
+                    require(entered.await(2,java.util.concurrent.TimeUnit.SECONDS)&&onMain(()->!summary.isDone()),"main looper waited for a locked journal");
+                }
+                DefectJournal.Summary before=summary.get(5,java.util.concurrent.TimeUnit.SECONDS);
+                require(before.total==2&&before.active==2&&before.reported==1&&before.pending==1,"production defect summary counts wrong");
+                two.capture("recovery","100","smoke","QA-901 Synthetic check: PASS · 1ms",3);
+                DefectJournal.Summary after=two.summary();
+                require(after.total==2&&after.active==1&&after.reported==1&&after.pending==2,"recovery did not change pending/active summary");
             }finally{pool.shutdownNow();p.edit().clear().commit();}
         });
         check("DEF-011","Manual approved payload filters optional diagnostic attachment",()->{

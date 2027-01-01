@@ -15,6 +15,18 @@ final class DefectJournal {
     DefectJournal(SharedPreferences prefs){this.prefs=prefs;}
     private JSONArray read(){try{return new JSONArray(prefs.getString("items","[]"));}catch(Exception e){return new JSONArray();}}
     JSONArray entries(){synchronized(prefs){return read();}}
+    /** Immutable counts only: no raw journal rows passed to dashboard or polling decisions. */
+    static final class Summary {
+        final int total,reported,pending,active;
+        Summary(JSONArray rows){
+            int sent=0,waiting=0,failed=0;
+            for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row==null)continue;
+                if(row.optInt("issue")>0)sent++;if(DefectJournal.pending(row))waiting++;if("FAIL".equals(row.optString("status")))failed++;}
+            total=rows.length();reported=sent;pending=waiting;active=failed;
+        }
+    }
+    Summary summary(){return new Summary(entries());}
+
     private static String safe(String text,int max){String value=text==null?"":text.replaceAll("[^\\p{L}\\p{N} .,_/%+()·-]"," ").trim();return value.substring(0,Math.min(value.length(),max));}
     private static String reason(String value){return safe(value,160);}
     private static JSONObject find(JSONArray rows,String id){for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&row.optString("id").equals(id))return row;}return null;}

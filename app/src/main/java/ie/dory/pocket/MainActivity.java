@@ -92,13 +92,14 @@ public final class MainActivity extends Activity {
     private volatile long engineStartedAt;private volatile long engineSession;private volatile String curationTask="",curationStage="";private volatile long curationStarted,curationLastOutput;private volatile int curationDone,curationTotal,curationOutput;
     private final ExecutorService knowledgeReader=Executors.newSingleThreadExecutor();private final ExecutorService navigationReader=Executors.newSingleThreadExecutor();
     private final ExecutorService diagnosticWriter=Executors.newSingleThreadExecutor();
+    private final ExecutorService defectReader=Executors.newSingleThreadExecutor(),defectUploader=Executors.newSingleThreadExecutor();
     private static final Object CHAT_DELETE_LOCK=new Object();private final ExecutorService chatDeletionWorker=Executors.newSingleThreadExecutor();private boolean chatDeletionRunning;private long nextChatDeletion;
     private boolean deviceSelfTestRunning,deviceSelfTestRequested,deviceSelfTestFull,selfTestRecoveryPending;
     private volatile boolean deviceSelfTestCancel;private volatile boolean selfTestForegroundYield;
     private final ArrayList<String> renderedSelfTestLines=new ArrayList<>();private LinearLayout renderedSelfTestList;private String liveSelfTestReport="";private LinearLayout selfTestRows;private TextView selfTestSummary;private Button selfTestDefectButton;private int selfTestFilter;private final Button[] selfTestFilters=new Button[5];
     private long nextMeetingSourceSync;
     private static final int PICK_CURATION_REPORT=310;private long diagnosticSyncAt;private boolean diagnosticSyncRunning;private String diagnosticLastReport="";
-    private final ExecutorService imageWorker=Executors.newSingleThreadExecutor();private static final int PICK_CHAT_SCREENSHOT=303;
+    private final ExecutorService imageWorker=Executors.newSingleThreadExecutor(),previewWorker=Executors.newSingleThreadExecutor();private static final int PICK_CHAT_SCREENSHOT=303;
     private Button start,reset,resumeModel,downloadOptions;
     private volatile boolean watchingDownload;
     private volatile int requestedVariant=-1,downloadCommand;
@@ -328,18 +329,34 @@ public final class MainActivity extends Activity {
         android.net.Uri uri=intent.getParcelableExtra(Intent.EXTRA_STREAM);if(uri==null&&intent.getClipData()!=null&&intent.getClipData().getItemCount()>0)uri=intent.getClipData().getItemAt(0).getUri();
         if(uri!=null)attachScreenshot(uri,intent);setIntent(new Intent(this,MainActivity.class));
     }
-    private static Bitmap screenshotBitmap(String encoded){
-        if(encoded==null||encoded.isEmpty()||encoded.length()>3000000)return null;
-        try{byte[] bytes=android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP);return BitmapFactory.decodeByteArray(bytes,0,bytes.length);}catch(Exception e){return null;}
+    static Bitmap decodeScreenshot(String encoded,int maxSide){
+        if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())throw new IllegalStateException("Screenshot decode on main looper");
+        if(encoded==null||encoded.isEmpty()||encoded.length()>3000000||maxSide<1)return null;
+        try{
+            byte[] bytes=android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP);BitmapFactory.Options opt=new BitmapFactory.Options();opt.inJustDecodeBounds=true;
+            BitmapFactory.decodeByteArray(bytes,0,bytes.length,opt);
+            if(opt.outWidth<1||opt.outHeight<1||(long)opt.outWidth*opt.outHeight>16000000L)return null;
+            opt.inJustDecodeBounds=false;opt.inSampleSize=1;while((Math.max(opt.outWidth,opt.outHeight)+opt.inSampleSize-1)/opt.inSampleSize>maxSide)opt.inSampleSize*=2;
+            return BitmapFactory.decodeByteArray(bytes,0,bytes.length,opt);
+        }catch(Exception e){return null;}
     }
     private void showBubbleScreenshot(Bubble b,String encoded){
-        if(b==null||b.screenshot==null)return;Bitmap bitmap=null;try{if(encoded!=null&&!encoded.isEmpty()&&encoded.length()<=3000000){byte[] bytes=android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP);BitmapFactory.Options opts=new BitmapFactory.Options();opts.inSampleSize=3;bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);}}catch(Exception ignored){}
-        if(bitmap!=null){b.screenshot.setImageBitmap(bitmap);b.screenshot.setVisibility(View.VISIBLE);b.screenshot.setContentDescription("Locally attached screenshot; image pixels not sent to model");}
+        if(b==null||b.screenshot==null||encoded==null||encoded.isEmpty())return;
+        long generation=timelineGeneration;previewWorker.execute(()->{if(closed||generation!=timelineGeneration)return;Bitmap bitmap=decodeScreenshot(encoded,700);if(bitmap==null)return;
+            runOnUiThread(()->{if(closed||generation!=timelineGeneration||!b.screenshot.isAttachedToWindow()){bitmap.recycle();return;}
+                b.screenshot.setImageBitmap(bitmap);b.screenshot.setVisibility(View.VISIBLE);b.screenshot.setContentDescription("Locally attached screenshot; image pixels not sent to model");scrollToBottom();
+            });
+        });
     }
+    private String lastPreviewEncoding="";private volatile long previewGeneration,timelineGeneration;
     private void refreshScreenshotStrip(){
         if(screenshotStrip==null||currentChat==null)return;String encoded=currentChat.optString("draftScreenshot","");
         screenshotStrip.setVisibility(imageImporting||!encoded.isEmpty()?View.VISIBLE:View.GONE);
-        screenshotPreview.setImageBitmap(screenshotBitmap(encoded));
+        if(!lastPreviewEncoding.equals(encoded)){
+            lastPreviewEncoding=encoded;long generation=++previewGeneration;screenshotPreview.setImageDrawable(null);
+            if(!encoded.isEmpty())previewWorker.execute(()->{if(closed||generation!=previewGeneration)return;Bitmap bitmap=decodeScreenshot(encoded,180);
+                runOnUiThread(()->{if(closed||generation!=previewGeneration){if(bitmap!=null)bitmap.recycle();return;}screenshotPreview.setImageBitmap(bitmap);});});
+        }
         screenshotStatus.setText(imageImporting?"Loading screenshot…":ocrRunning?"Reading screenshot…":currentChat.optBoolean("screenshotTextInserted")?"Screenshot text added":"Screenshot · local only");
         screenshotRead.setEnabled(!imageImporting&&!ocrRunning&&!encoded.isEmpty());
     }
@@ -363,8 +380,10 @@ public final class MainActivity extends Activity {
     }
     private void extractScreenshotText(){
         if(currentChat==null||imageImporting||ocrRunning)return;final JSONObject target=currentChat;String encoded=target.optString("draftScreenshot","");if(encoded.isEmpty())return;final int epoch=screenshotEpoch;
-        Bitmap bitmap=screenshotBitmap(encoded);if(bitmap==null){Toast.makeText(this,"Screenshot could not be decoded",Toast.LENGTH_SHORT).show();return;}
         ocrRunning=true;refreshScreenshotStrip();
+        imageWorker.execute(()->{
+        Bitmap bitmap=decodeScreenshot(encoded,1920);
+        if(bitmap==null){runOnUiThread(()->{if(closed||epoch!=screenshotEpoch||target!=currentChat)return;ocrRunning=false;refreshScreenshotStrip();Toast.makeText(this,"Screenshot could not be decoded",Toast.LENGTH_SHORT).show();});return;}
         try{
             com.google.mlkit.vision.text.TextRecognizer recognizer=com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS);
             recognizer.process(com.google.mlkit.vision.common.InputImage.fromBitmap(bitmap,0)).addOnCompleteListener(task->{
@@ -377,7 +396,8 @@ public final class MainActivity extends Activity {
                     String draft=input.getText().toString();input.setText(draft.isEmpty()?value:draft+"\n\n"+value);input.setSelection(input.length());put(target,"screenshotTextInserted",true);touchChat();saveRequiredChatAsync(null);refreshScreenshotStrip();
                 }).show();
             });
-        }catch(Exception e){bitmap.recycle();ocrRunning=false;refreshScreenshotStrip();log("OCR setup failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Offline text recognition unavailable",Toast.LENGTH_LONG).show();}
+        }catch(Exception e){bitmap.recycle();runOnUiThread(()->{if(closed||epoch!=screenshotEpoch||target!=currentChat)return;ocrRunning=false;refreshScreenshotStrip();log("OCR setup failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Offline text recognition unavailable",Toast.LENGTH_LONG).show();});}
+        });
     }
     private static void appendRolling(File dir,String name,String previous,long limit,byte[] bytes,int count){
         synchronized(logLock){try{
@@ -476,8 +496,17 @@ public final class MainActivity extends Activity {
     }
     private long nextDefectUpload;private boolean defectUploadRunning;
     private void maybeSubmitDefects(){
-        if(defectUploadRunning||SystemClock.elapsedRealtime()<nextDefectUpload||!new DefectReporter(this).enabled())return;JSONArray entries=defects().entries();boolean pending=false;for(int i=0;i<entries.length();i++){JSONObject row=entries.optJSONObject(i);if(row!=null&&DefectJournal.pending(row)){pending=true;break;}}if(!pending){nextDefectUpload=SystemClock.elapsedRealtime()+5000;return;}nextDefectUpload=SystemClock.elapsedRealtime()+15*60*1000;defectUploadRunning=true;
-        knowledgeReader.execute(()->{boolean failed=false;try{new DefectReporter(this).submitPending(defects());}catch(Exception e){failed=true;log("Automatic defect reporting deferred · "+e.getClass().getSimpleName());}finally{final boolean retry=failed;runOnUiThread(()->{defectUploadRunning=false;nextDefectUpload=SystemClock.elapsedRealtime()+(retry?120000:30000);refreshSelfTestDefectCounter();});}});
+        if(closed||defectUploadRunning||SystemClock.elapsedRealtime()<nextDefectUpload)return;
+        nextDefectUpload=SystemClock.elapsedRealtime()+15*60*1000;defectUploadRunning=true;
+        // Neither journal locks/parsing nor GitHub network IO may occupy the main or knowledge navigation looper.
+        defectUploader.execute(()->{
+            long delay=5000;
+            try{DefectReporter reporter=new DefectReporter(this);
+                if(!reporter.enabled())delay=30000;
+                else if(defects().summary().pending>0){reporter.submitPending(defects());delay=30000;}
+            }catch(Exception e){delay=120000;log("Automatic defect reporting deferred · "+e.getClass().getSimpleName());}
+            finally{final long wait=delay;runOnUiThread(()->{if(closed)return;defectUploadRunning=false;nextDefectUpload=SystemClock.elapsedRealtime()+wait;refreshSelfTestDefectCounter();});}
+        });
     }
     private void runDeviceSelfTest(){
         final boolean full=(deviceSelfTestRequested&&deviceSelfTestFull)||(!deviceSelfTestRequested&&autoFullDue());
@@ -518,12 +547,24 @@ public final class MainActivity extends Activity {
         if(prefs.getBoolean("selftest_interrupted",false)&&version.equals(prefs.getString("selftest_attempted_version","")))return prefs.getString("selftest_partial","");
         return version.equals(prefs.getString("selftest_version",""))?prefs.getString("selftest_report",""):"";
     }
+    private boolean defectCounterReading,defectCounterDirty;
     private void refreshSelfTestDefectCounter(){
-        if(selfTestDefectButton==null)return;JSONArray rows=defects().entries();int reported=0,pending=0,active=0;
-        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row==null)continue;if(row.optInt("issue")>0)reported++;if(DefectJournal.pending(row))pending++;if("FAIL".equals(row.optString("status")))active++;}
-        DefectReporter reporter=new DefectReporter(this);String mode=reporter.enabled()?"auto":reporter.configured()?"manual":"token required";
-        selfTestDefectButton.setText("Defect history: "+rows.length()+" · Active: "+active+"\nGitHub: "+reported+" · Pending: "+pending+" · "+mode);
-        selfTestDefectButton.setTextColor(active>0?MEETING_DEFERRED:pending>0?MEETING_QUEUED:MEETING_DONE);
+        if(closed||selfTestDefectButton==null)return;
+        if(defectCounterReading){defectCounterDirty=true;return;}
+        defectCounterReading=true;defectCounterDirty=false;
+        defectReader.execute(()->{
+            DefectJournal.Summary counts=defects().summary();DefectReporter reporter=new DefectReporter(this);
+            String mode=reporter.enabled()?"auto":reporter.configured()?"manual":"token required";
+            runOnUiThread(()->{
+                defectCounterReading=false;if(closed)return;
+                if(selfTestDefectButton!=null){
+                    setTextIfChanged(selfTestDefectButton,"Defect history: "+counts.total+" · Active: "+counts.active+"\nGitHub: "+counts.reported+" · Pending: "+counts.pending+" · "+mode);
+                    int color=counts.active>0?MEETING_DEFERRED:counts.pending>0?MEETING_QUEUED:MEETING_DONE;
+                    if(selfTestDefectButton.getCurrentTextColor()!=color)selfTestDefectButton.setTextColor(color);
+                }
+                if(defectCounterDirty)refreshSelfTestDefectCounter();
+            });
+        });
     }
     static void updateResultRows(LinearLayout list,List<String> old,List<String> next,java.util.function.Function<String,View> makeRow){
         int prefix=0;while(prefix<old.size()&&prefix<next.size()&&old.get(prefix).equals(next.get(prefix)))prefix++;
@@ -570,7 +611,15 @@ public final class MainActivity extends Activity {
     }
 
     private void showDefectInbox(){
-        JSONArray rows=defects().entries();LinearLayout form=tutorialBody();ScrollView scroll=new ScrollView(this);scroll.addView(form);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Device defect inbox").setView(scroll).setNegativeButton("Close",null).create();
+        if(closed||!foreground)return;
+        AlertDialog loading=navigationLoading("Device defect inbox");
+        defectReader.execute(()->{JSONArray rows=defects().entries();runOnUiThread(()->{
+            if(closed||!foreground||!loading.isShowing()){if(loading.isShowing())loading.dismiss();return;}
+            loading.dismiss();renderDefectInbox(rows);
+        });});
+    }
+    private void renderDefectInbox(JSONArray rows){
+        LinearLayout form=tutorialBody();ScrollView scroll=new ScrollView(this);scroll.addView(form);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Device defect inbox").setView(scroll).setNegativeButton("Close",null).create();
         form.addView(text("Captured automatically from isolated failing checks. Repeated failures update the same entry. Blocked tests are not defects; a subsequent pass never automatically closes a GitHub issue.",14,MUTED));
         DefectReporter reporter=new DefectReporter(this);tutorialAction(form,"GitHub reporting · "+(reporter.enabled()?"automatic":reporter.configured()?"manual":"draft only"),"Optional scoped credential. Only allowlisted operational events, resource measurements and app-code stack frames are submitted. No raw logs or personal content.",ACCENT,()->{dialog.dismiss();showDefectReportingSettings();});
         if(rows.length()==0)form.addView(text("No captured failures yet.",15,MEETING_DONE));
@@ -582,7 +631,7 @@ public final class MainActivity extends Activity {
         if(row.optInt("issue")>0)tutorialAction(form,"Open GitHub issue","Existing report",ACCENT,()->openFeedbackUrl(row.optString("url")));
         if(DefectJournal.pending(row))tutorialAction(form,"Submit pending report","GitHub reporting uses configured credentials or opens a preview draft.",MEETING_DEFERRED,()->{
             DefectReporter reporter=new DefectReporter(this);if(!reporter.configured()){if(row.optInt("issue")>0){openFeedbackUrl(row.optString("url"));return;}android.net.Uri uri=android.net.Uri.parse("https://github.com/MonsterMunch/orak/issues/new").buildUpon().appendQueryParameter("title",DefectJournal.title(row)).appendQueryParameter("body",DefectJournal.body(row)).build();openFeedbackUrl(uri.toString());return;}
-            if(defectUploadRunning){Toast.makeText(this,"Report already being processed",Toast.LENGTH_SHORT).show();return;}defectUploadRunning=true;dialog.dismiss();knowledgeReader.execute(()->{boolean ok=false;try{reporter.submit(row,defects());ok=true;}catch(Exception e){log("Defect submission deferred · "+e.getClass().getSimpleName());}final boolean sent=ok;runOnUiThread(()->{defectUploadRunning=false;if(closed||!foreground)return;Toast.makeText(this,sent?"GitHub receipt saved":"Submission incomplete · retry later",Toast.LENGTH_LONG).show();showDefectInbox();});});
+            if(defectUploadRunning){Toast.makeText(this,"Report already being processed",Toast.LENGTH_SHORT).show();return;}defectUploadRunning=true;dialog.dismiss();defectUploader.execute(()->{boolean ok=false;try{reporter.submit(row,defects());ok=true;}catch(Exception e){log("Defect submission deferred · "+e.getClass().getSimpleName());}final boolean sent=ok;runOnUiThread(()->{defectUploadRunning=false;if(closed||!foreground)return;Toast.makeText(this,sent?"GitHub receipt saved":"Submission incomplete · retry later",Toast.LENGTH_LONG).show();showDefectInbox();});});
         });dialog.show();
     }
     private void showDefectReportingSettings(){
@@ -1764,6 +1813,7 @@ public final class MainActivity extends Activity {
     private void warnChatSave(Exception e){log("Encrypted chat save failed: "+e.getClass().getSimpleName());chatSavedAt=SystemClock.elapsedRealtime();if(!saveWarning){saveWarning=true;Toast.makeText(this,"Chat could not be saved securely. Keep the app open.",Toast.LENGTH_LONG).show();}}
     private void saveChats(){
         if(currentChat==null||!vaultReady||chatDeletePending(currentChat.optString("id")))return;
+        if(!chatDirty&&!saveWarning&&chatCheckpoints.successful()&&currentChat.optString("draft","").equals(input.getText().toString()))return;
         try{chatSaveEpoch++;chatCheckpoints.await();put(currentChat,"draft",input.getText().toString());vault.save(currentChat,true);chatDirty=false;chatSavedAt=SystemClock.elapsedRealtime();saveWarning=false;}
         catch(Exception e){chatDirty=true;warnChatSave(e);}
     }
@@ -1950,7 +2000,7 @@ public final class MainActivity extends Activity {
     }
     private void openChat(JSONObject c){
         if(listening)cancelDictation();webNext=false;docsNext=false;
-        offerRetry(null);currentChat=c;followOutput=true;userTouching=false;history.clear();messages.removeAllViews();earlierChatRows=null;firstRenderedChatRow=0;hero.setVisibility(View.VISIBLE);chatViewport.setVisibility(View.GONE);scroll.setVisibility(View.GONE);updateJump();input.setText(c.optString("draft",""));refreshScreenshotStrip();
+        offerRetry(null);timelineGeneration++;currentChat=c;followOutput=true;userTouching=false;history.clear();messages.removeAllViews();earlierChatRows=null;firstRenderedChatRow=0;hero.setVisibility(View.VISIBLE);chatViewport.setVisibility(View.GONE);scroll.setVisibility(View.GONE);updateJump();input.setText(c.optString("draft",""));refreshScreenshotStrip();
         JSONArray rows=c.optJSONArray("messages");if(rows==null){rows=new JSONArray();put(c,"messages",rows);}
         try{if(restoreChatHistory(rows,history)){
             String timestamp=now();rows.put(new JSONObject().put("role","assistant").put("model",MODEL_NAMES[variant]).put("content","[Interrupted before response started]").put("time",timestamp).put("meta",MODEL_NAMES[variant]+" · "+timestamp).put("pending",false).put("complete",false));
@@ -3003,5 +3053,5 @@ public final class MainActivity extends Activity {
     private void startGenerationProtection(){if(!foreground)return;try{startForegroundService(new Intent(this,GenerationService.class));log("Generation foreground service requested");}catch(Exception e){log("Foreground generation protection unavailable: "+e.getClass().getSimpleName());}}
     private void stopGenerationProtection(){try{stopService(new Intent(this,GenerationService.class));}catch(Exception ignored){}}
     private void stopEngine(){Process p=engine;if(p!=null)p.destroyForcibly();engine=null;ready=false;}
-    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();chatCheckpoints.close();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;cancelCurationCall();stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();selfTestWorker.shutdown();chatDeletionWorker.shutdown();imageWorker.shutdownNow();knowledgeReader.shutdownNow();navigationReader.shutdownNow();diagnosticWriter.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();chatCheckpoints.close();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;cancelCurationCall();stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();selfTestWorker.shutdown();chatDeletionWorker.shutdown();imageWorker.shutdownNow();previewWorker.shutdownNow();knowledgeReader.shutdownNow();navigationReader.shutdownNow();diagnosticWriter.shutdownNow();defectReader.shutdownNow();defectUploader.shutdownNow();super.onDestroy();}
 }

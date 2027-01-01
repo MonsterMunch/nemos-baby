@@ -16,7 +16,7 @@ ORAK is a fast, private, cumulative, offline-first Android knowledge vault. Reco
 | Distinct executable check IDs | 133 |
 | Smoke-eligible check IDs (also in full) | 110 |
 | Additional full-only check IDs | 23 |
-| Distinct requirement-to-check links (many-to-many) | 177 |
+| Distinct requirement-to-check links (many-to-many) | 179 |
 | Always-blocked placeholder IDs (not counted as tests) | 0 |
 | Full end-to-end device verification demonstrated by this audit | Not established |
 
@@ -36,7 +36,7 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 |---|---|---:|---|---|
 | REQ-001 | Local inference — Answer questions locally, offline; load and run a usable model with source-specific reasoning. | 4 | `DEV-001`, `LLM-001`, `LLM-002`, `LLM-003` | Native payload and limited prompt fixtures; verify airplane mode, streaming and varied model quality. |
 | REQ-002 | Inference bounds and recovery — Respect context/output limits, timeouts and cancellation; visibly recover from stalls. | 3 | `POL-001`, `POL-002`, `LLM-004` | Actual in-flight isolated loopback cancellation, hard deadline, and streamed terminal fault rejection through production transport and policy boundaries; native engine reset/retry and real interrupted reply unverified. |
-| REQ-003 | Interaction responsiveness — Keep composer, scrolling, navigation and foreground requests responsive during curation, indexing and tests. | 8 | `UI-003`, `ISO-005`, `UI-010`, `LLM-004`, `UI-011`, `CHAT-007`, `SEM-006`, `UI-012` | Background periodic immutable encrypted checkpoints and bounded waits at explicit save/deletion, native detached composer layout and dashboard reuse, semantic passage yield, local HTTP cancellation. Required request/completion checkpoints now ordered off-main. Actual foreground tap-to-paint/first-token, explicit save/rename/export latency and competing real workload unverified. |
+| REQ-003 | Interaction responsiveness — Keep composer, scrolling, navigation and foreground requests responsive during curation, indexing and tests. | 9 | `UI-003`, `ISO-005`, `UI-010`, `LLM-004`, `UI-011`, `CHAT-007`, `SEM-006`, `UI-012`, `DEF-012` | Background periodic immutable encrypted checkpoints and bounded waits at explicit save/deletion, native detached composer layout and dashboard reuse, semantic passage yield, local HTTP cancellation. Required request/completion checkpoints now ordered off-main. Actual foreground tap-to-paint/first-token, explicit save/rename/export latency and competing real workload unverified. |
 | REQ-004 | Model downloads and selection — Download and resume safely across lifecycle/network changes; rank compatible models and manage disk space. | 3 | `POL-003`, `POL-004`, `MOD-003` | Range/storage policy and custom catalogue validation; actual background transfer, checksum, switch and resume untested. |
 | REQ-005 | Model catalogue and settings — Expose compatible models, progress, CPU settings, model benchmark and offline readiness. | 3 | `MOD-001`, `MOD-002`, `MOD-003` | Live catalogue/settings coherence and pinned custom input validation; actual switching, benchmark, downloads and airplane-mode readiness untested. |
 | REQ-006 | Chat interaction and rendering — Render streamed answers, Markdown, clickable links, timestamps, elapsed progress and accessible composer; retain scroll/focus. | 4 | `UI-004`, `UI-005`, `UI-006`, `UI-007` | Actual native Markdown/link rendering and live composer accessibility; real send/streaming, focus, scrolling and link launch unverified. |
@@ -53,7 +53,7 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 | REQ-017 | Meeting interaction and export — Browse/search meetings; open, copy without dismissing, export transcript and available notes, show destination and open output. | 4 | `EXP-001`, `EXP-002`, `EXP-003`, `CHAT-010` | Production text/PDF output; picker, copy and actual open/share UI remain unverified. |
 | REQ-018 | Legacy demo cleanup — Keep Project Lantern out of ordinary meetings; remove exact legacy demo records and their evidence without touching real meetings. | 3 | `MTG-007`, `MTG-008`, `MTG-009` | Exact cleanup against mixed isolated meeting/index/queue records and reopen; actual list visibility and confirm UI remain unverified. |
 | REQ-019 | Document ingestion — Import PDF and UTF-8 text from device, preserve passages and deduplicate. | 5 | `TUT-004`, `DOC-001`, `DOC-002`, `DOC-003`, `DOC-006` | Actual Android content-provider import, dedup, invalid UTF-8 and 25-file fixture; system picker and downloaded/scanned PDF still unverified. |
-| REQ-020 | Other document/vision formats — Import EPUB, scanned PDFs/OCR, clipboard screenshots, watched folders, and optional local vision where supported. | 3 | `DOC-004`, `DOC-005`, `DOC-006` | Real EPUB, invalid format and 25-file library fixtures; OCR, screenshot, watched folder, actual picker and vision still unverified. |
+| REQ-020 | Other document/vision formats — Import EPUB, scanned PDFs/OCR, clipboard screenshots, watched folders, and optional local vision where supported. | 4 | `DOC-004`, `DOC-005`, `DOC-006`, `UI-012` | Real EPUB, invalid format and 25-file library fixtures; OCR, screenshot, watched folder, actual picker and vision still unverified. |
 | REQ-021 | Opt-in web knowledge — Retrieve web content only when enabled, preserve attribution, cache for offline use, and separately clear web data. | 4 | `TUT-005`, `WEB-001`, `WEB-002`, `WEB-003` | Synthetic parser, actual isolated cache, full page attribution and clearing; opt-in toggle and real network unverified. |
 | REQ-022 | Encrypted local vault — Encrypt source content, indexes and vector data at rest, authenticate source binding, and reopen without data loss. | 3 | `SEM-002`, `CHAT-001`, `UPD-006` | Vector crypto, chat reopen and conditional signed update sentinel; source ciphertext inspection, wrong-key and graph/gap key lifecycle untested. |
 | REQ-023 | Lexical source retrieval — Use BM25/exact source passages with verifiable source identifiers; do not invent evidence. | 3 | `RAG-001`, `POL-006`, `CUR-001` | Source provenance and annotation validation; broad real query corpus and final answer citation UI untested. |
@@ -132,7 +132,7 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 | DEF-009 | Reviewed manual report retry and optional diagnostics | Smoke + full | REQ-039, REQ-038 |
 | DEF-010 | Automatic outbound payload filters persisted diagnostic fields | Smoke + full | REQ-040 |
 | DEF-011 | Manual approved payload filters optional diagnostic attachment | Smoke + full | REQ-040, REQ-039 |
-| DEF-012 | Concurrent reopened journals preserve failures and receipts | Smoke + full | REQ-037 |
+| DEF-012 | Concurrent reopened journals preserve failures and receipts | Smoke + full | REQ-037, REQ-003 |
 | ENC-001 | Encyclopedia category pagination and exact source detail | Smoke + full | REQ-030 |
 | ENC-002 | Related source exploration keeps explicit source scope | Smoke + full | REQ-030, REQ-029 |
 | GAP-003 | Dismissal survives reopen and source deletion removes gap | Smoke + full | REQ-028 |
@@ -143,7 +143,7 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 | SEM-005 | Semantic vector deletion and index reopen preserve unrelated source | Full only | REQ-024 |
 | UI-010 | Dashboard progress retains completed result prefix and exact Pass/Fail/NoRun totals | Smoke + full | REQ-003, REQ-036 |
 | UI-011 | Native composer rendering during real isolated encrypted indexing | Full only | REQ-003 |
-| UI-012 | Paged native chat restoration from encrypted long history | Smoke + full | REQ-003, REQ-007 |
+| UI-012 | Paged native chat restoration from encrypted long history | Smoke + full | REQ-003, REQ-007, REQ-020 |
 | CHAT-009 | Ordered durable request and completion commits | Smoke + full | REQ-007, REQ-009 |
 | RES-001 | Actual isolated secondary process death after synthetic recording checkpoint | Full only | REQ-011, REQ-013 |
 | UI-001 | Guided real library, meeting and graph navigation | Smoke + full | REQ-030, REQ-042 |

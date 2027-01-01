@@ -19,18 +19,20 @@
     },
     {
       "number": 136,
-      "summary": "Startup read and selection persistence are off main. Chat restore renders eight native cards at a time with full inference history preserved. Dirty chat switches acknowledge immediately, wait asynchronously for ordered durable write success and preserve the current draft on failure. Routine screenshot and dictation edits use the ordered writer. Navigation also checks for draft changes or incoming image work before switching.",
+      "summary": "Dirty navigation and routine drafts use ordered asynchronous commits; startup reads and paged native history are bounded. Diagnostic summary and automatic dispatch no longer acquire journal locks or perform network IO on the UI/knowledge reader. Screenshot previews and OCR decode run on background workers, rejecting stale pages and oversized images.",
       "checks": [
         "CHAT-009",
         "CHAT-007",
         "UI-011",
         "CHAT-010",
-        "UI-012"
+        "UI-012",
+        "DEF-012"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/MainActivity.java",
         "app/src/main/java/ie/dory/pocket/ChatCheckpointWriter.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
+        "app/src/main/java/ie/dory/pocket/DefectJournal.java"
       ]
     },
     {
@@ -129,9 +131,10 @@
     "requirements": {
       "checks": [
         "UI-010",
-        "UI-012"
+        "UI-012",
+        "DEF-012"
       ],
-      "evidence": "42 requirements, 133 distinct checks and 177 links; new encrypted native chat paging check covers responsiveness and persistence. Exact source-to-document mappings enforced."
+      "evidence": "42 requirements, 133 unique checks and 179 links. Existing native paging and journal fixtures now cover screenshot decode and main-looper availability under real contention; exact bidirectional source mapping enforced."
     },
     "defects": {
       "checks": [
@@ -175,18 +178,20 @@
         "CHAT-009",
         "CHAT-010",
         "UI-011",
-        "UI-012"
+        "UI-012",
+        "DEF-012"
       ],
-      "evidence": "Startup reads, routine draft saves and dirty navigation writes run off main. Native timeline renders eight rows at once; CHAT-009 submits a gated real encrypted write from the main looper and checks the looper remains available. Other explicit IO and physical latency remain open."
+      "evidence": "Diagnostic counter and auto dispatch use separate reader/uploader workers. Screenshot previews/OCR decode reject main-thread execution, limit decoded dimensions, and discard obsolete timeline work. Actual isolated lock-contention and bitmap checks, native pages and ordered encrypted writes are acceptance paths."
     },
     "privacy": {
       "checks": [
         "CHAT-007",
         "CHAT-010",
         "DEF-010",
-        "RAG-004"
+        "RAG-004",
+        "DEF-012"
       ],
-      "evidence": "Write faults use UUID-isolated acceptance vault only; IO diagnostics contain no content. Original ciphertext protected and strict verification maintained."
+      "evidence": "Only immutable aggregate journal counts delivered to recurring dashboard. Existing bounded allowlist and reporting opt-in retained. Screenshot decode works on local fixtures only, never exports source or image bytes. Storage faults stay in acceptance vault."
     },
     "usability": {
       "checks": [
@@ -233,7 +238,7 @@
     {
       "number": 136,
       "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Startup, selection, routine drafts and dirty-switch disk writes off main. Long chat paging retains full history. Explicit rename/web removal, lifecycle and install/backup safety barriers still need IO review and genuine device latency evidence."
+      "evidence": "Startup, navigation, routine draft writes, diagnostic journal reads and screenshot previews/OCR decode moved off main. Clean lifecycle commits skip rewriting; explicit rename/retrieved-web removal and dirty lifecycle/backup/update safety barriers remain to review plus genuine physical latency acceptance."
     },
     {
       "number": 137,
