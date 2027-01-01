@@ -1123,8 +1123,8 @@ final class PhoneSelfTest {
             needs(reset,"fixture reset failed");String id=UUID.randomUUID().toString(),secondId=UUID.randomUUID().toString();ChatCheckpointWriter writer=new ChatCheckpointWriter();
             java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),gate=new java.util.concurrent.CountDownLatch(1);java.util.concurrent.atomic.AtomicBoolean durable=new java.util.concurrent.atomic.AtomicBoolean();
             try{JSONObject request=chatFixture(id);String first=request.toString();
-                java.util.concurrent.Future<Exception> started=writer.submitRequired(cv,first,()->{entered.countDown();try{return gate.await(5,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();return false;}},e->{});
-                require(entered.await(5,java.util.concurrent.TimeUnit.SECONDS),"request commit not queued");
+                java.util.concurrent.Future<Exception> started=onMain(()->writer.submitRequired(cv,first,()->{entered.countDown();try{return gate.await(5,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();return false;}},e->{}));
+                require(entered.await(5,java.util.concurrent.TimeUnit.SECONDS)&&onMain(()->!started.isDone()),"request commit not queued or main looper blocked by the pending encrypted write");
                 request.getJSONArray("messages").getJSONObject(3).put("complete",true).put("content","Synthetic completed reply");
                 java.util.concurrent.Future<Exception> completed=writer.submitRequired(cv,request.toString(),()->true,e->{try{durable.set(e==null&&cv.read(id).getJSONArray("messages").getJSONObject(3).optBoolean("complete"));}catch(Exception ignored){}});
                 require(!completed.isDone()&&!writer.successful(),"completion overtook pending request or uncommitted state credited as durable");gate.countDown();

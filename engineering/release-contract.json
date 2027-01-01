@@ -4,7 +4,7 @@
   "issues": [
     {
       "number": 148,
-      "summary": "Maintenance builds no longer automatically publish APKs. CI reconciles every open GitHub issue against the batch backlog, rejects release eligibility when implementation remains open, and seals quantitative traceability and publication status.",
+      "summary": "The release contract and independent publisher enforce actual GitHub backlog, issue-linked changed source, traceability, fault receipt catalogue, signed artifact identity and explicit publication hold. Empty backlog is valid only when genuinely empty on GitHub. CI evidence confirmed publication, stale-inventory rejection and maintenance hold.",
       "checks": [
         "UI-010",
         "LLM-004",
@@ -19,7 +19,7 @@
     },
     {
       "number": 136,
-      "summary": "Startup vault read and selection persistence run off main. Unchanged chat switches avoid redundant writes; dirty save failure blocks navigation. Saved conversations construct only the newest eight native cards initially, prepend older pages with an anchored scroll position, and preserve full completed inference history.",
+      "summary": "Startup read and selection persistence are off main. Chat restore renders eight native cards at a time with full inference history preserved. Dirty chat switches acknowledge immediately, wait asynchronously for ordered durable write success and preserve the current draft on failure. Routine screenshot and dictation edits use the ordered writer.",
       "checks": [
         "CHAT-009",
         "CHAT-007",
@@ -165,7 +165,7 @@
         "UI-011",
         "UI-012"
       ],
-      "evidence": "Startup read runs on a background worker; long conversation opening constructs eight native cards instead of the complete history. UI-012 measures two detached pages from a reopened encrypted 120-row fixture; physical interaction latency and dirty save barrier remain open."
+      "evidence": "Startup reads, routine draft saves and dirty navigation writes run off main. Native timeline renders eight rows at once; CHAT-009 submits a gated real encrypted write from the main looper and checks the looper remains available. Other explicit IO and physical latency remain open."
     },
     "privacy": {
       "checks": [
@@ -182,7 +182,7 @@
         "ISO-004",
         "UI-012"
       ],
-      "evidence": "Current-version dashboard displays queued engine recovery. Load earlier messages preserves access to all history and anchors the previously visible card rather than jumping to the bottom."
+      "evidence": "Navigation shows immediate saving acknowledgement and proceeds only after a current durable receipt. Failed/superseded writes preserve the draft; timeline prepends history with anchor. Actual tap timing still requires phone evidence."
     },
     "release": {
       "checks": [
@@ -190,7 +190,7 @@
         "UPD-004",
         "DEV-001"
       ],
-      "evidence": "Compile and seal maintenance artifacts on main; separate publisher is gated by explicit eligibility and no unresolved implementation dispositions. Current batch withheld."
+      "evidence": "v101 signed release published with sealed evidence; stale backlog rejected by publisher 53196528843; maintenance publisher 53198030917 passed verification and skipped publishing. Zero open issues is valid only with explicit empty inventory and live reconciliation. #148 closure scoped to enforcement; no physical-device verification claimed."
     },
     "device_acceptance": {
       "checks": [
@@ -221,7 +221,7 @@
     {
       "number": 136,
       "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Startup read and selection commit off main; long chat restores eight native cards at a time independently of full inference history. Dirty save and other foreground IO still need implementation review and device latency evidence."
+      "evidence": "Startup, selection, routine drafts and dirty-switch disk writes off main. Long chat paging retains full history. Explicit rename/web removal, lifecycle and install/backup safety barriers still need IO review and genuine device latency evidence."
     },
     {
       "number": 137,
@@ -277,11 +277,6 @@
       "number": 147,
       "state": "DEVICE_PENDING",
       "evidence": "Missing-key and unreadable ciphertext isolation and strict backup rejection implemented; actual device fixtures pending."
-    },
-    {
-      "number": 148,
-      "state": "DEVICE_PENDING",
-      "evidence": "Fresh contract, traceability, signed evidence and publication eligibility are enforced; verify staging workflow and runtime receipts."
     },
     {
       "number": 149,

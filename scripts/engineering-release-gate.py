@@ -39,9 +39,10 @@ def contract(check_git=True, check_issues=False):
     data=json.loads(CONTRACT.read_text());ids,counts=catalogue()
     must(data.get('schema')==1,'unknown contract schema')
     must(type(data.get('release_ready')) is bool,'explicit publication decision required')
-    backlog=data.get('backlog',[])
+    backlog=data.get('backlog')
+    must(isinstance(backlog,list),'explicit backlog inventory required')
     backlog_ids=[row.get('number') for row in backlog]
-    must(backlog and all(type(n)==int and n>0 for n in backlog_ids) and len(backlog_ids)==len(set(backlog_ids)),'invalid backlog inventory')
+    must(all(type(n)==int and n>0 for n in backlog_ids) and len(backlog_ids)==len(set(backlog_ids)),'invalid backlog inventory')
     for row in backlog:
         must(row.get('state') in ('IMPLEMENTATION_OPEN','DEVICE_PENDING') and isinstance(row.get('evidence'),str) and len(row['evidence'].strip())>=30,'missing backlog disposition evidence')
     if data['release_ready']:
