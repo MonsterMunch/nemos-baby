@@ -1467,15 +1467,19 @@ public final class MainActivity extends Activity {
     private void renderMarkdown(TextView view,String raw){if(markdown==null)markdown=new MarkdownRenderer(this);markdown.render(view,raw);}
     private Bubble renderBubble(boolean user,String value,String timestamp){
         hero.setVisibility(View.GONE);chatViewport.setVisibility(View.VISIBLE);scroll.setVisibility(View.VISIBLE);
+        Bubble result=renderBubbleInto(messages,-1,user,value,timestamp);scrollToBottom();return result;
+    }
+    /** Shared real Android card rendering, also usable in detached isolated acceptance views. */
+    private Bubble renderBubbleInto(LinearLayout target,int position,boolean user,String value,String timestamp){
         LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(14),dp(10),dp(14),dp(10));
         if(user)card.setBackground(shape(0xff213746,20,0));else card.setBackground(shape(0xff101a2b,20,0xff1a2b43));
         TextView meta=text((user?"You":MODEL_NAMES[variant])+" · "+timestamp,11,MUTED);card.addView(meta);
         TextView thought=text("",13,MUTED);thought.setVisibility(View.GONE);thought.setTextIsSelectable(true);thought.setPadding(0,dp(6),0,dp(5));card.addView(thought);
         TextView body=text("",16,TEXT);body.setLineSpacing(dp(2),1);body.setTextIsSelectable(true);if(user)body.setText(value);else renderMarkdown(body,value);body.setPadding(0,dp(5),0,0);card.addView(body);
         LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(user?-2:-1,-2);cp.gravity=user?Gravity.END:Gravity.START;cp.bottomMargin=dp(12);
-        if(user)cp.leftMargin=dp(40);else cp.rightMargin=dp(22);messages.addView(card,cp);
+        if(user)cp.leftMargin=dp(40);else cp.rightMargin=dp(22);target.addView(card,position,cp);
         Bubble bubble=new Bubble(body,meta,thought,timestamp);if(user){bubble.screenshot=new ImageView(this);bubble.screenshot.setAdjustViewBounds(true);bubble.screenshot.setMaxHeight(dp(190));bubble.screenshot.setVisibility(View.GONE);card.addView(bubble.screenshot,new LinearLayout.LayoutParams(-1,-2));}if(!user){bubble.sources=text("",12,ACCENT);bubble.sources.setTag(bubble);bubble.sources.setPadding(0,dp(8),0,dp(5));bubble.sources.setVisibility(View.GONE);card.addView(bubble.sources);LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.START);Button copy=button("Copy",PANEL,MUTED);actions.addView(copy,new LinearLayout.LayoutParams(-2,dp(36)));copy.setOnClickListener(v->{String answer=bubble.record==null?"":bubble.record.optString("content","");if(!answer.isEmpty()&&!bubble.record.optBoolean("pending"))((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo reply",answer));});Button read=button("Read / stop",PANEL,MUTED);actions.addView(read,new LinearLayout.LayoutParams(-2,dp(36)));read.setOnClickListener(v->{if(tts!=null&&tts.isSpeaking()||ttsStarting){stopSpeech();return;}if(bubble.record!=null&&!bubble.record.optBoolean("pending"))speakReply(bubble.record.optString("content",""));});Button retry=button("Retry",PANEL,ACCENT);retry.setVisibility(View.GONE);bubble.retry=retry;actions.addView(retry,new LinearLayout.LayoutParams(-2,dp(36)));retry.setOnClickListener(v->retryLatest(bubble));card.addView(actions);}
-        scrollToBottom();return bubble;
+        return bubble;
     }
     private void displaySavedSources(Bubble bubble){
         JSONArray docs=bubble.record.optJSONArray("docSources");
@@ -1866,15 +1870,97 @@ public final class MainActivity extends Activity {
     private boolean newChat(){
         if(!saveBeforeChatSwitch())return false;JSONObject c=new JSONObject();put(c,"id",UUID.randomUUID().toString());put(c,"title","New chat");put(c,"messages",new JSONArray());put(c,"updated",System.currentTimeMillis());chats.put(c);openChat(c);return true;
     }
+    private static final int CHAT_PAGE_ROWS=8;
+    private int firstRenderedChatRow;
+    private Button earlierChatRows;
+    static int previousChatPageStart(int end){return Math.max(0,end-CHAT_PAGE_ROWS);}
+    /** Rebuild the complete inference history independently of the visible window. */
+    static boolean restoreChatHistory(JSONArray rows,List<JSONObject> restoredHistory)throws JSONException{
+        restoredHistory.clear();String previous=null;
+        for(int i=0;i<rows.length();i++){
+            JSONObject r=rows.optJSONObject(i);if(r==null)continue;
+            boolean user="user".equals(r.optString("role"));String content=r.optString("content","");
+            if(r.optBoolean("pending")){
+                content=(content.equals("Processing prompt…")||content.isEmpty()?"":content+"\n\n")+"[Interrupted when app closed]";
+                r.put("content",content).put("pending",false).put("complete",false);
+            }
+            if(user)previous=content;
+            else{if(previous!=null&&r.optBoolean("complete")){restoredHistory.add(new JSONObject().put("role","user").put("content",previous));restoredHistory.add(new JSONObject().put("role","assistant").put("content",content));}previous=null;}
+        }
+        return previous!=null;
+    }
+    private Bubble renderSavedPage(LinearLayout target,JSONArray rows,int start,int end,int position){
+        Bubble latest=null;
+        for(int i=start;i<end;i++){
+            JSONObject r=rows.optJSONObject(i);if(r==null)continue;
+            boolean user="user".equals(r.optString("role"));Bubble b=renderBubbleInto(target,position,user,r.optString("content",""),r.optString("time",now()));
+            if(position>=0)position++;
+            b.record=r;if(user)showBubbleScreenshot(b,r.optString("screenshot",""));else displaySavedSources(b);
+            b.meta.setText(r.optString("meta",b.meta.getText().toString()));String reasoning=r.optString("reasoning","");
+            if(!reasoning.isEmpty()){b.thought.setVisibility(View.VISIBLE);renderMarkdown(b.thought,"**Model reasoning**\n\n"+reasoning);}
+            latest=user?null:b;
+        }
+        return latest;
+    }
+    private void showEarlierChatButton(){
+        if(firstRenderedChatRow<=0)return;
+        earlierChatRows=button("Load earlier messages ("+firstRenderedChatRow+")",PANEL,ACCENT);
+        earlierChatRows.setContentDescription("Load earlier messages in this conversation");
+        earlierChatRows.setOnClickListener(v->loadEarlierChatPage());messages.addView(earlierChatRows,0,new LinearLayout.LayoutParams(-1,dp(44)));
+    }
+    private void loadEarlierChatPage(){
+        if(earlierChatRows==null||firstRenderedChatRow<=0||currentChat==null)return;
+        final JSONObject selected=currentChat;final Button button=earlierChatRows;final JSONArray rows=selected.optJSONArray("messages");
+        if(rows==null)return;button.setEnabled(false);followOutput=false;updateJump();
+        final View anchor=messages.getChildCount()>1?messages.getChildAt(1):null;final int offset=anchor==null?0:anchor.getTop()-scroll.getScrollY();
+        int end=firstRenderedChatRow,start=previousChatPageStart(end);
+        renderSavedPage(messages,rows,start,end,1);firstRenderedChatRow=start;
+        if(start==0){messages.removeView(button);earlierChatRows=null;}else button.setText("Load earlier messages ("+start+")");
+        messages.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener(){
+            public void onGlobalLayout(){
+                if(messages.getViewTreeObserver().isAlive())messages.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                if(closed||currentChat!=selected)return;
+                if(anchor!=null&&anchor.getParent()==messages){programmaticScroll=true;try{scroll.scrollTo(0,Math.max(0,anchor.getTop()-offset));}finally{programmaticScroll=false;}}
+                if(earlierChatRows==button)button.setEnabled(true);updateJump();
+            }
+        });
+    }
     private void openChat(JSONObject c){
         if(listening)cancelDictation();webNext=false;docsNext=false;
-        offerRetry(null);currentChat=c;followOutput=true;userTouching=false;history.clear();messages.removeAllViews();hero.setVisibility(View.VISIBLE);chatViewport.setVisibility(View.GONE);scroll.setVisibility(View.GONE);updateJump();input.setText(c.optString("draft",""));refreshScreenshotStrip();
-        JSONArray rows=c.optJSONArray("messages");String previous=null;Bubble lastAssistant=null;if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject r=rows.optJSONObject(i);if(r==null)continue;boolean user=r.optString("role").equals("user");String content=r.optString("content","");
-            if(r.optBoolean("pending")){content=(content.equals("Processing prompt…")||content.isEmpty()?"":content+"\n\n")+"[Interrupted when app closed]";put(r,"content",content);put(r,"pending",false);put(r,"complete",false);log("Recovered unfinished response");}
-            Bubble b=renderBubble(user,content,r.optString("time",now()));b.record=r;if(user)showBubbleScreenshot(b,r.optString("screenshot",""));else displaySavedSources(b);b.meta.setText(r.optString("meta",b.meta.getText().toString()));String reasoning=r.optString("reasoning","");if(!reasoning.isEmpty()){b.thought.setVisibility(View.VISIBLE);renderMarkdown(b.thought,"**Model reasoning**\n\n"+reasoning);}
-            if(user){previous=content;lastAssistant=null;}else{lastAssistant=b;if(previous!=null&&r.optBoolean("complete"))try{history.add(message("user",previous));history.add(message("assistant",content));}catch(JSONException ignored){}previous=null;}
-        }if(previous!=null){lastAssistant=bubble(false,"[Interrupted before response started]");put(lastAssistant.record,"pending",false);put(lastAssistant.record,"complete",false);log("Recovered saved question without response");}
+        offerRetry(null);currentChat=c;followOutput=true;userTouching=false;history.clear();messages.removeAllViews();earlierChatRows=null;firstRenderedChatRow=0;hero.setVisibility(View.VISIBLE);chatViewport.setVisibility(View.GONE);scroll.setVisibility(View.GONE);updateJump();input.setText(c.optString("draft",""));refreshScreenshotStrip();
+        JSONArray rows=c.optJSONArray("messages");if(rows==null){rows=new JSONArray();put(c,"messages",rows);}
+        try{if(restoreChatHistory(rows,history)){
+            String timestamp=now();rows.put(new JSONObject().put("role","assistant").put("model",MODEL_NAMES[variant]).put("content","[Interrupted before response started]").put("time",timestamp).put("meta",MODEL_NAMES[variant]+" · "+timestamp).put("pending",false).put("complete",false));
+            touchChat();log("Recovered saved question without response");
+        }}catch(JSONException e){log("Conversation history restore failed · "+e.getClass().getSimpleName());}
+        firstRenderedChatRow=previousChatPageStart(rows.length());Bubble lastAssistant=renderSavedPage(messages,rows,firstRenderedChatRow,rows.length(),-1);
+        if(rows.length()>0){hero.setVisibility(View.GONE);chatViewport.setVisibility(View.VISIBLE);scroll.setVisibility(View.VISIBLE);showEarlierChatButton();scrollToBottom();}
         offerRetry(lastAssistant);saveRequiredChatAsync(null);controls();
+    }
+    /** Renders two real pages into a detached native hierarchy without navigating or editing live chat. */
+    boolean qaPagedChatTimeline(JSONArray rows)throws Exception{
+        int size=rows.length(),start=previousChatPageStart(size),earlier=previousChatPageStart(start);
+        List<JSONObject> restored=new ArrayList<>();boolean orphan=restoreChatHistory(rows,restored);
+        if(orphan||restored.size()!=size-4||rows.optJSONObject(3).optBoolean("pending")||rows.optJSONObject(size-1).optBoolean("pending"))return false;
+        int historyIndex=0;
+        for(int i=0;i<size;i+=2){
+            if(i==2||i==size-2)continue;
+            for(int j=i;j<=i+1;j++){JSONObject actual=restored.get(historyIndex++),expected=rows.getJSONObject(j);
+                if(!actual.getString("content").equals(expected.getString("content"))||!actual.getString("role").equals(expected.getString("role")))return false;}
+        }
+        if(historyIndex!=restored.size()||!rows.getJSONObject(3).getString("content").contains("[Interrupted when app closed]"))return false;
+        LinearLayout isolated=new LinearLayout(this);isolated.setOrientation(1);
+        Bubble latest=renderSavedPage(isolated,rows,start,size,-1);
+        if(latest==null||latest.record!=rows.optJSONObject(size-1)||latest.record.optBoolean("complete")||isolated.getChildCount()!=size-start||!latest.body.getText().toString().contains("[Interrupted when app closed]"))return false;
+        View firstVisible=isolated.getChildAt(0);
+        renderSavedPage(isolated,rows,earlier,start,0);
+        if(isolated.getChildCount()!=size-earlier||isolated.getChildAt(start-earlier)!=firstVisible)return false;
+        for(int i=0;i<isolated.getChildCount();i++){
+            LinearLayout card=(LinearLayout)isolated.getChildAt(i);TextView body=(TextView)card.getChildAt(2);
+            if(!body.getText().toString().contains("QA turn "+(earlier+i)+" "))return false;
+        }
+        isolated.measure(View.MeasureSpec.makeMeasureSpec(dp(340),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+        isolated.layout(0,0,dp(340),isolated.getMeasuredHeight());return isolated.getMeasuredHeight()>0;
     }
     private void closeDrawer(){if(drawer!=null){shell.removeView(drawer);drawer=null;}}
     private void showDrawer(){

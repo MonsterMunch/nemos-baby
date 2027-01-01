@@ -19,12 +19,13 @@
     },
     {
       "number": 136,
-      "summary": "Startup vault decryption and chat selection persistence run off the UI thread. Loading screen protects input and queues shared intents until restore; unchanged durable chat switches avoid redundant encryption and failed dirty saves block navigation.",
+      "summary": "Startup vault read and selection persistence run off main. Unchanged chat switches avoid redundant writes; dirty save failure blocks navigation. Saved conversations construct only the newest eight native cards initially, prepend older pages with an anchored scroll position, and preserve full completed inference history.",
       "checks": [
         "CHAT-009",
         "CHAT-007",
         "UI-011",
-        "CHAT-010"
+        "CHAT-010",
+        "UI-012"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/MainActivity.java",
@@ -100,14 +101,26 @@
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
         "app/src/main/java/ie/dory/pocket/ChatVault.java"
       ]
+    },
+    {
+      "number": 137,
+      "summary": "Add an isolated encrypted 120-message long-history fixture, construct the production native message cards in two bounded pages, and verify exact older inference context and interrupted partial reply handling.",
+      "checks": [
+        "UI-012"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
+        "app/src/main/java/ie/dory/pocket/MainActivity.java"
+      ]
     }
   ],
   "review": {
     "requirements": {
       "checks": [
-        "UI-010"
+        "UI-010",
+        "UI-012"
       ],
-      "evidence": "Preserve all original requirement IDs and seal exact requirement, check, profile and link counts in every engineering build receipt."
+      "evidence": "42 requirements, 133 distinct checks and 177 links; new encrypted native chat paging check covers responsiveness and persistence. Exact source-to-document mappings enforced."
     },
     "defects": {
       "checks": [
@@ -149,9 +162,10 @@
       "checks": [
         "CHAT-009",
         "CHAT-010",
-        "UI-011"
+        "UI-011",
+        "UI-012"
       ],
-      "evidence": "Startup actual encrypted vault read is forbidden on main and dispatched to navigation worker; loading visibly guards shared input until restore. Selection persistence async; long-chat rendering latency remains open."
+      "evidence": "Startup read runs on a background worker; long conversation opening constructs eight native cards instead of the complete history. UI-012 measures two detached pages from a reopened encrypted 120-row fixture; physical interaction latency and dirty save barrier remain open."
     },
     "privacy": {
       "checks": [
@@ -165,9 +179,10 @@
     "usability": {
       "checks": [
         "UI-010",
-        "ISO-004"
+        "ISO-004",
+        "UI-012"
       ],
-      "evidence": "Dashboard displays last report plus queued engine recovery status instead of silently leaving incomplete model tests unrun for a version."
+      "evidence": "Current-version dashboard displays queued engine recovery. Load earlier messages preserves access to all history and anchors the previously visible card rather than jumping to the bottom."
     },
     "release": {
       "checks": [
@@ -206,12 +221,12 @@
     {
       "number": 136,
       "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Startup encrypted read and selection commit now run off main; dirty saves and long-chat rendering still require measured phone latency and further work."
+      "evidence": "Startup read and selection commit off main; long chat restores eight native cards at a time independently of full inference history. Dirty save and other foreground IO still need implementation review and device latency evidence."
     },
     {
       "number": 137,
       "state": "IMPLEMENTATION_OPEN",
-      "evidence": "More real interaction and native inference acceptance depth needed beyond mapped test IDs."
+      "evidence": "Actual encrypted long-history and production native rendering fixture added; remaining full regression depth and actual model/device evidence still outstanding."
     },
     {
       "number": 138,

@@ -149,6 +149,7 @@ final class PhoneSelfTest {
         names.put("UI-009","Actual Android meeting swipe dispatch");
         names.put("UI-010","Dashboard progress retains completed result prefix");
         names.put("UI-011","Native composer rendering during real isolated encrypted indexing");
+        names.put("UI-012","Paged native chat restoration from encrypted long history");
         names.put("UPD-001","Real signed in-place upgrade receipt");
         names.put("UPD-002","Published APK selection rejects wrong package, stale or mislabeled download URL");
         names.put("UPD-003","Installed signed APK metadata matches running package");
@@ -167,11 +168,11 @@ final class PhoneSelfTest {
         Map<String,String[]> requirements=new LinkedHashMap<>();
         requirements.put("REQ-001","DEV-001 LLM-001 LLM-002 LLM-003".split(" "));
         requirements.put("REQ-002","POL-001 POL-002 LLM-004".split(" "));
-        requirements.put("REQ-003","UI-003 ISO-005 UI-010 LLM-004 UI-011 CHAT-007 SEM-006".split(" "));
+        requirements.put("REQ-003","UI-003 ISO-005 UI-010 LLM-004 UI-011 CHAT-007 SEM-006 UI-012".split(" "));
         requirements.put("REQ-004","POL-003 POL-004 MOD-003".split(" "));
         requirements.put("REQ-005","MOD-001 MOD-002 MOD-003".split(" "));
         requirements.put("REQ-006","UI-004 UI-005 UI-006 UI-007".split(" "));
-        requirements.put("REQ-007","CHAT-001 CHAT-003 CHAT-005 CHAT-007 CHAT-008 CHAT-009 CHAT-010".split(" "));
+        requirements.put("REQ-007","CHAT-001 CHAT-003 CHAT-005 CHAT-007 CHAT-008 CHAT-009 CHAT-010 UI-012".split(" "));
         requirements.put("REQ-008","CHAT-002 CHAT-004 CHAT-006 CHAT-008".split(" "));
         requirements.put("REQ-009","CUR-001 CUR-002 CUR-003 CHAT-009".split(" "));
         requirements.put("REQ-010","DEV-002 UI-007 ASR-006 ASR-001".split(" "));
@@ -1057,6 +1058,25 @@ final class PhoneSelfTest {
         }finally{vault.delete(a);vault.delete(b);}
     }
     private void extraVaultChecks(ChatVault cv,LocalDocuments vault,boolean reset){
+        check("UI-012","Paged native chat restoration from encrypted long history",()->{
+            needs(reset,"fixture reset failed");MainActivity activity=qaActivity();String id=UUID.randomUUID().toString();
+            try{
+                JSONArray turns=new JSONArray();
+                for(int i=0;i<120;i++){
+                    boolean user=i%2==0,pending=i==3||i==119;
+                    JSONObject row=new JSONObject().put("role",user?"user":"assistant").put("content","QA turn "+i+" synthetic context. A long conversation must retain older context while showing the latest messages.");
+                    if(!user)row.put("pending",pending).put("complete",!pending);
+                    turns.put(row);
+                }
+                cv.save(chatFixture(id).put("messages",turns),false);
+                JSONArray persisted=ChatVault.isolatedAcceptance(context,false).read(id).getJSONArray("messages");
+                long elapsed=onMain(()->{long start=android.os.SystemClock.elapsedRealtime();require(activity.qaPagedChatTimeline(persisted),"paged native history or interrupted reply restoration failed");return android.os.SystemClock.elapsedRealtime()-start;});
+                require(elapsed<=1500,"detached native history page rendering exceeded 1500ms");
+                JSONArray original=cv.read(id).getJSONArray("messages");
+                require(original.length()==120&&original.getJSONObject(3).optBoolean("pending")&&original.getJSONObject(119).optBoolean("pending"),"fixture render unexpectedly changed durable data");
+                measured("120 encrypted rows; 8 initial + 8 previous native cards; 116 inference history rows; "+elapsed+"ms detached rendering");
+            }finally{cv.delete(id);}
+        });
         check("CHAT-005","Interrupted encrypted reply and draft remain distinct after reopen",()->{
             needs(reset,"fixture reset failed");String id=UUID.randomUUID().toString();
             try{JSONObject record=chatFixture(id).put("draft","Unsent synthetic draft");cv.save(record,true);
