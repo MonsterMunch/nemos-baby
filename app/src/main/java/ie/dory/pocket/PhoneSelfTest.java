@@ -83,7 +83,7 @@ final class PhoneSelfTest {
         names.put("LLM-001","Local inference exact arithmetic");
         names.put("LLM-002","Long fictional meeting fact extraction");
         names.put("LLM-003","Real local model resolves superseded price from original evidence");
-        names.put("LLM-004","Cancel an in-flight local inference transport and release worker");
+        names.put("LLM-004","Real inference transport cancellation, deadline and terminal fault rejection");
         names.put("MIG-001","Logical migration preserves documents and decisions");
         names.put("MIG-002","Signed peer synthetic archive transfer and restore");
         names.put("MOD-001","Live catalogue entries and selected picker are coherent");
@@ -214,7 +214,7 @@ final class PhoneSelfTest {
     static {
         Map<String,Integer> faults=new LinkedHashMap<>();
         faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("BAK-003",5);faults.put("UPD-004",2);
-        faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",5);faults.put("ISO-004",4);
+        faults.put("LLM-004",6);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",5);faults.put("ISO-004",4);
         FAULT_COUNTS=Collections.unmodifiableMap(faults);
     }
     private static boolean validFaultMetric(String metric,int expected){return metric.startsWith("FAULTS "+expected+"/"+expected+": ");}
@@ -847,7 +847,7 @@ final class PhoneSelfTest {
         });else blocked("TTS-003","Actual offline engine synthesis","full regression only");
     }
     private void transportCancellationCheck(){
-        check("LLM-004","Cancel an in-flight local inference transport and release worker",()->{
+        check("LLM-004","Real inference transport cancellation, deadline and terminal fault rejection",()->{
             java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newFixedThreadPool(2);
             okhttp3.OkHttpClient client=CurationTransport.client(10000,15000);
             try(java.net.ServerSocket server=new java.net.ServerSocket(0,1,java.net.InetAddress.getByName("127.0.0.1"))){
@@ -857,11 +857,70 @@ final class PhoneSelfTest {
                 okhttp3.Call call=client.newCall(new okhttp3.Request.Builder().url("http://127.0.0.1:"+server.getLocalPort()+"/fixture").build());
                 java.util.concurrent.Future<Boolean> waiting=pool.submit(()->{try(okhttp3.Response response=call.execute()){return false;}catch(IOException expected){return call.isCanceled();}});
                 try{require(received.await(5,java.util.concurrent.TimeUnit.SECONDS),"loopback request not in flight");long start=SystemClock.elapsedRealtime();CurationTransport.cancel(call);
-                    require(waiting.get(2,java.util.concurrent.TimeUnit.SECONDS),"cancelled request did not unblock");measured("cancel-to-worker-return "+(SystemClock.elapsedRealtime()-start)+"ms");
+                    require(waiting.get(2,java.util.concurrent.TimeUnit.SECONDS),"cancelled request did not unblock");require(SystemClock.elapsedRealtime()-start<=2000,"cancel-to-worker-return exceeded budget");
                 }finally{CurationTransport.cancel(call);release.countDown();}
                 peer.get(3,java.util.concurrent.TimeUnit.SECONDS);
             }finally{pool.shutdownNow();client.connectionPool().evictAll();client.dispatcher().executorService().shutdown();}
+            // Real HTTP bodies, positive control first: transport failures must not count as
+            // terminal rejection. Only the shared production terminal validator can detect these.
+            require(terminalFixture(new String[]{"stop"},true),"valid terminal rejected");
+            require(!terminalFixture(new String[]{},false),"EOF without explicit finish accepted");
+            require(!terminalFixture(new String[]{},true),"bare DONE accepted");
+            require(!terminalFixture(new String[]{"content_filter"},true),"abnormal finish accepted");
+            require(!terminalFixture(new String[]{"length"},true),"truncated output credited as complete");
+            require(!terminalFixture(new String[]{"stop","length"},true),"conflicting finishes accepted");
+            long elapsed=transportDeadlineFixture();
+            measured("FAULTS 6/6: EOF, bare DONE, abnormal, length, conflicting, hard deadline "+elapsed+"ms; cancellation and valid control passed");
         });
+    }
+    private boolean terminalFixture(String[] reasons,boolean done)throws Exception{
+        StringBuilder body=new StringBuilder("data: {\"choices\":[{\"delta\":{\"content\":\"synthetic partial\"}}]}\n\n");
+        for(String reason:reasons)body.append("data: ").append(new JSONObject().put("choices",new JSONArray().put(new JSONObject().put("finish_reason",reason)))).append("\n\n");
+        if(done)body.append("data: [DONE]\n\n");
+        byte[] payload=body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newSingleThreadExecutor();
+        okhttp3.OkHttpClient client=CurationTransport.client(3000,5000);
+        try(java.net.ServerSocket server=new java.net.ServerSocket(0,1,java.net.InetAddress.getByName("127.0.0.1"))){
+            server.setSoTimeout(3000);
+            java.util.concurrent.Future<?> peer=pool.submit(()->{try(java.net.Socket socket=server.accept()){
+                socket.setSoTimeout(3000);BufferedReader request=new BufferedReader(new InputStreamReader(socket.getInputStream(),java.nio.charset.StandardCharsets.US_ASCII));
+                String line;while((line=request.readLine())!=null&&!line.isEmpty()){}
+                OutputStream out=socket.getOutputStream();out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: "+payload.length+"\r\nConnection: close\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));out.write(payload);out.flush();
+            }return null;});
+            CurationTransport.Terminal terminal=new CurationTransport.Terminal();boolean accepted=true;int content=0;
+            try(okhttp3.Response response=client.newCall(new okhttp3.Request.Builder().url("http://127.0.0.1:"+server.getLocalPort()+"/sse").build()).execute()){
+                require(response.code()==200&&response.body()!=null,"fixture transport failed");
+                try(BufferedReader reader=new BufferedReader(response.body().charStream())){String line;
+                    while((line=reader.readLine())!=null){
+                        if(!line.startsWith("data:"))continue;String data=line.substring(5).trim();if("[DONE]".equals(data))break;
+                        JSONObject choice=new JSONObject(data).getJSONArray("choices").getJSONObject(0);
+                        if(choice.optJSONObject("delta")!=null)content++;
+                        try{terminal.observe(choice);}catch(IOException rejected){accepted=false;}
+                    }
+                }
+                try{terminal.requireComplete();}catch(IOException rejected){accepted=false;}
+            }
+            peer.get(3,java.util.concurrent.TimeUnit.SECONDS);require(content==1,"fixture did not deliver partial content");return accepted;
+        }finally{pool.shutdownNow();client.connectionPool().evictAll();client.dispatcher().executorService().shutdown();}
+    }
+    private long transportDeadlineFixture()throws Exception{
+        java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newSingleThreadExecutor();
+        okhttp3.OkHttpClient client=CurationTransport.client(10000,1000);
+        java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1),headers=new java.util.concurrent.CountDownLatch(1);
+        try(java.net.ServerSocket server=new java.net.ServerSocket(0,1,java.net.InetAddress.getByName("127.0.0.1"))){
+            server.setSoTimeout(3000);
+            java.util.concurrent.Future<?> peer=pool.submit(()->{try(java.net.Socket socket=server.accept()){
+                socket.setSoTimeout(3000);BufferedReader request=new BufferedReader(new InputStreamReader(socket.getInputStream(),java.nio.charset.StandardCharsets.US_ASCII));
+                String line;while((line=request.readLine())!=null&&!line.isEmpty()){}
+                OutputStream out=socket.getOutputStream();out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 4096\r\n\r\n: heartbeat\n\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));out.flush();headers.countDown();release.await(5,java.util.concurrent.TimeUnit.SECONDS);
+            }return null;});
+            long start=SystemClock.elapsedRealtime();boolean expired=false;
+            try(okhttp3.Response response=client.newCall(new okhttp3.Request.Builder().url("http://127.0.0.1:"+server.getLocalPort()+"/deadline").build()).execute()){
+                require(response.code()==200&&response.body()!=null,"deadline fixture HTTP failed");response.body().string();
+            }catch(java.io.InterruptedIOException expected){expired=true;}finally{release.countDown();}
+            long elapsed=SystemClock.elapsedRealtime()-start;peer.get(3,java.util.concurrent.TimeUnit.SECONDS);
+            require(headers.getCount()==0&&expired&&elapsed>=750&&elapsed<=3000,"hard deadline did not interrupt stalled body within budget");return elapsed;
+        }finally{release.countDown();pool.shutdownNow();client.connectionPool().evictAll();client.dispatcher().executorService().shutdown();}
     }
     private void responsivenessCheck(LocalDocuments vault,boolean reset){
         if(full)check("UI-011","Native composer rendering during real isolated encrypted indexing",()->{
@@ -944,7 +1003,7 @@ final class PhoneSelfTest {
             StringBuilder allPass=new StringBuilder();for(String id:CHECK_IDS)allPass.append(id).append(" Synthetic receipt: PASS\n");
             require(dashboard(allPass.toString(),true,false,false).requirementsPassed==REQUIREMENT_CHECKS.size(),"complete mapped test evidence not credited");
             Dashboard faults=dashboard("RAG-001 Source: PASS (FAULTS 2/2: synthetic) · 1ms\nCHAT-010 Vault: PASS (FAULTS 1/2: incomplete) · 1ms\nBAK-003 Archive: FAIL (fixture) · 1ms\n",true,false,false);
-            require(faults.faultsDetected==2&&faults.faultsExpected==22&&faults.faultsUnmeasured==20,"incomplete or failed fault case credited as detected");
+            require(faults.faultsDetected==2&&faults.faultsExpected==28&&faults.faultsUnmeasured==26,"incomplete or failed fault case credited as detected");
             Dashboard stopped=dashboard("POL-004 Fourth: RUNNING\nPOL-005 Fifth: BLOCKED (cancelled)\n",true,false,true);
             require(stopped.totals.running==0&&stopped.totals.blocked==0&&stopped.totals.pending==CHECK_IDS.size()&&stopped.noRuns.stream().allMatch(row->row.contains("run stopped")),"stopped run still advertises active or blocked test");
             MainActivity activity=qaActivity();require(onMain(()->{
