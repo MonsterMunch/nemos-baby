@@ -99,6 +99,8 @@ jobs:
           path: native-symbols/
           retention-days: 30
           if-no-files-found: error
+      - name: Enforce onboard requirement and catalogue traceability
+        run: python3 scripts/check-onboard-traceability.py
       - name: Check Markdown parser regressions and assemble APK
         run: gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" testReleaseUnitTest assembleRelease assembleDebugAndroidTest
       - name: Sign release with persistent private key
@@ -128,6 +130,8 @@ jobs:
           test "$(unzip -p app-release.apk lib/arm64-v8a/libdory.so | sha256sum | cut -d' ' -f1)" = "$(sha256sum app/src/main/jniLibs/arm64-v8a/libdory.so | cut -d' ' -f1)"
           if unzip -Z1 app-release.apk | grep -E '(libdory[.]so[.]debug|native-symbols/)' >/dev/null; then echo 'Detached symbols must not be in APK'; exit 1; fi
           stat -c 'Signed release APK bytes: %s' app-release.apk
+          # v96 measured 26,090,400 bytes; 32 MB is an explicit growth budget, not a target.
+          test "$(stat -c %s app-release.apk)" -le 32000000 || { echo 'Release APK exceeds 32 MB budget'; exit 1; }
           if unzip -Z1 app-release.apk | grep -E '^assets/tinyasr/.*\.(pack|gz|tzf|onnx)$' >/dev/null; then echo 'Speech weights must not be in APK'; exit 1; fi
       - name: Record actual APK version
         run: |
@@ -154,6 +158,7 @@ jobs:
           "$tools/apksigner" verify --print-certs orak-mobile.apk
           test "$(unzip -p orak-mobile.apk lib/arm64-v8a/libdory.so | sha256sum | cut -d' ' -f1)" = "$(sha256sum app/src/main/jniLibs/arm64-v8a/libdory.so | cut -d' ' -f1)"
           stat -c 'Signed mobile APK bytes: %s' orak-mobile.apk
+          test "$(stat -c %s orak-mobile.apk)" -le 32000000 || { echo 'Mobile APK exceeds 32 MB budget'; exit 1; }
           "$tools/aapt" dump badging orak-mobile.apk > "$work/mobile-badging.txt"
           grep -q "package: name='ie.orak.mobile' versionCode='$GITHUB_RUN_NUMBER'" "$work/mobile-badging.txt"
       - uses: actions/upload-artifact@v4

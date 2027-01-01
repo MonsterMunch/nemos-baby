@@ -21,39 +21,235 @@ final class PhoneSelfTest {
     private interface Check { void run() throws Exception; }
     private static final class Blocked extends Exception { Blocked(String reason){super(reason);} }
     private static final class Assertion extends Exception {Assertion(String reason){super(reason);} }
-    // Catalogue of executable checks (including full-only and conditional acceptance).
-    // Keep in sync with check IDs and REQUIREMENTS-TRACEABILITY.md.
-    private static final Set<String> CHECK_IDS=Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList((
-        "ASR-001 ASR-002 ASR-003 ASR-004 ASR-005 ASR-006 BAK-001 BAK-002 BAK-003 CHAT-001 CHAT-002 CHAT-003" +" "+
-        "CHAT-004 CHAT-005 CHAT-006 CHAT-007 CHAT-008 CHAT-009 CUR-001 CUR-002 CUR-003 DEF-001 DEF-002 DEF-003" +" "+
-        "DEF-004 DEF-005 DEF-006 DEF-007 DEF-008 DEF-009 DEF-010 DEF-011 DEF-012 DEV-001 DEV-002 DOC-001" +" "+
-        "DOC-002 DOC-003 DOC-004 DOC-005 DOC-006 ENC-001 ENC-002 EXP-001 EXP-002 EXP-003 GAP-001 GAP-002" +" "+
-        "GAP-003 ISO-001 ISO-004 ISO-005 LLM-001 LLM-002 LLM-003 LLM-004 MIG-001 MIG-002 MOD-001 MOD-002" +" "+
-        "MOD-003 MTG-001 MTG-002 MTG-003 MTG-004 MTG-005 MTG-006 MTG-007 MTG-008 MTG-009 NOTE-001 NOTE-002" +" "+
-        "NOTE-003 POL-001 POL-002 POL-003 POL-004 POL-005 POL-006 RAG-001 RAG-002 RAG-003 RAG-004 RAG-005" +" "+
-        "RAG-006 RAG-007 RAG-008 RAG-009 RAG-010 REC-001 REC-002 REC-003 RES-001 SEM-001 SEM-002 SEM-004" +" "+
-        "SEM-005 SEM-006 TTS-001 TTS-002 TTS-003 TUT-001 TUT-002 TUT-003 TUT-004 TUT-005 TUT-006 TUT-007" +" "+
-        "TUT-008 TUT-009 UI-001 UI-002 UI-003 UI-004 UI-005 UI-006 UI-007 UI-008 UI-009 UI-010" +" "+
-        "UI-011 UPD-001 UPD-002 UPD-003 UPD-004 UPD-005 UPD-006 UPD-007 WEB-001 WEB-002 WEB-003").split(" "))));
-    static final class Totals {
-        final int pass,fail,noRun,blocked,harnessFailures;
-        Totals(int pass,int fail,int noRun,int blocked,int harnessFailures){this.pass=pass;this.fail=fail;this.noRun=noRun;this.blocked=blocked;this.harnessFailures=harnessFailures;}
-        String label(){return "Pass: "+pass+"  Fail: "+fail+"  NoRun: "+noRun;}
+    // Complete inventory: names and profiles are visible even before an individual check starts.
+    private static final Map<String,String> CHECK_NAMES;
+    private static final Set<String> FULL_ONLY=Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+        "ASR-002", "ASR-003", "ASR-004", "ASR-005", "BAK-001", "BAK-002", "BAK-003", "DOC-006", "LLM-002", "LLM-003", "MIG-001", "RAG-008", "RAG-009", "RAG-010", "RES-001", "SEM-001", "SEM-002", "SEM-004", "SEM-005", "SEM-006", "TTS-003", "TUT-008", "UI-011")));
+    static {
+        Map<String,String> names=new LinkedHashMap<>();
+        names.put("ASR-001","Guided actual microphone transcription");
+        names.put("ASR-002","Native two-speaker synthetic audio");
+        names.put("ASR-003","Word error rate against reference");
+        names.put("ASR-004","Speaker timing and decoder confidence");
+        names.put("ASR-005","Transcription to encrypted meeting and retrieval");
+        names.put("ASR-006","Offline dictation preserves draft across partial and final callbacks");
+        names.put("BAK-001","Encrypted portable archive restores original source and searchable provenance");
+        names.put("BAK-002","Wrong backup password rejected");
+        names.put("BAK-003","Tampered archive rejected");
+        names.put("CHAT-001","Encrypted conversation save and reopen");
+        names.put("CHAT-002","Delete conversation and prevent resurrection");
+        names.put("CHAT-003","Independent chat identity and active selection survive reopen");
+        names.put("CHAT-004","Bulk encrypted chat deletion preserves saved meetings");
+        names.put("CHAT-005","Interrupted encrypted reply and draft remain distinct after reopen");
+        names.put("CHAT-006","Production chat deletion removes derived evidence and receipts");
+        names.put("CHAT-007","Background checkpoint snapshots and explicit save ordering");
+        names.put("CHAT-008","Pending deletion suppresses delayed background chat checkpoint");
+        names.put("CHAT-009","Ordered required request and completion commits");
+        names.put("CUR-001","Completed encrypted chat to searchable source and notes");
+        names.put("CUR-002","Chat curation interruption and idempotent reopen");
+        names.put("CUR-003","Incremental completed turns and demo exclusion");
+        names.put("DEF-001","Defect journal failure capture and recurrence");
+        names.put("DEF-002","Public diagnostic privacy and bounds");
+        names.put("DEF-003","Explicit local voice defect routing");
+        names.put("DEF-004","Automatic report creation and receipt deduplication");
+        names.put("DEF-005","Automatic report retries ambiguous submission");
+        names.put("DEF-006","Automatic recurrence and recovery submission");
+        names.put("DEF-007","Defect journal retains expanded suite failures");
+        names.put("DEF-008","Invalid manual report cannot reach transport");
+        names.put("DEF-009","Reviewed manual report retry and optional diagnostics");
+        names.put("DEF-010","Automatic outbound payload filters persisted diagnostic fields");
+        names.put("DEF-011","Manual approved payload filters optional diagnostic attachment");
+        names.put("DEF-012","Concurrent reopened journals preserve failures and receipts");
+        names.put("DEV-001","Android native engine executable starts and returns build metadata");
+        names.put("DEV-002","TinyASR native load and silent-audio rejection");
+        names.put("DOC-001","Actual Android content-provider UTF-8 document import");
+        names.put("DOC-002","Actual repeated file import deduplicates and retains alias");
+        names.put("DOC-003","Malformed UTF-8 rejected without vault mutation");
+        names.put("DOC-004","Actual EPUB content-provider extraction");
+        names.put("DOC-005","Unsupported and invalid document formats rejected");
+        names.put("DOC-006","Twenty-five document imports and last source retrieval");
+        names.put("ENC-001","Encyclopedia category pagination and exact source detail");
+        names.put("ENC-002","Related source exploration keeps explicit source scope");
+        names.put("EXP-001","Pending meeting exports only original transcript");
+        names.put("EXP-002","Completed notes, action evidence and UTF-8 export");
+        names.put("EXP-003","Real Android multipage PDF export");
+        names.put("GAP-001","Source-linked gaps, receipt and review undo");
+        names.put("GAP-002","Encrypted retrieval coverage deduplication");
+        names.put("GAP-003","Dismissal survives reopen and source deletion removes gap");
+        names.put("ISO-001","Reset isolated fixture stores");
+        names.put("ISO-004","Durable automatic profile scheduling and readiness");
+        names.put("ISO-005","Foreground yield preserves full and smoke retry eligibility");
+        names.put("LLM-001","Local inference exact arithmetic");
+        names.put("LLM-002","Long fictional meeting fact extraction");
+        names.put("LLM-003","Real local model resolves superseded price from original evidence");
+        names.put("LLM-004","Cancel an in-flight local inference transport and release worker");
+        names.put("MIG-001","Logical migration preserves documents and decisions");
+        names.put("MIG-002","Signed peer synthetic archive transfer and restore");
+        names.put("MOD-001","Live catalogue entries and selected picker are coherent");
+        names.put("MOD-002","Live settings and cached model label agree");
+        names.put("MOD-003","Pinned custom catalogue input refuses unsafe metadata");
+        names.put("MTG-001","Saved meeting to production source queue");
+        names.put("MTG-002","Restart with no new meeting work");
+        names.put("MTG-003","New meetings and duplicate reconciliation");
+        names.put("MTG-004","AI notes are not required for retrieval");
+        names.put("MTG-005","Meeting deletion removes indexed evidence");
+        names.put("MTG-006","Interrupted save leaves no phantom queued source");
+        names.put("MTG-007","Legacy fictional meeting classification");
+        names.put("MTG-008","Targeted legacy demo cleanup preserves unrelated meetings");
+        names.put("MTG-009","Legacy cleanup remains effective after reopening");
+        names.put("NOTE-001","Meeting notes checkpoint and generated title persist");
+        names.put("NOTE-002","Invalid or empty meeting notes cannot advance receipt");
+        names.put("NOTE-003","Meeting notes resume from stored offset, preserve manual title");
+        names.put("POL-001","Context budget");
+        names.put("POL-002","First output and idle timeout boundaries");
+        names.put("POL-003","Real partial model transfer, resume, wrong range and ignored range");
+        names.put("POL-004","Model storage reserve and ranking");
+        names.put("POL-005","Meeting title sanitation");
+        names.put("POL-006","Adversarial source grounding rejects fabricated, partial and negated evidence");
+        names.put("RAG-001","BM25 exact source provenance");
+        names.put("RAG-002","Entity and graph index saved meetings");
+        names.put("RAG-003","Graph and entity receipts survive reopening");
+        names.put("RAG-004","Fictional scope isolation");
+        names.put("RAG-005","Graph expansion returns source passages");
+        names.put("RAG-006","Temporal source evidence");
+        names.put("RAG-007","Cross-source review and undo");
+        names.put("RAG-008","Alias survives index reopening");
+        names.put("RAG-009","Cross-scope and AI feedback contamination under competing fixture load");
+        names.put("RAG-010","Explicit distinct-identity decision persists without merge");
+        names.put("REC-001","Recording checkpoint persists encrypted partial transcript and queues");
+        names.put("REC-002","Recording finalization replaces checkpoint and retains speaker evidence");
+        names.put("REC-003","Empty final recording preserves searchable interrupted checkpoint");
+        names.put("RES-001","Real isolated process death after synthetic recording checkpoint");
+        names.put("SEM-001","Local MiniLM vector dimension and repeatability");
+        names.put("SEM-002","Encrypted vector storage and authenticated source binding");
+        names.put("SEM-004","Real encrypted semantic index rejects derived answer contamination");
+        names.put("SEM-005","Semantic vector deletion and index reopen preserve unrelated source");
+        names.put("SEM-006","Semantic indexing yields at passage boundary and resumes");
+        names.put("TTS-001","Offline English voice selection excludes network and unavailable voices");
+        names.put("TTS-002","Long offline speech utterances preserve all text and Unicode");
+        names.put("TTS-003","Actual installed offline engine synthesizes synthetic phrase");
+        names.put("TUT-001","Tutorial source import and repeat safety");
+        names.put("TUT-002","Tutorial evidence and demo isolation");
+        names.put("TUT-003","Tutorial graph extraction and targeted cleanup");
+        names.put("TUT-004","PDF and UTF-8 sample extraction");
+        names.put("TUT-005","Wikipedia revision provenance (offline response fixture)");
+        names.put("TUT-006","Matching wording cross-source graph path");
+        names.put("TUT-007","Price replacement and effective date survives encrypted graph projection");
+        names.put("TUT-008","Maison Ridicule synthetic voice fixture");
+        names.put("TUT-009","Actual tutorial meetings feed encyclopedia retrieval");
+        names.put("UI-001","Guided real library, meeting and graph navigation");
+        names.put("UI-002","Production meeting swipe ignores taps, scrolls and cancelled gestures");
+        names.put("UI-003","Main looper scheduling latency");
+        names.put("UI-004","Native Markdown heading, emphasis and link rendering");
+        names.put("UI-005","Plain URL turns into a clickable underlined native span");
+        names.put("UI-006","Repeated response rendering clears obsolete link spans");
+        names.put("UI-007","Live composer accessibility and microphone actions");
+        names.put("UI-008","Live knowledge and model navigation accessibility");
+        names.put("UI-009","Actual Android meeting swipe dispatch");
+        names.put("UI-010","Dashboard progress retains completed result prefix");
+        names.put("UI-011","Native composer rendering during real isolated encrypted indexing");
+        names.put("UPD-001","Real signed in-place upgrade receipt");
+        names.put("UPD-002","Published APK selection rejects wrong package, stale or mislabeled download URL");
+        names.put("UPD-003","Installed signed APK metadata matches running package");
+        names.put("UPD-004","Wrong package or signer is rejected before installation");
+        names.put("UPD-005","Reinstall, downgrade and mismatched queued APK rejected");
+        names.put("UPD-006","Actual update preserves encrypted vault record and key");
+        names.put("UPD-007","Actual update preserves enrolled reporting credential");
+        names.put("WEB-001","Web cache normalization, unsafe citation and refresh dedup");
+        names.put("WEB-002","Full webpage preserved offline with attribution");
+        names.put("WEB-003","Clear web entries and queue without deleting other sources");
+        CHECK_NAMES=Collections.unmodifiableMap(names);
     }
-    static Totals totals(String report){
-        Map<String,String> latest=new HashMap<>();
-        for(String line:report.split("\\R")){
-            int space=line.indexOf(' '),colon=line.indexOf(": ");if(space<=0||colon<=space)continue;
-            String id=line.substring(0,space),status=line.substring(colon+2);
-            if(CHECK_IDS.contains(id)||id.matches("SYS-\\d+|ISO-00[23]|SEM-003"))latest.put(id,status);
+    private static final Set<String> CHECK_IDS=CHECK_NAMES.keySet();
+    private static final Map<String,String[]> REQUIREMENT_CHECKS;
+    static {
+        Map<String,String[]> requirements=new LinkedHashMap<>();
+        requirements.put("REQ-001","DEV-001 LLM-001 LLM-002 LLM-003".split(" "));
+        requirements.put("REQ-002","POL-001 POL-002 LLM-004".split(" "));
+        requirements.put("REQ-003","UI-003 ISO-005 UI-010 LLM-004 UI-011 CHAT-007 SEM-006".split(" "));
+        requirements.put("REQ-004","POL-003 POL-004 MOD-003".split(" "));
+        requirements.put("REQ-005","MOD-001 MOD-002 MOD-003".split(" "));
+        requirements.put("REQ-006","UI-004 UI-005 UI-006 UI-007".split(" "));
+        requirements.put("REQ-007","CHAT-001 CHAT-003 CHAT-005 CHAT-007 CHAT-008 CHAT-009".split(" "));
+        requirements.put("REQ-008","CHAT-002 CHAT-004 CHAT-006 CHAT-008".split(" "));
+        requirements.put("REQ-009","CUR-001 CUR-002 CUR-003 CHAT-009".split(" "));
+        requirements.put("REQ-010","DEV-002 UI-007 ASR-006 ASR-001".split(" "));
+        requirements.put("REQ-011","REC-001 REC-002 REC-003 RES-001".split(" "));
+        requirements.put("REQ-012","ASR-002 ASR-003 ASR-004".split(" "));
+        requirements.put("REQ-013","MTG-001 MTG-002 MTG-003 MTG-004 MTG-006 ASR-005 RAG-002 RAG-003 REC-001 REC-003 RES-001".split(" "));
+        requirements.put("REQ-014","POL-005 NOTE-001 NOTE-003".split(" "));
+        requirements.put("REQ-015","NOTE-001 NOTE-002 NOTE-003".split(" "));
+        requirements.put("REQ-016","MTG-005 UI-002 MTG-008 MTG-009 UI-009".split(" "));
+        requirements.put("REQ-017","EXP-001 EXP-002 EXP-003".split(" "));
+        requirements.put("REQ-018","MTG-007 MTG-008 MTG-009".split(" "));
+        requirements.put("REQ-019","TUT-004 DOC-001 DOC-002 DOC-003 DOC-006".split(" "));
+        requirements.put("REQ-020","DOC-004 DOC-005 DOC-006".split(" "));
+        requirements.put("REQ-021","TUT-005 WEB-001 WEB-002 WEB-003".split(" "));
+        requirements.put("REQ-022","SEM-002 CHAT-001 UPD-006".split(" "));
+        requirements.put("REQ-023","RAG-001 POL-006 CUR-001".split(" "));
+        requirements.put("REQ-024","SEM-001 SEM-004 SEM-005 SEM-006".split(" "));
+        requirements.put("REQ-025","RAG-005 TUT-006 POL-006".split(" "));
+        requirements.put("REQ-026","RAG-007 RAG-008 RAG-010".split(" "));
+        requirements.put("REQ-027","RAG-006 TUT-007 LLM-003".split(" "));
+        requirements.put("REQ-028","GAP-001 GAP-002 GAP-003".split(" "));
+        requirements.put("REQ-029","RAG-004 RAG-009 TUT-002 TUT-009 GAP-002 CUR-003 ENC-002".split(" "));
+        requirements.put("REQ-030","UI-008 ENC-001 ENC-002 UI-001".split(" "));
+        requirements.put("REQ-031","TUT-001 TUT-002 TUT-003 TUT-004 TUT-005 TUT-006 TUT-007 TUT-008 TUT-009".split(" "));
+        requirements.put("REQ-032","BAK-001 BAK-002 BAK-003".split(" "));
+        requirements.put("REQ-033","MIG-001 UPD-001 UPD-006 MIG-002".split(" "));
+        requirements.put("REQ-034","UPD-002 UPD-003 UPD-004 UPD-005".split(" "));
+        requirements.put("REQ-035","UPD-001 UPD-004 UPD-005 UPD-006 UPD-007".split(" "));
+        requirements.put("REQ-036","ISO-001 ISO-004 ISO-005 UI-010".split(" "));
+        requirements.put("REQ-037","DEF-001 DEF-007 DEF-012".split(" "));
+        requirements.put("REQ-038","DEF-004 DEF-005 DEF-006 UPD-007 DEF-009".split(" "));
+        requirements.put("REQ-039","DEF-003 DEF-008 DEF-009 DEF-011".split(" "));
+        requirements.put("REQ-040","DEF-002 DEF-010 DEF-011".split(" "));
+        requirements.put("REQ-041","TTS-001 TTS-002 TTS-003".split(" "));
+        requirements.put("REQ-042","UI-007 UI-008 UI-009 UI-001".split(" "));
+        REQUIREMENT_CHECKS=Collections.unmodifiableMap(requirements);
+    }
+    static final class Totals {
+        final int pass,fail,noRun,blocked,harnessFailures,excluded,running,pending;
+        Totals(int pass,int fail,int blocked,int harnessFailures,int excluded,int running,int pending){this.pass=pass;this.fail=fail;this.noRun=blocked+excluded+running+pending;this.blocked=blocked;this.harnessFailures=harnessFailures;this.excluded=excluded;this.running=running;this.pending=pending;}
+        String label(){return "Pass: "+pass+"  Fail: "+fail+"  NoRun: "+noRun;}
+        String breakdown(){return "NoRun: "+blocked+" blocked · "+excluded+" excluded · "+running+" running · "+pending+" pending";}
+    }
+    static final class Dashboard {
+        final List<String> rows=new ArrayList<>(),passes=new ArrayList<>(),failures=new ArrayList<>(),noRuns=new ArrayList<>(),requirements=new ArrayList<>();
+        final Totals totals;final int requirementsPassed;
+        Dashboard(String report,boolean full,boolean active,boolean stopped){
+            Map<String,String> latest=new LinkedHashMap<>();
+            for(String line:report.split("\\R")){
+                int space=line.indexOf(' '),colon=line.indexOf(": ");if(space<=0||colon<=space)continue;
+                String id=line.substring(0,space);if(CHECK_IDS.contains(id)||id.matches("SYS-\\d+|ISO-00[23]|SEM-003"))latest.put(id,line.substring(colon+2));
+            }
+            int blocked=0,excluded=0,running=0,pending=0,harness=0;Set<String> passedIds=new HashSet<>(),failedIds=new HashSet<>();
+            for(Map.Entry<String,String> entry:CHECK_NAMES.entrySet()){
+                String id=entry.getKey(),value=latest.remove(id);
+                if(value!=null&&value.startsWith("PASS")) {String row=id+" "+entry.getValue()+": "+value;passedIds.add(id);passes.add(row);rows.add(row);continue;}
+                if(value!=null&&value.startsWith("FAIL")) {String row=id+" "+entry.getValue()+": "+value;failedIds.add(id);failures.add(row);rows.add(row);continue;}
+                String status;
+                if(!full&&FULL_ONLY.contains(id)){excluded++;status="NORUN (not selected · full regression only)";}
+                else if(value!=null&&value.startsWith("BLOCKED")&&!value.contains("(cancelled)")){blocked++;status="NORUN · "+value;}
+                else if(active&&value!=null&&value.startsWith("RUNNING")){running++;status="RUNNING";}
+                else {pending++;status="NORUN ("+(stopped?"run stopped before completion":active?"waiting to run":"no result recorded")+")";}
+                String row=id+" "+entry.getValue()+": "+status;noRuns.add(row);rows.add(row);
+            }
+            for(Map.Entry<String,String> row:latest.entrySet())if(row.getValue().startsWith("FAIL")){harness++;String line=row.getKey()+" Harness: "+row.getValue();rows.add(line);failures.add(line);}
+            totals=new Totals(passes.size(),failures.size()-harness,blocked,harness,excluded,running,pending);
+            int verified=0;for(Map.Entry<String,String[]> requirement:REQUIREMENT_CHECKS.entrySet()){
+                int passed=0,failed=0;List<String> outstanding=new ArrayList<>();for(String id:requirement.getValue())if(passedIds.contains(id))passed++;else{outstanding.add(id);if(failedIds.contains(id))failed++;}
+                if(outstanding.isEmpty())verified++;
+                requirements.add(requirement.getKey()+" mapped checks: "+(failed>0?"FAIL":outstanding.isEmpty()?"PASS":"NORUN")+" · "+passed+"/"+requirement.getValue().length+" passed"+(outstanding.isEmpty()?"":" · outstanding "+String.join(", ",outstanding)));
+            }requirementsPassed=verified;
         }
-        int pass=0,fail=0,blocked=0,harness=0;
-        for(Map.Entry<String,String> row:latest.entrySet()){
-            String value=row.getValue();
-            if(!CHECK_IDS.contains(row.getKey())){if(value.startsWith("FAIL"))harness++;continue;}
-            if(value.startsWith("PASS"))pass++;else if(value.startsWith("FAIL"))fail++;else if(value.startsWith("BLOCKED"))blocked++;
-        }
-        return new Totals(pass,fail,CHECK_IDS.size()-pass-fail,blocked,harness);
+        List<String> filtered(int filter){return filter==1?passes:filter==2?failures:filter==3?noRuns:filter==4?requirements:rows;}
+    }
+    static Totals totals(String report){return new Dashboard(report,true,true,false).totals;}
+    static Dashboard dashboard(String report,boolean full,boolean active,boolean stopped){return new Dashboard(report,full,active,stopped);}
+    static String latestTerminalLine(String report){
+        String trimmed=report.trim();int split=trimmed.lastIndexOf('\n');String line=trimmed.substring(split+1);int colon=line.indexOf(": ");
+        if(colon<0)return "";String result=line.substring(colon+2);return result.startsWith("PASS")||result.startsWith("FAIL")||result.startsWith("BLOCKED")?line:"";
     }
     private final StringBuilder report=new StringBuilder();
     private final Consumer<String> progress;
@@ -88,7 +284,10 @@ final class PhoneSelfTest {
     }
     private void blocked(String id,String name,String reason){record(id,name,"BLOCKED ("+reason+")",SystemClock.elapsedRealtime());}
     static String run(Context context,Inference inference,boolean full,Consumer<String> progress,BooleanSupplier cancelled,BiConsumer<String,Throwable> failureObserver){
-        PhoneSelfTest test=new PhoneSelfTest(context,full,progress,cancelled,failureObserver);test.exercise(context,inference);test.publish(test.report.toString());return test.report.toString();
+        PhoneSelfTest test=new PhoneSelfTest(context,full,progress,cancelled,failureObserver);test.exercise(context,inference);
+        Dashboard completed=dashboard(test.report.toString(),full,false,false);
+        if(!cancelled.getAsBoolean())test.record("SYS-003","Selected check terminal receipt completeness",completed.totals.pending>0?"FAIL (missing selected check result)":"PASS",SystemClock.elapsedRealtime());
+        test.publish(test.report.toString());return test.report.toString();
     }
     private static JSONObject meeting(String id,String name,String transcript)throws Exception{return new JSONObject().put("id",id).put("title",name).put("transcript",transcript).put("complete",true).put("demo",true);}
     private static boolean noHits(LocalDocuments lib,String q)throws Exception{
@@ -703,6 +902,17 @@ final class PhoneSelfTest {
             Totals mixed=totals("POL-001 First: PASS · 1ms\nPOL-002 Second: FAIL (fixture)\nPOL-003 Third: BLOCKED (fixture)\nPOL-004 Fourth: RUNNING\nISO-003 Cleanup: PASS\nSYS-001 Runner: FAIL (fixture)\n");
             require(mixed.pass==1&&mixed.fail==1&&mixed.noRun==CHECK_IDS.size()-2&&mixed.blocked==1&&mixed.harnessFailures==1&&mixed.label().startsWith("Pass: 1  Fail: 1  NoRun: "),"summary counts incomplete, blocked or harness result incorrectly");
             Totals duplicate=totals("POL-001 First: RUNNING\nPOL-001 First: PASS\nPOL-001 First: PASS\n");require(duplicate.pass==1&&duplicate.noRun==CHECK_IDS.size()-1,"duplicate check counted more than once");
+            Dashboard smoke=dashboard("POL-001 First: PASS\nPOL-002 Second: FAIL\nPOL-003 Third: BLOCKED (fixture)\nPOL-004 Fourth: RUNNING\nBAK-001 Backup: BLOCKED (full regression only)\n",false,true,false);
+            require(smoke.rows.size()==CHECK_IDS.size()&&smoke.totals.excluded==FULL_ONLY.size()&&smoke.totals.blocked==1&&smoke.totals.running==1,"smoke inventory or exclusion count incorrect");
+            require(smoke.filtered(1).size()==1&&smoke.filtered(2).size()==1&&smoke.filtered(3).size()==smoke.totals.noRun,"filters do not reconcile with totals");
+            require(smoke.noRuns.stream().anyMatch(row->row.startsWith("BAK-002 ")&&row.contains("not selected")),"unemitted full-only check missing from dashboard");
+            require(latestTerminalLine("POL-001 First: PASS · 1ms\nPOL-002 Second: RUNNING\n").isEmpty()&&latestTerminalLine("POL-001 First: PASS · 1ms\nPOL-002 Second: FAIL (fixture) · 2ms\n").startsWith("POL-002 "),"progress receipt repeated an old defect or dropped a new one");
+            Dashboard reversal=dashboard("POL-001 First: PASS\nPOL-001 First: FAIL (mutated receipt)\nUNKNOWN-001 Unknown: PASS\n",true,false,false);
+            require(reversal.totals.pass==0&&reversal.totals.fail==1&&reversal.requirementsPassed==0&&reversal.requirements.size()==REQUIREMENT_CHECKS.size(),"stale pass, unknown check or requirement falsely credited");
+            StringBuilder allPass=new StringBuilder();for(String id:CHECK_IDS)allPass.append(id).append(" Synthetic receipt: PASS\n");
+            require(dashboard(allPass.toString(),true,false,false).requirementsPassed==REQUIREMENT_CHECKS.size(),"complete mapped test evidence not credited");
+            Dashboard stopped=dashboard("POL-004 Fourth: RUNNING\nPOL-005 Fifth: BLOCKED (cancelled)\n",true,false,true);
+            require(stopped.totals.running==0&&stopped.totals.blocked==0&&stopped.totals.pending==CHECK_IDS.size()&&stopped.noRuns.stream().allMatch(row->row.contains("run stopped")),"stopped run still advertises active or blocked test");
             MainActivity activity=qaActivity();require(onMain(()->{
                 android.widget.LinearLayout list=new android.widget.LinearLayout(activity);List<String> old=new ArrayList<>();
                 java.util.function.Function<String,android.view.View> factory=line->{android.widget.TextView row=new android.widget.TextView(activity);row.setText(line);return row;};
