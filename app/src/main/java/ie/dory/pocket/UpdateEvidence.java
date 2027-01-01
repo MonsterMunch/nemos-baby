@@ -25,6 +25,14 @@ final class UpdateEvidence {
             &&matches(installed.packageName,installed.getLongVersionCode(),installed.signingInfo.getApkContentsSigners(),
                 candidate.packageName,candidate.getLongVersionCode(),candidate.signingInfo.getApkContentsSigners(),expected);
     }
+    /** Read actual Android archive metadata before granting any installer access. */
+    static PackageInfo inspectCandidate(Context context,java.io.File archive,PackageInfo installed,long expected){
+        PackageInfo candidate;
+        try{candidate=context.getPackageManager().getPackageArchiveInfo(archive.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);}
+        catch(RuntimeException invalid){throw new SecurityException("Update archive could not be verified");}
+        if(!valid(installed,candidate,expected))throw new SecurityException("Update signature or version does not match");
+        return candidate;
+    }
     static String signerDigest(PackageInfo info)throws Exception{
         if(info==null||info.signingInfo==null)throw new IOException("No APK signer");
         Signature[] signers=info.signingInfo.getApkContentsSigners();if(signers==null||signers.length==0)throw new IOException("No APK signer");

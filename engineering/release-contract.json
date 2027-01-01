@@ -19,7 +19,7 @@
     },
     {
       "number": 136,
-      "summary": "Startup read and selection persistence are off main. Chat restore renders eight native cards at a time with full inference history preserved. Dirty chat switches acknowledge immediately, wait asynchronously for ordered durable write success and preserve the current draft on failure. Routine screenshot and dictation edits use the ordered writer.",
+      "summary": "Startup read and selection persistence are off main. Chat restore renders eight native cards at a time with full inference history preserved. Dirty chat switches acknowledge immediately, wait asynchronously for ordered durable write success and preserve the current draft on failure. Routine screenshot and dictation edits use the ordered writer. Navigation also checks for draft changes or incoming image work before switching.",
       "checks": [
         "CHAT-009",
         "CHAT-007",
@@ -77,16 +77,18 @@
     },
     {
       "number": 146,
-      "summary": "Risk-based fault catalogue now includes real isolated encrypted record write and rename failures, not only damaged existing ciphertext; exact receipt count increases to 36.",
+      "summary": "37 controlled fault scenarios now include real isolated AtomicFile start-write and rename failures and actual malformed APK archive rejection via the production Android preflight. Require exact per-check fault receipts, not green helper assertions.",
       "checks": [
         "CHAT-007",
         "CHAT-010",
         "ISO-004",
-        "UI-010"
+        "UI-010",
+        "UPD-004"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "scripts/engineering-release-gate.py"
+        "scripts/engineering-release-gate.py",
+        "app/src/main/java/ie/dory/pocket/UpdateEvidence.java"
       ]
     },
     {
@@ -104,13 +106,22 @@
     },
     {
       "number": 137,
-      "summary": "Add an isolated encrypted 120-message long-history fixture, construct the production native message cards in two bounded pages, and verify exact older inference context and interrupted partial reply handling.",
+      "summary": "Production updater, voice commands, main-looper responsiveness, encrypted native long-history rendering and full-only competing source load checks implemented. Installer preflight now also rejects an actual malformed APK and actual installed APK reinstall without launching an installer.",
       "checks": [
-        "UI-012"
+        "UI-012",
+        "UI-003",
+        "UPD-002",
+        "UPD-004",
+        "UPD-005",
+        "DEF-003",
+        "RAG-009",
+        "DOC-006",
+        "UI-011"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "app/src/main/java/ie/dory/pocket/MainActivity.java"
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/UpdateEvidence.java"
       ]
     }
   ],
@@ -137,9 +148,10 @@
         "ISO-004",
         "RAG-004",
         "LLM-004",
-        "UI-010"
+        "UI-010",
+        "UPD-004"
       ],
-      "evidence": "36 mandatory controlled fault scenarios including real isolated AtomicFile start-write and replacement failures, exact original bytes and recovery; no personal files mutated."
+      "evidence": "37 mandatory controlled fault scenarios: actual malformed APK via production Android archive preflight and real isolated AtomicFile start-write and replacement failures, exact prior bytes and recovery. No personal files touched."
     },
     "ai_quality": {
       "checks": [
@@ -225,8 +237,8 @@
     },
     {
       "number": 137,
-      "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Actual encrypted long-history and production native rendering fixture added; remaining full regression depth and actual model/device evidence still outstanding."
+      "state": "DEVICE_PENDING",
+      "evidence": "Scope reviewed: production release selector UPD-002, real archive preflight UPD-004/005, voice router DEF-003, latency UI-003/011/012 and full-only 70 contradictory records RAG-009 and 25-file DOC-006; physical smoke/full receipts required before closure."
     },
     {
       "number": 138,
@@ -271,7 +283,7 @@
     {
       "number": 146,
       "state": "IMPLEMENTATION_OPEN",
-      "evidence": "36 controlled faults now implemented, including actual isolated storage write failure. Additional native engine and device lifecycle evidence still needed."
+      "evidence": "37 controlled faults including real isolated disk write/rename and malformed APK rejection through Android archive preflight. Additional native-engine interruption and device lifecycle acceptance work remains; actual measured receipts required."
     },
     {
       "number": 147,

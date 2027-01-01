@@ -214,7 +214,7 @@ final class PhoneSelfTest {
     private static final Map<String,Integer> FAULT_COUNTS;
     static {
         Map<String,Integer> faults=new LinkedHashMap<>();
-        faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-007",2);faults.put("BAK-003",5);faults.put("UPD-004",2);
+        faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-007",2);faults.put("BAK-003",5);faults.put("UPD-004",3);
         faults.put("LLM-004",6);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",5);faults.put("ISO-004",7);
         FAULT_COUNTS=Collections.unmodifiableMap(faults);
     }
@@ -381,7 +381,15 @@ final class PhoneSelfTest {
             require(UpdateEvidence.matches(installed.packageName,version,signer,installed.packageName,version+1,signer,version+1),"compatible signed update rejected");
             require(!UpdateEvidence.matches(installed.packageName,version,signer,"invalid.qa.package",version+1,signer,version+1),"wrong package accepted");
             android.content.pm.Signature[] wrong={new android.content.pm.Signature(new byte[]{1,2,3,4})};
-            require(!UpdateEvidence.matches(installed.packageName,version,signer,installed.packageName,version+1,wrong,version+1),"wrong signer accepted");measured("FAULTS 2/2: mutated package or signature rejected by installer preflight");
+            require(!UpdateEvidence.matches(installed.packageName,version,signer,installed.packageName,version+1,wrong,version+1),"wrong signer accepted");
+            // Exercise Android archive parsing via the identical installer entry point, not a fake PackageInfo.
+            File invalid=File.createTempFile("orak-qa-invalid-update-",".apk",context.getCacheDir());
+            try{
+                try(FileOutputStream out=new FileOutputStream(invalid)){out.write(new byte[]{80,75,3,4,1,2,3,4});}
+                boolean rejected=false;try{UpdateEvidence.inspectCandidate(context,invalid,installed,version+1);}catch(SecurityException expected){rejected=true;}
+                require(rejected,"malformed APK archive reached installer preflight success");
+            }finally{require(invalid.delete(),"could not clean isolated malformed APK fixture");}
+            measured("FAULTS 3/3: wrong package, signer and real malformed archive rejected by installer preflight");
         });
         check("UPD-005","Reinstall, downgrade and mismatched queued APK rejected",()->{
             android.content.pm.PackageInfo installed=UpdateEvidence.installed(context);long v=installed.getLongVersionCode();
@@ -389,6 +397,8 @@ final class PhoneSelfTest {
             require(!UpdateEvidence.matches(name,v,signer,name,v,signer,v),"same version accepted");
             require(!UpdateEvidence.matches(name,v,signer,name,v-1,signer,v-1),"downgrade accepted");
             require(!UpdateEvidence.matches(name,v,signer,name,v+1,signer,v+2),"wrong queued version accepted");
+            boolean rejected=false;try{UpdateEvidence.inspectCandidate(context,new File(context.getApplicationInfo().sourceDir),installed,v);}catch(SecurityException expected){rejected=true;}
+            require(rejected,"production archive preflight allowed reinstall of actual installed signed APK");
         });
         check("UPD-001","Real signed in-place upgrade receipt",()->{
             android.content.pm.PackageInfo installed=UpdateEvidence.installed(context);
@@ -1013,7 +1023,7 @@ final class PhoneSelfTest {
             StringBuilder allPass=new StringBuilder();for(String id:CHECK_IDS)allPass.append(id).append(" Synthetic receipt: PASS\n");
             require(dashboard(allPass.toString(),true,false,false).requirementsPassed==REQUIREMENT_CHECKS.size(),"complete mapped test evidence not credited");
             Dashboard faults=dashboard("RAG-001 Source: PASS (FAULTS 2/2: synthetic) · 1ms\nCHAT-010 Vault: PASS (FAULTS 1/2: incomplete) · 1ms\nBAK-003 Archive: FAIL (fixture) · 1ms\n",true,false,false);
-            require(faults.faultsDetected==2&&faults.faultsExpected==36&&faults.faultsUnmeasured==34,"incomplete or failed fault case credited as detected");
+            require(faults.faultsDetected==2&&faults.faultsExpected==37&&faults.faultsUnmeasured==35,"incomplete or failed fault case credited as detected");
             Dashboard stopped=dashboard("POL-004 Fourth: RUNNING\nPOL-005 Fifth: BLOCKED (cancelled)\n",true,false,true);
             require(stopped.totals.running==0&&stopped.totals.blocked==0&&stopped.totals.pending==CHECK_IDS.size()&&stopped.noRuns.stream().allMatch(row->row.contains("run stopped")),"stopped run still advertises active or blocked test");
             MainActivity activity=qaActivity();require(onMain(()->{
