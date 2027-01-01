@@ -13,7 +13,7 @@ import java.util.function.Consumer;
 
 /** Fixture-only device regression. Never opens live chat, meeting or document vaults. */
 final class PhoneSelfTest {
-    interface Inference { String run(String input,String instruction,int tokens,long timeoutMs) throws Exception; }
+    interface Inference { String run(String input,String instruction,int tokens,long timeoutMs) throws Exception; default long nativeRecovery()throws Exception{throw new InferenceUnavailable();} }
     static final class InferenceUnavailable extends Exception {}
     static final class InferenceFailure extends Exception {
         InferenceFailure(String diagnostic,Throwable cause){super(diagnostic,cause);}
@@ -24,7 +24,7 @@ final class PhoneSelfTest {
     // Complete inventory: names and profiles are visible even before an individual check starts.
     private static final Map<String,String> CHECK_NAMES;
     private static final Set<String> FULL_ONLY=Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-        "ASR-002", "ASR-003", "ASR-004", "ASR-005", "BAK-001", "BAK-002", "BAK-003", "DOC-006", "LLM-002", "LLM-003", "MIG-001", "RAG-008", "RAG-009", "RAG-010", "RES-001", "SEM-001", "SEM-002", "SEM-004", "SEM-005", "SEM-006", "TTS-003", "TUT-008", "UI-011")));
+        "ASR-002", "ASR-003", "ASR-004", "ASR-005", "BAK-001", "BAK-002", "BAK-003", "DOC-006", "LLM-002", "LLM-003", "LLM-005", "MIG-001", "RAG-008", "RAG-009", "RAG-010", "RES-001", "SEM-001", "SEM-002", "SEM-004", "SEM-005", "SEM-006", "TTS-003", "TUT-008", "UI-011")));
     static {
         Map<String,String> names=new LinkedHashMap<>();
         names.put("ASR-001","Guided actual microphone transcription");
@@ -83,6 +83,7 @@ final class PhoneSelfTest {
         names.put("LLM-001","Local inference exact arithmetic");
         names.put("LLM-002","Long fictional meeting fact extraction");
         names.put("LLM-003","Real local model resolves superseded price from original evidence");
+        names.put("LLM-005","Real native model interruption and cached restart");
         names.put("LLM-004","Real inference transport cancellation, deadline and terminal fault rejection");
         names.put("MIG-001","Logical migration preserves documents and decisions");
         names.put("MIG-002","Signed peer synthetic archive transfer and restore");
@@ -166,9 +167,9 @@ final class PhoneSelfTest {
     private static final Map<String,String[]> REQUIREMENT_CHECKS;
     static {
         Map<String,String[]> requirements=new LinkedHashMap<>();
-        requirements.put("REQ-001","DEV-001 LLM-001 LLM-002 LLM-003".split(" "));
-        requirements.put("REQ-002","POL-001 POL-002 LLM-004".split(" "));
-        requirements.put("REQ-003","UI-003 ISO-005 UI-010 LLM-004 UI-011 CHAT-007 SEM-006 UI-012 DEF-012".split(" "));
+        requirements.put("REQ-001","DEV-001 LLM-001 LLM-002 LLM-003 LLM-005".split(" "));
+        requirements.put("REQ-002","POL-001 POL-002 LLM-004 LLM-005".split(" "));
+        requirements.put("REQ-003","UI-003 ISO-005 UI-010 LLM-004 UI-011 CHAT-007 SEM-006 UI-012 DEF-012 LLM-005".split(" "));
         requirements.put("REQ-004","POL-003 POL-004 MOD-003".split(" "));
         requirements.put("REQ-005","MOD-001 MOD-002 MOD-003".split(" "));
         requirements.put("REQ-006","UI-004 UI-005 UI-006 UI-007".split(" "));
@@ -215,7 +216,7 @@ final class PhoneSelfTest {
     static {
         Map<String,Integer> faults=new LinkedHashMap<>();
         faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-007",2);faults.put("BAK-003",5);faults.put("UPD-004",3);
-        faults.put("LLM-004",6);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",5);faults.put("ISO-004",7);
+        faults.put("LLM-004",6);faults.put("LLM-005",1);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",5);faults.put("ISO-004",7);
         FAULT_COUNTS=Collections.unmodifiableMap(faults);
     }
     private static boolean validFaultMetric(String metric,int expected){return metric.startsWith("FAULTS "+expected+"/"+expected+": ");}
@@ -1023,7 +1024,7 @@ final class PhoneSelfTest {
             StringBuilder allPass=new StringBuilder();for(String id:CHECK_IDS)allPass.append(id).append(" Synthetic receipt: PASS\n");
             require(dashboard(allPass.toString(),true,false,false).requirementsPassed==REQUIREMENT_CHECKS.size(),"complete mapped test evidence not credited");
             Dashboard faults=dashboard("RAG-001 Source: PASS (FAULTS 2/2: synthetic) · 1ms\nCHAT-010 Vault: PASS (FAULTS 1/2: incomplete) · 1ms\nBAK-003 Archive: FAIL (fixture) · 1ms\n",true,false,false);
-            require(faults.faultsDetected==2&&faults.faultsExpected==37&&faults.faultsUnmeasured==35,"incomplete or failed fault case credited as detected");
+            require(faults.faultsDetected==2&&faults.faultsExpected==38&&faults.faultsUnmeasured==36,"incomplete or failed fault case credited as detected");
             Dashboard stopped=dashboard("POL-004 Fourth: RUNNING\nPOL-005 Fifth: BLOCKED (cancelled)\n",true,false,true);
             require(stopped.totals.running==0&&stopped.totals.blocked==0&&stopped.totals.pending==CHECK_IDS.size()&&stopped.noRuns.stream().allMatch(row->row.contains("run stopped")),"stopped run still advertises active or blocked test");
             MainActivity activity=qaActivity();require(onMain(()->{
@@ -1448,6 +1449,11 @@ final class PhoneSelfTest {
                     require(response.trim().matches("18[.\\s]*"),"actual local model confused proposed and finally approved price");
                 }finally{priceVault.deleteOrigin(primary);priceVault.deleteOrigin(derived);}
             });
+            check("LLM-005","Real native model interruption and cached restart",()->{
+                needs(inference!=null,"loaded model required");long elapsed=inference.nativeRecovery();
+                require(elapsed<275000L,"native recovery exceeded bounded duration");
+                measured("FAULTS 1/1: real child killed, transport cancelled, response rejected, cached restart and arithmetic verified "+elapsed+"ms");
+            });
             check("SEM-001","Local MiniLM vector dimension and repeatability",()->{needs(SemanticEncoder.ready(context),"downloaded verified MiniLM required");try(SemanticEncoder encoder=new SemanticEncoder(context)){float[] x=encoder.encode("Project Lantern coffee kiosk"),y=encoder.encode("Project Lantern coffee kiosk");require(x.length==SemanticEncoder.DIM&&y.length==x.length,"unexpected vector shape");double norm=0,dot=0;for(int i=0;i<x.length;i++){require(Float.isFinite(x[i])&&Float.isFinite(y[i]),"nonfinite vector");norm+=(double)x[i]*x[i];dot+=(double)x[i]*y[i];}require(Math.abs(norm-1)<0.01&&dot>0.99,"embedding normalization/repeatability failed");}});
             check("SEM-004","Real encrypted semantic index rejects derived answer contamination",()->{
                 needs(SemanticEncoder.ready(context),"downloaded verified MiniLM required");LocalDocuments semantic=LocalDocuments.isolatedSemanticAcceptance(context);
@@ -1476,7 +1482,7 @@ final class PhoneSelfTest {
                     require(semantic.indexSemanticBatch(4)==1&&semantic.semanticCounts()[0]==2&&semantic.indexSemanticBatch(4)==0,"yielded semantic passage failed to resume");
                 }finally{semantic.clear();}
             });
-        }else{blocked("LLM-002","Long meeting inference","full regression only");blocked("LLM-003","Temporal inference","full regression only");blocked("SEM-001","Embedding engine","full regression only");}
+        }else{blocked("LLM-002","Long meeting inference","full regression only");blocked("LLM-003","Temporal inference","full regression only");blocked("LLM-005","Real native model interruption and cached restart","full regression only");blocked("SEM-001","Embedding engine","full regression only");}
         if(full)speech(context);else blocked("ASR-002","Synthetic native speech pipeline","full regression only");
         check("ASR-001","Guided actual microphone transcription",()->{
             Boolean result=GuidedMicReceipt.result(context,context.getString(R.string.app_build_number));needs(result!=null,"requires explicit guided microphone check");require(result,"confirmed synthetic phrase not recognized");

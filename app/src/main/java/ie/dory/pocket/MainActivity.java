@@ -58,7 +58,7 @@ public final class MainActivity extends Activity {
     private final List<JSONObject> history=new ArrayList<>();
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final String key=UUID.randomUUID().toString();
-    private volatile Process engine;
+    private volatile Process engine,lastStoppedEngine;private volatile File activeModelFile;
     private volatile HttpURLConnection active;
     private volatile okhttp3.Call activeCurationCall;
     private volatile boolean foregroundYield,semanticYield;private boolean semanticIndexRunning;
@@ -521,7 +521,10 @@ public final class MainActivity extends Activity {
             SELF_TEST_PROCESS_ACTIVE.set(false);deviceSelfTestRunning=false;libraryBusy=false;controls();state("Self-test checkpoint unavailable",BrainView.IDLE);return;
         }
         refreshSelfTestDashboard();
-        final PhoneSelfTest.Inference inference=ready&&engine!=null&&engine.isAlive()?(input,instruction,tokens,timeout)->runSelfTestInference(input,model,instruction,tokens,timeout):null;
+        final PhoneSelfTest.Inference inference=ready&&engine!=null&&engine.isAlive()?new PhoneSelfTest.Inference(){
+            public String run(String input,String instruction,int tokens,long timeout)throws Exception{return runSelfTestInference(input,model,instruction,tokens,timeout);}
+            public long nativeRecovery()throws Exception{return verifyNativeEngineRecovery(model);}
+        }:null;
         selfTestWorker.execute(()->{try{
             String result;final Map<String,JSONObject> evidence=new HashMap<>();
             try{result=PhoneSelfTest.run(this,inference,full,report->{String terminal=PhoneSelfTest.latestTerminalLine(report);if(!terminal.isEmpty()){prefs.edit().putString("selftest_partial",report).commit();try{defects().capture(runId,version,full?"full":"smoke",terminal,System.currentTimeMillis(),evidence);}catch(Exception e){log("Defect capture failed · "+e.getClass().getSimpleName());}}runOnUiThread(()->{if(!closed){liveSelfTestReport=report;refreshSelfTestDashboard();if(!terminal.isEmpty())maybeSubmitDefects();}});},()->deviceSelfTestCancel||closed,(id,error)->evidence.put(id,defectEvidence(error)));}
@@ -1368,23 +1371,35 @@ public final class MainActivity extends Activity {
         worker.execute(()->{
             try{
                 File file=model(chosen);if(chosen>=4){try(InputStream in=new FileInputStream(file)){byte[] magic=new byte[4];if(in.read(magic)!=4||!Arrays.equals(magic,new byte[]{71,71,85,70}))throw new IOException("Custom model is not a GGUF file");}}if(closed||requestedVariant>=0||downloadCommand==2)throw new InterruptedIOException("Model selection changed");watchingDownload=false;controls();loading("Loading "+MODEL_NAMES[chosen]+" into memory…",-1);
-                try(ServerSocket socket=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=socket.getLocalPort();}
-                File bin=new File(getApplicationInfo().nativeLibraryDir,"libdory.so");
-                if(!bin.canExecute())throw new IOException("Native inference engine missing");
-                activeThreads=configuredThreads(chosen);ArrayList<String> command=new ArrayList<>(Arrays.asList(bin.getAbsolutePath(),"-m",file.getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-c",String.valueOf(InferencePolicy.CONTEXT),"-t",String.valueOf(activeThreads),"-ngl","0","-np","1","--jinja","--reasoning","auto"));if(dory(chosen)){command.add("--override-kv");command.add("dory2.num_loops=int:2");}ProcessBuilder pb=new ProcessBuilder(command);
-                pb.redirectErrorStream(true);engine=pb.start();engineStartedAt=SystemClock.elapsedRealtime();engineSession++;drainEngine(engine);log("Native engine started · session="+engineSession+" · port="+port+" · threads="+activeThreads);
-                long end=SystemClock.elapsedRealtime()+180000;
-                while(!closed&&SystemClock.elapsedRealtime()<end){
-                    if(!engine.isAlive())throw new IOException("Engine exited");
-                    try{HttpURLConnection c=local("/health");c.setReadTimeout(1000);try{if(c.getResponseCode()==200){ready=true;break;}}finally{c.disconnect();}}catch(IOException ignored){}
-                    Thread.sleep(800);
-                }
-                if(!ready)throw new IOException("Model startup timed out");
+                launchNativeEngine(file,chosen,false);
                 recordModelLoad(chosen);
                 autoResumeAttempts=0;autoResumeAt=0;log("Engine health ready");state("Ready · offline · Q4 · "+activeThreads+" threads",BrainView.IDLE);
             }catch(Exception e){stopEngine();if(requestedVariant<0){if(downloadCommand==2){directRetryOnResume=false;state("Download stopped · tap to resume",BrainView.IDLE);}else{log("Setup failed: "+e.getClass().getSimpleName()+" "+e.getMessage());if(directRetryOnResume&&autoResumeAttempts<3){autoResumeAttempts++;autoResumeAt=SystemClock.elapsedRealtime()+30000L*autoResumeAttempts;state("Connection interrupted · retry scheduled · partial retained",BrainView.LOAD);}else{autoResumeAt=0;state("Setup failed: "+e.getMessage()+" · tap to retry",BrainView.ERROR);}}}}
             finally{runOnUiThread(()->{if(!closed){int next=requestedVariant;requestedVariant=-1;watchingDownload=false;busy=false;downloadCommand=0;controls();if(next>=0)selectModel(next);}});}
         });
+    }
+    /** Shared real native launch; a stopped child must exit before another can allocate model memory. */
+    private void launchNativeEngine(File file,int chosen,boolean qaRecovery)throws Exception{
+        if(closed||file==null||!file.isFile())throw new IOException("Cached model unavailable");
+        if(qaRecovery&&deviceSelfTestCancel)throw new InterruptedIOException("Native recovery cancelled");
+        Process previous=lastStoppedEngine;
+        if(previous!=null&&previous.isAlive()&&!previous.waitFor(5,TimeUnit.SECONDS))throw new IOException("Prior engine did not exit");
+        if(engine!=null&&engine.isAlive())throw new IOException("Engine already running");
+        ready=false;
+        try(ServerSocket socket=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=socket.getLocalPort();}
+        File bin=new File(getApplicationInfo().nativeLibraryDir,"libdory.so");
+        if(!bin.canExecute())throw new IOException("Native inference engine missing");
+        activeThreads=configuredThreads(chosen);ArrayList<String> command=new ArrayList<>(Arrays.asList(bin.getAbsolutePath(),"-m",file.getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-c",String.valueOf(InferencePolicy.CONTEXT),"-t",String.valueOf(activeThreads),"-ngl","0","-np","1","--jinja","--reasoning","auto"));if(dory(chosen)){command.add("--override-kv");command.add("dory2.num_loops=int:2");}ProcessBuilder pb=new ProcessBuilder(command);
+        pb.redirectErrorStream(true);engine=pb.start();engineStartedAt=SystemClock.elapsedRealtime();engineSession++;drainEngine(engine);log("Native engine started · session="+engineSession+" · port="+port+" · threads="+activeThreads);
+        long end=SystemClock.elapsedRealtime()+180000;
+        while(!closed&&requestedVariant<0&&downloadCommand!=2&&(!qaRecovery||!deviceSelfTestCancel)&&SystemClock.elapsedRealtime()<end){
+            if(!engine.isAlive())throw new IOException("Engine exited");
+            try{HttpURLConnection c=local("/health");c.setReadTimeout(1000);try{if(c.getResponseCode()==200){ready=true;break;}}finally{c.disconnect();}}catch(IOException ignored){}
+            Thread.sleep(800);
+        }
+        if(closed||requestedVariant>=0||downloadCommand==2||(qaRecovery&&deviceSelfTestCancel))throw new InterruptedIOException("Engine startup interrupted");
+        if(!ready)throw new IOException("Model startup timed out");
+        activeModelFile=file;
     }
     private String jobKey(int chosen){return "model_download_id_"+modelStorageKey(chosen);}
     private long modelJob(int chosen){return getPreferences(MODE_PRIVATE).getLong(jobKey(chosen),-1);}
@@ -2597,9 +2612,39 @@ public final class MainActivity extends Activity {
             return summarizeKnowledgeSection(input,model,instruction,tokens,timeout);
         }finally{if(lock!=null&&lock.isHeld())lock.release();}
     }
+    /** Full-profile, synthetic request only. The suite owns the engine; never interrupt a user request. */
+    private long verifyNativeEngineRecovery(int model)throws Exception{
+        if(!deviceSelfTestRunning||!libraryBusy||generating||deviceSelfTestCancel||closed||!ready)throw new PhoneSelfTest.InferenceUnavailable();
+        final Process old=engine;final File cached=activeModelFile;final long oldSession=engineSession;
+        if(old==null||!old.isAlive()||cached==null||!cached.isFile())throw new PhoneSelfTest.InferenceUnavailable();
+        long started=SystemClock.elapsedRealtime();java.util.concurrent.atomic.AtomicBoolean injected=new java.util.concurrent.atomic.AtomicBoolean();
+        android.os.PowerManager.WakeLock lock=null;
+        try{
+            try{android.os.PowerManager power=(android.os.PowerManager)getSystemService(POWER_SERVICE);if(power!=null){lock=power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,"ORAK:NativeRecoveryQA");lock.setReferenceCounted(false);lock.acquire(280000L);}}catch(RuntimeException ignored){}
+            boolean rejected=false;
+            try{
+                summarizeKnowledgeSection("List the numbers from one to two hundred, one per line.",model,"Return the requested sequence without explanation.",256,45000L,()->{
+                    if(deviceSelfTestCancel||closed||!old.isAlive())return;
+                    injected.set(true);old.destroyForcibly();cancelCurationCall();
+                });
+            }catch(Exception failure){rejected=true;}
+            if(deviceSelfTestCancel||closed)throw new PhoneSelfTest.InferenceUnavailable();
+            if(!injected.get())throw new IOException("Native recovery fault not reached");
+            if(!old.waitFor(5,TimeUnit.SECONDS))throw new IOException("Interrupted native child did not exit");
+            // Do not run a second model instance. Re-launch the exact cached weights with the real startup path.
+            stopEngine();state("Device self-tests · reloading native model",BrainView.LOAD);
+            try{launchNativeEngine(cached,model,true);}catch(Exception failure){stopEngine();throw failure;}
+            if(engine==old||engineSession<=oldSession||!ready||engine==null||!engine.isAlive())throw new IOException("Native engine recovery did not create a healthy session");
+            if(!rejected)throw new IOException("Interrupted native response incorrectly reported completion");
+            String answer=runSelfTestInference("What is 6 times 7?",model,"Reply only with the number.",16,30000L);
+            if(!answer.trim().matches("42[.\\s]*"))throw new IOException("Recovered model did not produce expected arithmetic");
+            return SystemClock.elapsedRealtime()-started;
+        }finally{if(injected.get()&&engine==old)stopEngine();else if(!closed&&engine!=null&&!engine.isAlive())ready=false;if(lock!=null&&lock.isHeld())lock.release();}
+    }
     private String summarizeKnowledgeSection(String transcript,int model,String instruction)throws Exception{return summarizeKnowledgeSection(transcript,model,instruction,512);}
     private String summarizeKnowledgeSection(String transcript,int model,String instruction,int maxTokens)throws Exception{return summarizeKnowledgeSection(transcript,model,instruction,maxTokens,180000L);}
-    private String summarizeKnowledgeSection(String transcript,int model,String instruction,int maxTokens,long maxDuration)throws Exception{
+    private String summarizeKnowledgeSection(String transcript,int model,String instruction,int maxTokens,long maxDuration)throws Exception{return summarizeKnowledgeSection(transcript,model,instruction,maxTokens,maxDuration,null);}
+    private String summarizeKnowledgeSection(String transcript,int model,String instruction,int maxTokens,long maxDuration,Runnable firstContentHook)throws Exception{
         JSONObject request=new JSONObject().put("model","dory").put("stream",true).put("temperature",0.25).put("max_tokens",maxTokens).put("messages",new JSONArray().put(message("system",instruction)).put(message("user",transcript)));
         if(dory(model))request.put("reasoning_budget_tokens",0).put("chat_template_kwargs",new JSONObject().put("enable_thinking",false));
         final long started=SystemClock.elapsedRealtime(),startedUptime=SystemClock.uptimeMillis();long first=-1,last=-1;int chunks=0;String phase="connect/request";int reasoningChars=0,events=0;long lastEvent=-1;java.util.concurrent.atomic.AtomicBoolean deadline=new java.util.concurrent.atomic.AtomicBoolean(false);java.util.concurrent.atomic.AtomicLong lastUseful=new java.util.concurrent.atomic.AtomicLong(0);java.util.concurrent.atomic.AtomicReference<String> timeoutReason=new java.util.concurrent.atomic.AtomicReference<>("");final boolean optionalPass=maxDuration<=45000L;final long hardLimit=(optionalPass||deviceSelfTestRunning)?maxDuration:InferencePolicy.TOTAL_MS;StringBuilder result=new StringBuilder();CurationTransport.Terminal terminal=new CurationTransport.Terminal();boolean reset=false;
@@ -2619,7 +2664,7 @@ public final class MainActivity extends Activity {
                     events++;lastEvent=tick;JSONObject event=new JSONObject(data);if(event.has("error")){reset=true;throw new IOException("Curation engine stream error");}
                     JSONArray choices=event.optJSONArray("choices");if(choices==null||choices.length()==0)continue;JSONObject choice=choices.getJSONObject(0);JSONObject delta=choice.optJSONObject("delta");
                     if(delta!=null){String reasoning=delta.optString("reasoning_content","");if(!reasoning.isEmpty()&&!"null".equals(reasoning)){reasoningChars+=reasoning.length();lastUseful.set(tick);if(first<0)phase="reasoning before first content";}if(tick-lastLogged>=15000&&first<0){lastLogged=tick;log("Curation stream heartbeat · events="+events+" · reasoningChars="+reasoningChars+" · elapsedMs="+(tick-started));}}
-                    if(delta!=null&&!delta.isNull("content")){String value=delta.optString("content","");if(!value.isEmpty()){result.append(value);chunks++;last=tick;lastUseful.set(tick);if(first<0){first=last;phase="stream content";log("Curation first content · ms="+(first-started));}if(!curationTask.isEmpty()){curationOutput=result.length();curationLastOutput=last;}if(tick-lastLogged>=15000){lastLogged=tick;log("Curation inference heartbeat · elapsedMs="+(tick-started)+" · contentChunks="+chunks+" · outputChars="+result.length());}}}
+                    if(delta!=null&&!delta.isNull("content")){String value=delta.optString("content","");if(!value.isEmpty()){result.append(value);chunks++;last=tick;lastUseful.set(tick);if(first<0){first=last;phase="stream content";log("Curation first content · ms="+(first-started));if(firstContentHook!=null)firstContentHook.run();}if(!curationTask.isEmpty()){curationOutput=result.length();curationLastOutput=last;}if(tick-lastLogged>=15000){lastLogged=tick;log("Curation inference heartbeat · elapsedMs="+(tick-started)+" · contentChunks="+chunks+" · outputChars="+result.length());}}}
                     terminal.observe(choice);if(terminal.finished())log("Curation finish reason="+terminal.reason());
                 }
             }
@@ -3052,6 +3097,6 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);boolean granted=g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED;if(r==12){EditText field=pendingDialogPermissionField;Button button=pendingDialogPermissionButton;pendingDialogPermissionField=null;pendingDialogPermissionButton=null;if(granted&&field!=null&&button!=null&&field.isAttachedToWindow())dictateInto(field,button);return;}if(granted){if(r==10)dictate();else if(r==11)startMeeting();}}
     private void startGenerationProtection(){if(!foreground)return;try{startForegroundService(new Intent(this,GenerationService.class));log("Generation foreground service requested");}catch(Exception e){log("Foreground generation protection unavailable: "+e.getClass().getSimpleName());}}
     private void stopGenerationProtection(){try{stopService(new Intent(this,GenerationService.class));}catch(Exception ignored){}}
-    private void stopEngine(){Process p=engine;if(p!=null)p.destroyForcibly();engine=null;ready=false;}
+    private void stopEngine(){Process p=engine;if(p!=null){lastStoppedEngine=p;p.destroyForcibly();}engine=null;activeModelFile=null;ready=false;}
     @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();chatCheckpoints.close();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;cancelCurationCall();stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();selfTestWorker.shutdown();chatDeletionWorker.shutdown();imageWorker.shutdownNow();previewWorker.shutdownNow();knowledgeReader.shutdownNow();navigationReader.shutdownNow();diagnosticWriter.shutdownNow();defectReader.shutdownNow();defectUploader.shutdownNow();super.onDestroy();}
 }

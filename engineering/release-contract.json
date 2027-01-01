@@ -37,11 +37,12 @@
     },
     {
       "number": 133,
-      "summary": "A native model failure that stops the engine now preserves the real failed receipt and allows a single persisted same-profile automatic retry once the engine is ready, instead of leaving subsequent tests unrun.",
+      "summary": "Specific original arithmetic regression closed on phone-generated v88 LLM-001 PASS-after-v83-failure receipt (1161ms). Current native recovery retains bounded wake protection, real hard deadline and same-profile retry; shared startup waits for old child exit. New LLM-005 verifies actual interrupted native request and restart on the next physical-device run.",
       "checks": [
         "LLM-001",
         "LLM-004",
-        "ISO-004"
+        "ISO-004",
+        "LLM-005"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/MainActivity.java",
@@ -79,18 +80,20 @@
     },
     {
       "number": 146,
-      "summary": "37 controlled fault scenarios now include real isolated AtomicFile start-write and rename failures and actual malformed APK archive rejection via the production Android preflight. Require exact per-check fault receipts, not green helper assertions.",
+      "summary": "38 controlled fault scenarios include real native child termination after synthetic output, active transport cancellation, rejected response, old-child exit, same cached model restart and arithmetic. Exact fault receipts required. Actual installed-device measurement remains pending.",
       "checks": [
         "CHAT-007",
         "CHAT-010",
         "ISO-004",
         "UI-010",
-        "UPD-004"
+        "UPD-004",
+        "LLM-005"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
         "scripts/engineering-release-gate.py",
-        "app/src/main/java/ie/dory/pocket/UpdateEvidence.java"
+        "app/src/main/java/ie/dory/pocket/UpdateEvidence.java",
+        "app/src/main/java/ie/dory/pocket/MainActivity.java"
       ]
     },
     {
@@ -125,6 +128,20 @@
         "app/src/main/java/ie/dory/pocket/MainActivity.java",
         "app/src/main/java/ie/dory/pocket/UpdateEvidence.java"
       ]
+    },
+    {
+      "number": 141,
+      "summary": "Add full-profile real native engine restart to the onboard acceptance programme; 42 requirements, 134 distinct checks, 182 requirement links. No device pass credited until actual installed-build execution.",
+      "checks": [
+        "LLM-005",
+        "UI-012",
+        "DEF-012"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
+        "scripts/engineering-release-gate.py"
+      ]
     }
   ],
   "review": {
@@ -132,9 +149,10 @@
       "checks": [
         "UI-010",
         "UI-012",
-        "DEF-012"
+        "DEF-012",
+        "LLM-005"
       ],
-      "evidence": "42 requirements, 133 unique checks and 179 links. Existing native paging and journal fixtures now cover screenshot decode and main-looper availability under real contention; exact bidirectional source mapping enforced."
+      "evidence": "42 requirements, 134 unique checks, 110 smoke plus 24 full-only, 182 links; real native interruption/restart covers local inference, transport reliability and responsiveness. Static exact mapping not actual device coverage."
     },
     "defects": {
       "checks": [
@@ -152,9 +170,10 @@
         "RAG-004",
         "LLM-004",
         "UI-010",
-        "UPD-004"
+        "UPD-004",
+        "LLM-005"
       ],
-      "evidence": "37 mandatory controlled fault scenarios: actual malformed APK via production Android archive preflight and real isolated AtomicFile start-write and replacement failures, exact prior bytes and recovery. No personal files touched."
+      "evidence": "38 explicit controlled faults: real native child killed after synthetic output and actual transport cancelled; reject incomplete output; wait for termination, launch exact cached model through shared production startup and verify arithmetic. Controlled test not a public synthetic failure."
     },
     "ai_quality": {
       "checks": [
@@ -169,9 +188,10 @@
         "CHAT-007",
         "CHAT-009",
         "CHAT-010",
-        "ISO-004"
+        "ISO-004",
+        "LLM-005"
       ],
-      "evidence": "Explicit encrypted file sync plus newly committed identity check prevents false durability; failures preserve prior ciphertext and retry remains possible; bounded engine recovery."
+      "evidence": "Real native launch waits for the prior process to exit before allocating weights again. Full synthetic recovery uses shared boot path, bounded deadlines and no concurrent second model; original LLM-001 has v88 historical actual PASS, new installed-build results pending."
     },
     "performance": {
       "checks": [
@@ -213,18 +233,14 @@
       "checks": [
         "TUT-009",
         "RAG-004",
-        "LLM-001"
+        "LLM-001",
+        "LLM-005"
       ],
-      "evidence": "Require actual phone smoke and full regression plus source-specific native model answer; no developer-run app tests."
+      "evidence": "Actual phone v88 LLM-001 recovery receipt supports closure of the observed arithmetic defect only. New real native interruption and restart, all current-version smoke/full, signed upgrade and guided hardware receipts still required. No developer app tests."
     }
   },
   "release_ready": false,
   "backlog": [
-    {
-      "number": 133,
-      "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Native timeout root cause still unproven; persisted bounded post-engine-death profile recovery now staged, original failure remains reported."
-    },
     {
       "number": 134,
       "state": "DEVICE_PENDING",
@@ -263,7 +279,7 @@
     {
       "number": 141,
       "state": "IMPLEMENTATION_OPEN",
-      "evidence": "All requirements mapped; unattended actual hardware acceptance and meaningful regression execution remain outstanding."
+      "evidence": "134 real executable checks and 182 requirement mappings; added real native restart. Guided hardware and installed release evidence, automatic readiness and avoidable NoRun analysis remain outstanding."
     },
     {
       "number": 142,
@@ -287,8 +303,8 @@
     },
     {
       "number": 146,
-      "state": "IMPLEMENTATION_OPEN",
-      "evidence": "37 controlled faults including real isolated disk write/rename and malformed APK rejection through Android archive preflight. Additional native-engine interruption and device lifecycle acceptance work remains; actual measured receipts required."
+      "state": "DEVICE_PENDING",
+      "evidence": "38 explicit controlled faults across retrieval, encrypted storage/deletion, APK preflight, privacy, reporting and recovery. Real full-profile native child kill/cancel/restart check now implemented alongside real secondary-process death and persisted scheduler checks. Physical detected/total receipts outstanding."
     },
     {
       "number": 147,
