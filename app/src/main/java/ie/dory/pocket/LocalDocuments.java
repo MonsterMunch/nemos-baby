@@ -966,11 +966,12 @@ final class LocalDocuments {
     private static final int VECTOR_LIMIT=20000;
     int[] semanticCounts()throws Exception{try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT (SELECT COUNT(*) FROM semantic_vectors),(SELECT COUNT(*) FROM chunks)",null)){return c.moveToFirst()?new int[]{c.getInt(0),c.getInt(1)}:new int[]{0,0};}}
     void clearSemantic()throws Exception{try(SQLiteDatabase db=database()){db.delete("semantic_vectors",null,null);}VectorCrypto.reset(context,qa);}
-    int indexSemanticBatch(int limit)throws Exception{
-        if(!SemanticEncoder.ready(context)||dir.getUsableSpace()<RESERVE+4L*1024*1024)return 0;
+    int indexSemanticBatch(int limit)throws Exception{return indexSemanticBatch(limit,()->true);}
+    int indexSemanticBatch(int limit,java.util.function.BooleanSupplier keepGoing)throws Exception{
+        if(!keepGoing.getAsBoolean()||!SemanticEncoder.ready(context)||dir.getUsableSpace()<RESERVE+4L*1024*1024)return 0;
         int[] counts=semanticCounts();int allowance=Math.min(limit,VECTOR_LIMIT-counts[0]);if(allowance<=0||counts[0]>=counts[1])return 0;
         ArrayList<Match> pending=new ArrayList<>();try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT c.doc,c.part FROM chunks c LEFT JOIN semantic_vectors v ON c.doc=v.doc AND c.part=v.part WHERE v.doc IS NULL ORDER BY c.doc,c.part LIMIT ?",new String[]{String.valueOf(allowance)})){while(c.moveToNext())pending.add(new Match(c.getString(0),c.getInt(1)));}
-        if(pending.isEmpty())return 0;VectorCrypto crypto=new VectorCrypto(context,qa);int completed=0;try(SemanticEncoder encoder=new SemanticEncoder(context);SQLiteDatabase db=database()){String last="";JSONObject doc=null;for(Match m:pending){if(Thread.currentThread().isInterrupted())break;if(!last.equals(m.id)){doc=read(m.id);last=m.id;}if(doc==null)continue;String text=doc.getJSONArray("chunks").getJSONObject(m.part).getString("text");float[] vector=encoder.encode(text);db.execSQL("INSERT OR REPLACE INTO semantic_vectors(doc,part,vector) SELECT doc,part,? FROM chunks WHERE doc=? AND part=?",new Object[]{crypto.encrypt(m.id,m.part,vector),m.id,m.part});completed++;}}
+        if(pending.isEmpty())return 0;VectorCrypto crypto=new VectorCrypto(context,qa);int completed=0;try(SemanticEncoder encoder=new SemanticEncoder(context);SQLiteDatabase db=database()){String last="";JSONObject doc=null;for(Match m:pending){if(Thread.currentThread().isInterrupted()||!keepGoing.getAsBoolean())break;if(!last.equals(m.id)){doc=read(m.id);last=m.id;}if(doc==null)continue;String text=doc.getJSONArray("chunks").getJSONObject(m.part).getString("text");float[] vector=encoder.encode(text);db.execSQL("INSERT OR REPLACE INTO semantic_vectors(doc,part,vector) SELECT doc,part,? FROM chunks WHERE doc=? AND part=?",new Object[]{crypto.encrypt(m.id,m.part,vector),m.id,m.part});completed++;}}
         return completed;
     }
     JSONArray searchHybrid(String query,int limit)throws Exception{return searchHybrid(query,limit,stage->{});}

@@ -599,6 +599,28 @@ final class PhoneSelfTest {
                 require(ChatVault.isolatedAcceptance(context,false).read(id).getJSONArray("messages").getJSONObject(3).optBoolean("complete"),"retry completion not preserved");
             }finally{cv.delete(id);}
         });
+        check("CHAT-007","Background checkpoint snapshots and explicit save ordering",()->{
+            needs(reset,"fixture reset failed");String id=UUID.randomUUID().toString();ChatCheckpointWriter writer=new ChatCheckpointWriter();
+            java.util.concurrent.CountDownLatch gate=new java.util.concurrent.CountDownLatch(1),entered=new java.util.concurrent.CountDownLatch(1);java.util.concurrent.atomic.AtomicReference<Exception> failure=new java.util.concurrent.atomic.AtomicReference<>();
+            try{JSONObject source=chatFixture(id).put("draft","Original synthetic draft");
+                require(writer.submit(cv,source.toString(),()->{entered.countDown();try{return gate.await(5,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();return false;}},failure::set),"checkpoint not scheduled");
+                require(entered.await(5,java.util.concurrent.TimeUnit.SECONDS)&&!writer.available(),"background checkpoint did not remain pending");
+                source.put("draft","New synthetic draft");
+                require(!writer.submit(cv,source.toString(),()->true,failure::set),"second snapshot bypassed pending write");
+                gate.countDown();writer.await();require(failure.get()==null&&cv.read(id).getString("draft").equals("Original synthetic draft"),"checkpoint was not immutable");
+                cv.save(source,true);require(ChatVault.isolatedAcceptance(context,false).read(id).getString("draft").equals("New synthetic draft"),"explicit save lost to background checkpoint");
+            }finally{gate.countDown();writer.await();writer.close();cv.delete(id);}
+        });
+        check("CHAT-008","Pending deletion suppresses delayed background chat checkpoint",()->{
+            needs(reset,"fixture reset failed");String id=UUID.randomUUID().toString();ChatCheckpointWriter writer=new ChatCheckpointWriter();
+            SharedPreferences pending=context.getSharedPreferences("orak-qa-checkpoint-delete",Context.MODE_PRIVATE);require(pending.edit().clear().commit(),"deletion fixture reset failed");
+            java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),gate=new java.util.concurrent.CountDownLatch(1);
+            try{JSONObject source=chatFixture(id);cv.save(source,true);
+                require(writer.submit(cv,source.put("draft","Delayed fixture").toString(),()->{entered.countDown();try{return gate.await(5,java.util.concurrent.TimeUnit.SECONDS)&&!ChatCheckpointWriter.deletionPending(pending,id);}catch(InterruptedException e){Thread.currentThread().interrupt();return false;}},error->{ }),"checkpoint not scheduled");
+                require(entered.await(5,java.util.concurrent.TimeUnit.SECONDS)&&pending.edit().putBoolean(id,true).commit(),"deletion request not durable");gate.countDown();writer.await();
+                require(!cv.read(id).has("draft")&&cv.delete(id),"pending checkpoint wrote after durable deletion request");require(ChatVault.isolatedAcceptance(context,false).read(id)==null,"delayed checkpoint resurrected deleted key");
+            }finally{gate.countDown();writer.await();writer.close();cv.delete(id);pending.edit().clear().commit();}
+        });
         check("CHAT-006","Production chat deletion removes derived evidence and receipts",()->{
             needs(reset,"fixture reset failed");String id=UUID.randomUUID().toString(),keep=UUID.randomUUID().toString();
             SharedPreferences tasks=context.getSharedPreferences("orak-qa-chat-delete-receipts",Context.MODE_PRIVATE);require(tasks.edit().clear().commit(),"delete fixture reset failed");
@@ -818,9 +840,19 @@ final class PhoneSelfTest {
                     JSONArray hits=reopened.searchHybrid("espresso kiosk",5);sourceHits(reopened,hits);for(int i=0;i<hits.length();i++)require("chat:qa-vector-b".equals(reopened.detail(hits.getJSONObject(i).getString("id")).optString("origin")),"orphaned vector source");
                 }finally{semantic.clear();}
             });
+            check("SEM-006","Semantic indexing yields at passage boundary and resumes",()->{
+                needs(SemanticEncoder.ready(context),"downloaded verified MiniLM required");LocalDocuments semantic=LocalDocuments.isolatedSemanticAcceptance(context);
+                try{semantic.clear();semantic.importKnowledgeEntry("chat:qa-semantic-yield","one","Synthetic A","Quivar apple orchard.","");semantic.importKnowledgeEntry("chat:qa-semantic-yield","two","Synthetic B","Bolmora espresso kiosk.","");
+                    java.util.concurrent.atomic.AtomicInteger calls=new java.util.concurrent.atomic.AtomicInteger();
+                    require(semantic.indexSemanticBatch(4,()->calls.getAndIncrement()<2)==1&&semantic.semanticCounts()[0]==1,"index did not yield at passage boundary");
+                    require(semantic.indexSemanticBatch(4)==1&&semantic.semanticCounts()[0]==2&&semantic.indexSemanticBatch(4)==0,"yielded semantic passage failed to resume");
+                }finally{semantic.clear();}
+            });
         }else{blocked("LLM-002","Long meeting inference","full regression only");blocked("LLM-003","Temporal inference","full regression only");blocked("SEM-001","Embedding engine","full regression only");}
         if(full)speech(context);else blocked("ASR-002","Synthetic native speech pipeline","full regression only");
-        blocked("ASR-001","Live microphone transcription","requires explicit microphone interaction");
+        check("ASR-001","Guided actual microphone transcription",()->{
+            Boolean result=GuidedMicReceipt.result(context,context.getString(R.string.app_build_number));needs(result!=null,"requires explicit guided microphone check");require(result,"confirmed synthetic phrase not recognized");
+        });
         blocked("UI-001","Real touch and accessibility flows","requires Android UI instrumentation");
         blocked("RES-001","Process death during live recording","requires Android lifecycle instrumentation");
         blocked("MIG-002","Cross-package installation and restore","requires both installed packages and explicit transfer");
