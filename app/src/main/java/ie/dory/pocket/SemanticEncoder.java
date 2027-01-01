@@ -22,6 +22,7 @@ final class SemanticEncoder implements AutoCloseable {
     private Process process;private int port;
     private static File model(Context c){return new File(c.getNoBackupFilesDir(),"minilm-q8-"+HASH+".gguf");}
     static boolean ready(Context c){File f=model(c);return f.isFile()&&f.length()==MODEL_BYTES&&c.getSharedPreferences("semantic-model",0).getLong("verified",0)==f.lastModified();}
+    static boolean downloading(){return downloading;}
     static String status(Context c){return ready(c)?"MiniLM embedding model cached · 25 MB":status;}
     static synchronized void prefetch(Context c,boolean online){
         if(!online||ready(c)||downloading||SystemClock.elapsedRealtime()<nextAttempt)return;

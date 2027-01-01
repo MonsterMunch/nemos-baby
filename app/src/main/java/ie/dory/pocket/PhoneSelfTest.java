@@ -21,6 +21,40 @@ final class PhoneSelfTest {
     private interface Check { void run() throws Exception; }
     private static final class Blocked extends Exception { Blocked(String reason){super(reason);} }
     private static final class Assertion extends Exception {Assertion(String reason){super(reason);} }
+    // Catalogue of executable checks (including full-only and conditional acceptance).
+    // Keep in sync with check IDs and REQUIREMENTS-TRACEABILITY.md.
+    private static final Set<String> CHECK_IDS=Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList((
+        "ASR-001 ASR-002 ASR-003 ASR-004 ASR-005 ASR-006 BAK-001 BAK-002 BAK-003 CHAT-001 CHAT-002 CHAT-003" +" "+
+        "CHAT-004 CHAT-005 CHAT-006 CHAT-007 CHAT-008 CHAT-009 CUR-001 CUR-002 CUR-003 DEF-001 DEF-002 DEF-003" +" "+
+        "DEF-004 DEF-005 DEF-006 DEF-007 DEF-008 DEF-009 DEF-010 DEF-011 DEF-012 DEV-001 DEV-002 DOC-001" +" "+
+        "DOC-002 DOC-003 DOC-004 DOC-005 DOC-006 ENC-001 ENC-002 EXP-001 EXP-002 EXP-003 GAP-001 GAP-002" +" "+
+        "GAP-003 ISO-001 ISO-004 ISO-005 LLM-001 LLM-002 LLM-003 LLM-004 MIG-001 MIG-002 MOD-001 MOD-002" +" "+
+        "MOD-003 MTG-001 MTG-002 MTG-003 MTG-004 MTG-005 MTG-006 MTG-007 MTG-008 MTG-009 NOTE-001 NOTE-002" +" "+
+        "NOTE-003 POL-001 POL-002 POL-003 POL-004 POL-005 POL-006 RAG-001 RAG-002 RAG-003 RAG-004 RAG-005" +" "+
+        "RAG-006 RAG-007 RAG-008 RAG-009 RAG-010 REC-001 REC-002 REC-003 RES-001 SEM-001 SEM-002 SEM-004" +" "+
+        "SEM-005 SEM-006 TTS-001 TTS-002 TTS-003 TUT-001 TUT-002 TUT-003 TUT-004 TUT-005 TUT-006 TUT-007" +" "+
+        "TUT-008 TUT-009 UI-001 UI-002 UI-003 UI-004 UI-005 UI-006 UI-007 UI-008 UI-009 UI-010" +" "+
+        "UI-011 UPD-001 UPD-002 UPD-003 UPD-004 UPD-005 UPD-006 UPD-007 WEB-001 WEB-002 WEB-003").split(" "))));
+    static final class Totals {
+        final int pass,fail,noRun,blocked,harnessFailures;
+        Totals(int pass,int fail,int noRun,int blocked,int harnessFailures){this.pass=pass;this.fail=fail;this.noRun=noRun;this.blocked=blocked;this.harnessFailures=harnessFailures;}
+        String label(){return "Pass: "+pass+"  Fail: "+fail+"  NoRun: "+noRun;}
+    }
+    static Totals totals(String report){
+        Map<String,String> latest=new HashMap<>();
+        for(String line:report.split("\\R")){
+            int space=line.indexOf(' '),colon=line.indexOf(": ");if(space<=0||colon<=space)continue;
+            String id=line.substring(0,space),status=line.substring(colon+2);
+            if(CHECK_IDS.contains(id)||id.matches("SYS-\\d+|ISO-00[23]|SEM-003"))latest.put(id,status);
+        }
+        int pass=0,fail=0,blocked=0,harness=0;
+        for(Map.Entry<String,String> row:latest.entrySet()){
+            String value=row.getValue();
+            if(!CHECK_IDS.contains(row.getKey())){if(value.startsWith("FAIL"))harness++;continue;}
+            if(value.startsWith("PASS"))pass++;else if(value.startsWith("FAIL"))fail++;else if(value.startsWith("BLOCKED"))blocked++;
+        }
+        return new Totals(pass,fail,CHECK_IDS.size()-pass-fail,blocked,harness);
+    }
     private final StringBuilder report=new StringBuilder();
     private final Consumer<String> progress;
     private final BooleanSupplier cancelled;
@@ -611,6 +645,10 @@ final class PhoneSelfTest {
             require(DictationDraft.merge("Existing draft\n","final").equals("Existing draft\nfinal")&&DictationDraft.merge("Existing draft"," ").equals("Existing draft"),"whitespace or empty speech lost draft");
         });
         check("UI-010","Dashboard progress retains completed result prefix",()->{
+            Totals empty=totals("");require(empty.pass==0&&empty.fail==0&&empty.noRun==CHECK_IDS.size(),"empty run does not show all checks as NoRun");
+            Totals mixed=totals("POL-001 First: PASS · 1ms\nPOL-002 Second: FAIL (fixture)\nPOL-003 Third: BLOCKED (fixture)\nPOL-004 Fourth: RUNNING\nISO-003 Cleanup: PASS\nSYS-001 Runner: FAIL (fixture)\n");
+            require(mixed.pass==1&&mixed.fail==1&&mixed.noRun==CHECK_IDS.size()-2&&mixed.blocked==1&&mixed.harnessFailures==1&&mixed.label().startsWith("Pass: 1  Fail: 1  NoRun: "),"summary counts incomplete, blocked or harness result incorrectly");
+            Totals duplicate=totals("POL-001 First: RUNNING\nPOL-001 First: PASS\nPOL-001 First: PASS\n");require(duplicate.pass==1&&duplicate.noRun==CHECK_IDS.size()-1,"duplicate check counted more than once");
             MainActivity activity=qaActivity();require(onMain(()->{
                 android.widget.LinearLayout list=new android.widget.LinearLayout(activity);List<String> old=new ArrayList<>();
                 java.util.function.Function<String,android.view.View> factory=line->{android.widget.TextView row=new android.widget.TextView(activity);row.setText(line);return row;};

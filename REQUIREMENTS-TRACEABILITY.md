@@ -140,7 +140,7 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 | LLM-004 | Cancel an in-flight local inference transport and release worker | Smoke + full | REQ-002, REQ-003 |
 | RAG-010 | Explicit distinct-identity decision persists without merge | Full only | REQ-026 |
 | SEM-005 | Semantic vector deletion and index reopen preserve unrelated source | Full only | REQ-024 |
-| UI-010 | Dashboard progress retains completed result prefix | Smoke + full | REQ-003, REQ-036 |
+| UI-010 | Dashboard progress retains completed result prefix and exact Pass/Fail/NoRun totals | Smoke + full | REQ-003, REQ-036 |
 | UI-011 | Native composer rendering during real isolated encrypted indexing | Full only | REQ-003 |
 | CHAT-009 | Ordered durable request and completion commits | Smoke + full | REQ-007, REQ-009 |
 | RES-001 | Actual isolated secondary process death after synthetic recording checkpoint | Full only | REQ-011, REQ-013 |
