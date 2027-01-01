@@ -90,7 +90,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService knowledgeReader=Executors.newSingleThreadExecutor();
     private final ExecutorService diagnosticWriter=Executors.newSingleThreadExecutor();
     private static final Object CHAT_DELETE_LOCK=new Object();private final ExecutorService chatDeletionWorker=Executors.newSingleThreadExecutor();private boolean chatDeletionRunning;private long nextChatDeletion;
-    private boolean deviceSelfTestRunning,deviceSelfTestRequested,deviceSelfTestFull;
+    private boolean deviceSelfTestRunning,deviceSelfTestRequested,deviceSelfTestFull,selfTestRecoveryPending;
     private volatile boolean deviceSelfTestCancel;
     private String liveSelfTestReport="";private LinearLayout selfTestRows;private TextView selfTestSummary;private Button selfTestDefectButton;
     private long nextMeetingSourceSync;
@@ -131,6 +131,7 @@ public final class MainActivity extends Activity {
         if(foreground)maybeSubmitDefects();
         if(foreground&&SystemClock.elapsedRealtime()>=diagnosticSyncAt){diagnosticSyncAt=SystemClock.elapsedRealtime()+120000;syncCurationReport(false);}
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!demoWritePending&&SystemClock.elapsedRealtime()>=nextMeetingSourceSync&&MeetingSourceIndex.pending(MainActivity.this)){nextMeetingSourceSync=SystemClock.elapsedRealtime()+60000;syncMeetingSources(false);}
+        if(foreground&&selfTestRecoveryPending&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!modelMaintenance){selfTestRecoveryPending=false;if(!ready&&installedModel(variant))boot();}
         if(foreground&&pendingOfflineTest&&ready&&!busy&&!libraryBusy)runOfflineSelfTest();
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!deviceSelfTestRunning&&(deviceSelfTestRequested||autoFullDue()||(getPreferences(MODE_PRIVATE).getBoolean("auto_selftest",true)&&!getString(R.string.app_build_number).equals(getPreferences(MODE_PRIVATE).getString("selftest_attempted_version",getPreferences(MODE_PRIVATE).getString("selftest_version",""))))))runDeviceSelfTest();
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextMeetingCuration){nextMeetingCuration=SystemClock.elapsedRealtime()+3000;curateNextMeeting();}
@@ -447,7 +448,7 @@ public final class MainActivity extends Activity {
     private boolean autoFullDue(){SharedPreferences p=getPreferences(MODE_PRIVATE);android.os.BatteryManager battery=(android.os.BatteryManager)getSystemService(BATTERY_SERVICE);return p.getBoolean("auto_selftest",true)&&p.getBoolean("auto_full_selftest",true)&&ready&&battery!=null&&battery.isCharging()&&(input==null||input.length()==0)&&!getString(R.string.app_build_number).equals(p.getString("selftest_attempted_full_version",""));}
     private long nextDefectUpload;private boolean defectUploadRunning;
     private void maybeSubmitDefects(){
-        if(defectUploadRunning||SystemClock.elapsedRealtime()<nextDefectUpload||!new DefectReporter(this).enabled())return;JSONArray entries=defects().entries();boolean pending=false;for(int i=0;i<entries.length();i++){JSONObject row=entries.optJSONObject(i);if(row!=null&&row.optInt("count")>row.optInt("reportedCount")){pending=true;break;}}if(!pending)return;nextDefectUpload=SystemClock.elapsedRealtime()+15*60*1000;defectUploadRunning=true;
+        if(defectUploadRunning||SystemClock.elapsedRealtime()<nextDefectUpload||!new DefectReporter(this).enabled())return;JSONArray entries=defects().entries();boolean pending=false;for(int i=0;i<entries.length();i++){JSONObject row=entries.optJSONObject(i);if(row!=null&&DefectJournal.pending(row)){pending=true;break;}}if(!pending)return;nextDefectUpload=SystemClock.elapsedRealtime()+15*60*1000;defectUploadRunning=true;
         knowledgeReader.execute(()->{try{new DefectReporter(this).submitPending(defects());}catch(Exception e){log("Automatic defect reporting deferred · "+e.getClass().getSimpleName());}finally{runOnUiThread(()->{defectUploadRunning=false;refreshSelfTestDefectCounter();});}});
     }
     private void runDeviceSelfTest(){
@@ -458,7 +459,7 @@ public final class MainActivity extends Activity {
         if(!prefs.edit().putString("selftest_attempted_version",version).putBoolean("selftest_interrupted",true).putString("selftest_mode",full?"Full regression":"Smoke").putString("selftest_partial","").commit()){
             deviceSelfTestRunning=false;libraryBusy=false;controls();state("Self-test checkpoint unavailable",BrainView.IDLE);return;
         }
-        final PhoneSelfTest.Inference inference=ready&&engine!=null&&engine.isAlive()?(input,instruction,tokens,timeout)->summarizeKnowledgeSection(input,model,instruction,tokens,timeout):null;
+        final PhoneSelfTest.Inference inference=ready&&engine!=null&&engine.isAlive()?(input,instruction,tokens,timeout)->runSelfTestInference(input,model,instruction,tokens,timeout):null;
         worker.execute(()->{
             String result;
             try{result=PhoneSelfTest.run(this,inference,full,report->{prefs.edit().putString("selftest_partial",report).commit();try{defects().capture(runId,version,full?"full":"smoke",report,System.currentTimeMillis());}catch(Exception e){log("Defect capture failed · "+e.getClass().getSimpleName());}runOnUiThread(()->{if(!closed){liveSelfTestReport=report;refreshSelfTestDashboard();maybeSubmitDefects();}});},()->deviceSelfTestCancel||closed);}
@@ -468,7 +469,7 @@ public final class MainActivity extends Activity {
             receipt.putString("selftest_version",version).putString("selftest_report",report).putLong("selftest_time",System.currentTimeMillis()).putBoolean("selftest_interrupted",false).putBoolean("selftest_cancelled",cancelled).remove("selftest_partial").commit();
             runOnUiThread(()->{
                 deviceSelfTestRunning=false;libraryBusy=false;liveSelfTestReport=report;refreshSelfTestDashboard();diagnosticSyncAt=0;nextDefectUpload=0;maybeSubmitDefects();
-                if(closed)return;log("Built-in device checks finished · version="+version+" · full="+full+" · cancelled="+cancelled);controls();state(ready?"Ready · offline":"Start model",BrainView.IDLE);
+                if(closed)return;if(inference!=null&&!ready)selfTestRecoveryPending=true;log("Built-in device checks finished · version="+version+" · full="+full+" · cancelled="+cancelled);controls();state(ready?"Ready · offline":"Start model",BrainView.IDLE);
             });
         });
     }
@@ -479,7 +480,7 @@ public final class MainActivity extends Activity {
         return prefs.getString("selftest_report","");
     }
     private void refreshSelfTestDefectCounter(){
-        if(selfTestDefectButton==null)return;JSONArray rows=defects().entries();int reported=0,pending=0;for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row==null)continue;if(row.optInt("issue")>0)reported++;if(row.optInt("count")>row.optInt("reportedCount"))pending++;}DefectReporter reporter=new DefectReporter(this);String mode=reporter.enabled()?"auto":reporter.configured()?"manual":"token required";selfTestDefectButton.setText("Captured "+rows.length()+" · GitHub "+reported+" · Pending "+pending+"\n"+mode);
+        if(selfTestDefectButton==null)return;JSONArray rows=defects().entries();int reported=0,pending=0;for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row==null)continue;if(row.optInt("issue")>0)reported++;if(DefectJournal.pending(row))pending++;}DefectReporter reporter=new DefectReporter(this);String mode=reporter.enabled()?"auto":reporter.configured()?"manual":"token required";selfTestDefectButton.setText("Captured "+rows.length()+" · GitHub "+reported+" · Pending "+pending+"\n"+mode);
     }
     private void refreshSelfTestDashboard(){
         refreshSelfTestDefectCounter();if(selfTestRows==null||selfTestSummary==null)return;
@@ -506,17 +507,17 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
     private void showCapturedDefect(JSONObject row){
-        LinearLayout form=tutorialBody();ScrollView scroll=new ScrollView(this);scroll.addView(form);form.addView(text(DefectJournal.body(row),14,TEXT));AlertDialog dialog=new AlertDialog.Builder(this).setTitle(row.optString("id")).setView(scroll).setNegativeButton("Back",(d,w)->showDefectInbox()).create();
+        LinearLayout form=tutorialBody();ScrollView scroll=new ScrollView(this);scroll.addView(form);form.addView(text(DefectJournal.body(row)+(row.optString("status").startsWith("PASS AFTER FAILURE")&&!row.optString("passVersion").isEmpty()?"\n\n"+DefectJournal.passBody(row):""),14,TEXT));AlertDialog dialog=new AlertDialog.Builder(this).setTitle(row.optString("id")).setView(scroll).setNegativeButton("Back",(d,w)->showDefectInbox()).create();
         if(row.optInt("issue")>0)tutorialAction(form,"Open GitHub issue","Existing report",ACCENT,()->openFeedbackUrl(row.optString("url")));
-        if(row.optInt("count")>row.optInt("reportedCount"))tutorialAction(form,"Submit failure report","GitHub reporting uses configured credentials or opens a preview draft.",MEETING_DEFERRED,()->{
-            DefectReporter reporter=new DefectReporter(this);if(!reporter.configured()){android.net.Uri uri=android.net.Uri.parse("https://github.com/MonsterMunch/orak/issues/new").buildUpon().appendQueryParameter("title",DefectJournal.title(row)).appendQueryParameter("body",DefectJournal.body(row)).build();openFeedbackUrl(uri.toString());return;}
+        if(DefectJournal.pending(row))tutorialAction(form,"Submit pending report","GitHub reporting uses configured credentials or opens a preview draft.",MEETING_DEFERRED,()->{
+            DefectReporter reporter=new DefectReporter(this);if(!reporter.configured()){if(row.optInt("issue")>0){openFeedbackUrl(row.optString("url"));return;}android.net.Uri uri=android.net.Uri.parse("https://github.com/MonsterMunch/orak/issues/new").buildUpon().appendQueryParameter("title",DefectJournal.title(row)).appendQueryParameter("body",DefectJournal.body(row)).build();openFeedbackUrl(uri.toString());return;}
             if(defectUploadRunning){Toast.makeText(this,"Report already being processed",Toast.LENGTH_SHORT).show();return;}defectUploadRunning=true;dialog.dismiss();knowledgeReader.execute(()->{boolean ok=false;try{reporter.submit(row,defects());ok=true;}catch(Exception e){log("Defect submission deferred · "+e.getClass().getSimpleName());}final boolean sent=ok;runOnUiThread(()->{defectUploadRunning=false;if(closed||!foreground)return;Toast.makeText(this,sent?"GitHub receipt saved":"Submission incomplete · retry later",Toast.LENGTH_LONG).show();showDefectInbox();});});
         });dialog.show();
     }
     private void showDefectReportingSettings(){
         DefectReporter reporter=new DefectReporter(this);LinearLayout form=tutorialBody();form.addView(text("For direct submission, create a fine-grained GitHub token restricted to MonsterMunch/orak, Issues read/write only. The token is encrypted in Android Keystore. Automatic reporting is optional; never sends personal source data.",14,TEXT));
         EditText token=new EditText(this);token.setSingleLine(true);token.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setHint(reporter.configured()?"Credential stored · enter only to replace":"Fine-grained GitHub token");form.addView(token);
-        CheckBox auto=new CheckBox(this);auto.setText("Automatically report new failures and recurrences");auto.setChecked(reporter.enabled());form.addView(auto);
+        CheckBox auto=new CheckBox(this);auto.setText("Automatically report failures, recurrences and recovery evidence");auto.setChecked(reporter.enabled());form.addView(auto);
         new AlertDialog.Builder(this).setTitle("Defect reporting settings").setView(form).setNegativeButton("Cancel",(d,w)->showDefectInbox()).setNeutralButton("Remove token",(d,w)->{try{reporter.clear();}catch(Exception e){Toast.makeText(this,"Could not remove credential",Toast.LENGTH_SHORT).show();}showDefectInbox();}).setPositiveButton("Save",(d,w)->{try{String value=token.getText().toString().trim();if(!value.isEmpty())reporter.configure(value,auto.isChecked());else reporter.setEnabled(auto.isChecked());token.setText("");nextDefectUpload=0;maybeSubmitDefects();}catch(Exception e){Toast.makeText(this,"Could not save reporting settings",Toast.LENGTH_LONG).show();}showDefectInbox();}).show();
     }
     private void showDeviceSelfTests(){
@@ -2220,12 +2221,23 @@ public final class MainActivity extends Activity {
             }});
         }});
     }
+    /** Keep the CPU awake for the bounded diagnostic request, not the entire device suite. */
+    private String runSelfTestInference(String input,int model,String instruction,int tokens,long timeout)throws Exception{
+        if(deviceSelfTestCancel||closed||!ready||engine==null||!engine.isAlive())throw new PhoneSelfTest.InferenceUnavailable();
+        android.os.PowerManager.WakeLock lock=null;
+        try{
+            try{android.os.PowerManager power=(android.os.PowerManager)getSystemService(POWER_SERVICE);
+                if(power!=null){lock=power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,"ORAK:SelfTestInference");lock.setReferenceCounted(false);lock.acquire(timeout+5000L);}
+            }catch(RuntimeException e){log("Self-test CPU protection unavailable · "+e.getClass().getSimpleName());}
+            return summarizeKnowledgeSection(input,model,instruction,tokens,timeout);
+        }finally{if(lock!=null&&lock.isHeld())lock.release();}
+    }
     private String summarizeKnowledgeSection(String transcript,int model,String instruction)throws Exception{return summarizeKnowledgeSection(transcript,model,instruction,512);}
     private String summarizeKnowledgeSection(String transcript,int model,String instruction,int maxTokens)throws Exception{return summarizeKnowledgeSection(transcript,model,instruction,maxTokens,180000L);}
     private String summarizeKnowledgeSection(String transcript,int model,String instruction,int maxTokens,long maxDuration)throws Exception{
         JSONObject request=new JSONObject().put("model","dory").put("stream",true).put("temperature",0.25).put("max_tokens",maxTokens).put("messages",new JSONArray().put(message("system",instruction)).put(message("user",transcript)));
         if(dory(model))request.put("reasoning_budget_tokens",0).put("chat_template_kwargs",new JSONObject().put("enable_thinking",false));
-        final long started=SystemClock.elapsedRealtime();long first=-1,last=-1;int chunks=0;String phase="connect/request";int reasoningChars=0,events=0;long lastEvent=-1;java.util.concurrent.atomic.AtomicBoolean deadline=new java.util.concurrent.atomic.AtomicBoolean(false);java.util.concurrent.atomic.AtomicLong lastUseful=new java.util.concurrent.atomic.AtomicLong(0);java.util.concurrent.atomic.AtomicReference<String> timeoutReason=new java.util.concurrent.atomic.AtomicReference<>("");final boolean optionalPass=maxDuration<=45000L;final long hardLimit=(optionalPass||deviceSelfTestRunning)?maxDuration:InferencePolicy.TOTAL_MS;StringBuilder result=new StringBuilder();boolean ended=false;boolean reset=false;
+        final long started=SystemClock.elapsedRealtime(),startedUptime=SystemClock.uptimeMillis();long first=-1,last=-1;int chunks=0;String phase="connect/request";int reasoningChars=0,events=0;long lastEvent=-1;java.util.concurrent.atomic.AtomicBoolean deadline=new java.util.concurrent.atomic.AtomicBoolean(false);java.util.concurrent.atomic.AtomicLong lastUseful=new java.util.concurrent.atomic.AtomicLong(0);java.util.concurrent.atomic.AtomicReference<String> timeoutReason=new java.util.concurrent.atomic.AtomicReference<>("");final boolean optionalPass=maxDuration<=45000L;final long hardLimit=(optionalPass||deviceSelfTestRunning)?maxDuration:InferencePolicy.TOTAL_MS;StringBuilder result=new StringBuilder();boolean ended=false;boolean reset=false;
         final long readTimeout=Math.min(95000L,maxDuration);
         okhttp3.OkHttpClient client=new okhttp3.OkHttpClient.Builder().connectTimeout(5000,java.util.concurrent.TimeUnit.MILLISECONDS).readTimeout(readTimeout,java.util.concurrent.TimeUnit.MILLISECONDS).callTimeout(hardLimit,java.util.concurrent.TimeUnit.MILLISECONDS).retryOnConnectionFailure(false).build();
         okhttp3.Request httpRequest=new okhttp3.Request.Builder().url("http://127.0.0.1:"+port+"/v1/chat/completions").header("Authorization","Bearer "+key).post(okhttp3.RequestBody.create(okhttp3.MediaType.parse("application/json; charset=utf-8"),request.toString())).build();
@@ -2250,11 +2262,17 @@ public final class MainActivity extends Activity {
             log("Curation inference complete · elapsedMs="+(SystemClock.elapsedRealtime()-started)+" · firstContentMs="+(first<0?-1:first-started)+" · contentChunks="+chunks+" · outputChars="+result.length());return result.toString().trim();
         }catch(Exception e){
             if(deadline.get()||e instanceof SocketTimeoutException||e instanceof java.net.ConnectException||e instanceof java.net.SocketException)reset=true;
-            if(e instanceof InterruptedIOException&&!closed&&!call.isCanceled())reset=true;
+            if(e instanceof InterruptedIOException&&!closed&&(!call.isCanceled()||(deviceSelfTestRunning&&!deviceSelfTestCancel)))reset=true;
             if(deadline.get()&&!closed)reset=true;
             getPreferences(MODE_PRIVATE).edit().putString("last_curation_failure","phase="+phase+" · "+e.getClass().getSimpleName()+" · elapsedMs="+(SystemClock.elapsedRealtime()-started)+" · firstContentMs="+(first<0?-1:first-started)+" · events="+events+" · outputChars="+result.length()+" · reason="+timeoutReason.get()+" · engineAlive="+(engine!=null&&engine.isAlive())).apply();
             log("Curation inference failed · phase="+phase+" · type="+e.getClass().getSimpleName()+" · elapsedMs="+(SystemClock.elapsedRealtime()-started)+" · firstContentMs="+(first<0?-1:first-started)+" · lastContentAgeMs="+(last<0?-1:SystemClock.elapsedRealtime()-last)+" · outputChars="+result.length()+" · events="+events+" · reasoningChars="+reasoningChars+" · lastEventAgeMs="+(lastEvent<0?-1:SystemClock.elapsedRealtime()-lastEvent)+" · deadline="+deadline.get()+" · timeoutReason="+timeoutReason.get()+" · session="+engineSession+" · engineAgeMs="+(SystemClock.elapsedRealtime()-engineStartedAt)+" · engineAlive="+(engine!=null&&engine.isAlive())+" · reset="+reset);
-            if(reset&&!closed){stopEngine();log("Curation stopped stalled local engine; will reload cached weights before retry");}throw e;
+            // The self-test shares only controlled phase/class/timing fields, never exception messages or model output.
+            long elapsed=SystemClock.elapsedRealtime()-started;
+            long suspended=Math.max(0L,elapsed-(SystemClock.uptimeMillis()-startedUptime));
+            String diagnostic=e.getClass().getSimpleName()+" · phase "+phase+" · elapsed "+elapsed+"ms · suspended "+suspended+"ms · limit "+hardLimit+"ms · events "+events+" · reset "+reset;
+            if(reset&&!closed){stopEngine();log("Curation stopped stalled local engine; will reload cached weights before retry");}
+            if(deviceSelfTestRunning)throw new PhoneSelfTest.InferenceFailure(diagnostic,e);
+            throw e;
         }finally{watchdog.cancel();call.cancel();if(activeCurationCall==call)activeCurationCall=null;client.connectionPool().evictAll();}
     }
 

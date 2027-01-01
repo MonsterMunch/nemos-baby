@@ -40,7 +40,7 @@ final class DefectReporter {
     /** Retry safe: first look for a previously created marker when no local receipt exists. */
     void submit(JSONObject row,DefectJournal journal)throws Exception{
         String id=row.getString("id");if(!id.matches("[A-Z]{2,6}-[0-9]{3}"))throw new IOException("Invalid check ID");
-        int occurrence=row.optInt("count");if(occurrence<=row.optInt("reportedCount"))return;String token=token();
+        int occurrence=row.optInt("count");if(!DefectJournal.pending(row))return;boolean failurePending=occurrence>row.optInt("reportedCount");String token=token();
         int issue=row.optInt("issue");String marker="ORAK-SELFTEST-"+id;
         if(issue==0){
             String query=URLEncoder.encode("repo:MonsterMunch/orak is:issue in:body "+marker,"UTF-8");
@@ -48,9 +48,21 @@ final class DefectReporter {
             JSONArray items=search.getJSONArray("items");for(int i=0;i<items.length();i++){JSONObject item=items.getJSONObject(i);if(item.optString("body").contains(marker)){issue=item.getInt("number");break;}}
         }
         if(issue==0){JSONObject result=new JSONObject(request(REPO+"/issues","POST",new JSONObject().put("title",DefectJournal.title(row)).put("body",DefectJournal.body(row)),token));issue=result.getInt("number");}
-        else {String commentMarker="ORAK-OCCURRENCE-"+id+"-"+occurrence+"-"+row.optString("lastRun");JSONArray comments=new JSONArray(request(REPO+"/issues/"+issue+"/comments?per_page=100&sort=created&direction=desc","GET",null,token));boolean exists=false;for(int i=0;i<comments.length();i++)if(comments.getJSONObject(i).optString("body").contains(commentMarker))exists=true;
+        else if(failurePending){String commentMarker="ORAK-OCCURRENCE-"+id+"-"+occurrence+"-"+row.optString("lastRun");JSONArray comments=new JSONArray(request(REPO+"/issues/"+issue+"/comments?per_page=100&sort=created&direction=desc","GET",null,token));boolean exists=false;for(int i=0;i<comments.length();i++)if(comments.getJSONObject(i).optString("body").contains(commentMarker))exists=true;
             if(!exists)request(REPO+"/issues/"+issue+"/comments","POST",new JSONObject().put("body",commentMarker+"\n\n"+DefectJournal.body(row)),token);}
         journal.reported(id,issue,"https://github.com/MonsterMunch/orak/issues/"+issue,occurrence);
+        if(DefectJournal.pendingPass(row)){
+            String version=row.getString("passVersion");int passCount=row.getInt("passCount");
+            // One evidence receipt per passing version and recorded failure count. Never closes an issue.
+            JSONObject target=new JSONObject(request(REPO+"/issues/"+issue,"GET",null,token));
+            if("open".equals(target.optString("state"))){
+                String passMarker="ORAK-PASS-"+id+"-"+version+"-"+passCount;
+                JSONArray comments=new JSONArray(request(REPO+"/issues/"+issue+"/comments?per_page=100&sort=created&direction=desc","GET",null,token));
+                boolean exists=false;for(int i=0;i<comments.length();i++)if(comments.getJSONObject(i).optString("body").contains(passMarker))exists=true;
+                if(!exists)request(REPO+"/issues/"+issue+"/comments","POST",new JSONObject().put("body",passMarker+"\n\n"+DefectJournal.passBody(row)),token);
+            }
+            journal.reportedPass(id,version,passCount);
+        }
     }
     /** A user-reviewed report, separate from source-free automatic self-test diagnostics. */
     int submitUserDefect(String requestId,String title,String description,String version)throws Exception{
@@ -63,5 +75,5 @@ final class DefectReporter {
         String body=marker+"\n\nUser-reviewed in-app defect report\nApp version: "+version+"\n\n"+description;
         JSONObject issue=new JSONObject(request(REPO+"/issues","POST",new JSONObject().put("title",title).put("body",body),credential));return issue.getInt("number");
     }
-    void submitPending(DefectJournal journal)throws Exception{if(!enabled())return;JSONArray rows=journal.entries();int count=0;for(int i=0;i<rows.length()&&count<5;i++){JSONObject row=rows.getJSONObject(i);if(row.optInt("count")>row.optInt("reportedCount")){submit(row,journal);count++;}}}
+    void submitPending(DefectJournal journal)throws Exception{if(!enabled())return;JSONArray rows=journal.entries();int count=0;for(int i=0;i<rows.length()&&count<5;i++){JSONObject row=rows.getJSONObject(i);if(DefectJournal.pending(row)){submit(row,journal);count++;}}}
 }
