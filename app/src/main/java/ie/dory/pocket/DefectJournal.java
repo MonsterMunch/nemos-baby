@@ -24,7 +24,7 @@ final class DefectJournal {
         JSONArray rows=read();boolean changed=false;
         for(String line:report.split("\\R")){Matcher match=LINE.matcher(line);if(!match.matches())continue;String id=match.group(1),status=match.group(3);JSONObject row=find(rows,id);
             if(status.equals("FAIL")){
-                if(row==null){if(rows.length()>=150)continue;row=new JSONObject().put("id",id).put("first",now).put("count",0);rows.put(row);}
+                if(row==null){row=new JSONObject().put("id",id).put("first",now).put("count",0);rows.put(row);}
                 if(run.equals(row.optString("lastRun")))continue;
                 JSONObject context=evidence.get(id);if(context!=null)row.put("diagnostics",context);else row.remove("diagnostics");
                 // Failure reason is from fixed isolated assertions or exception class, never raw source data.
