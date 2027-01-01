@@ -99,7 +99,7 @@ final class LocalDocuments {
             db.execSQL("CREATE TABLE IF NOT EXISTS gap_scanned(doc TEXT PRIMARY KEY)");
             db.execSQL("CREATE TABLE IF NOT EXISTS knowledge_gaps(sig TEXT PRIMARY KEY,doc TEXT NOT NULL,scope INTEGER NOT NULL,priority INTEGER NOT NULL,payload BLOB NOT NULL,decision INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL DEFAULT 0)");
             db.execSQL("CREATE INDEX IF NOT EXISTS knowledge_gaps_scope ON knowledge_gaps(scope,decision,priority)");
-            db.execSQL("CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY,chars INTEGER NOT NULL,parts INTEGER NOT NULL)");db.execSQL("CREATE TABLE IF NOT EXISTS source_scopes(doc TEXT PRIMARY KEY,tag TEXT NOT NULL)");db.execSQL("CREATE INDEX IF NOT EXISTS source_scopes_tag ON source_scopes(tag)");
+            db.execSQL("CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY,chars INTEGER NOT NULL,parts INTEGER NOT NULL)");db.execSQL("CREATE TABLE IF NOT EXISTS source_scopes(doc TEXT PRIMARY KEY,tag TEXT NOT NULL)");db.execSQL("CREATE INDEX IF NOT EXISTS source_scopes_tag ON source_scopes(tag)");db.execSQL("CREATE TABLE IF NOT EXISTS answer_scopes(doc TEXT PRIMARY KEY,tag TEXT NOT NULL)");db.execSQL("CREATE INDEX IF NOT EXISTS answer_scopes_tag ON answer_scopes(tag)");
             db.execSQL("CREATE TABLE IF NOT EXISTS chunks(doc TEXT NOT NULL,part INTEGER NOT NULL,len INTEGER NOT NULL,PRIMARY KEY(doc,part))");
             db.execSQL("CREATE TABLE IF NOT EXISTS postings(term TEXT NOT NULL,doc TEXT NOT NULL,part INTEGER NOT NULL,tf INTEGER NOT NULL,PRIMARY KEY(term,doc,part))");
             db.execSQL("CREATE INDEX IF NOT EXISTS postings_doc ON postings(doc)");db.execSQL("CREATE TABLE IF NOT EXISTS semantic_vectors(doc TEXT NOT NULL,part INTEGER NOT NULL,vector BLOB NOT NULL,PRIMARY KEY(doc,part))");
@@ -126,7 +126,7 @@ final class LocalDocuments {
         }catch(Exception e){db.close();throw e;}
     }}
     private void removeIndex(SQLiteDatabase db,String id){
-        db.delete("source_scopes","doc=?",new String[]{id});db.delete("knowledge_gaps","doc=?",new String[]{id});db.delete("gap_scanned","doc=?",new String[]{id});
+        db.delete("source_scopes","doc=?",new String[]{id});db.delete("answer_scopes","doc=?",new String[]{id});db.delete("knowledge_gaps","doc=?",new String[]{id});db.delete("gap_scanned","doc=?",new String[]{id});
         db.delete("model_evidence","doc=?",new String[]{id});db.delete("model_entity_origins","doc=?",new String[]{id});
         db.delete("entity_v2_scanned","doc=?",new String[]{id});db.delete("graph_v2_scanned","doc=?",new String[]{id});db.delete("graph_relations","doc=?",new String[]{id});db.delete("knowledge_claims","doc=?",new String[]{id});
         db.execSQL("DELETE FROM entity_aliases WHERE mention IN (SELECT rowid FROM entity_mentions WHERE doc=?)",new Object[]{id});db.delete("graph_edges","doc=?",new String[]{id});db.delete("graph_scanned","doc=?",new String[]{id});
@@ -143,17 +143,28 @@ final class LocalDocuments {
         for(String id:known)if(!files.contains(id)){db.beginTransaction();try{removeIndex(db,id);db.setTransactionSuccessful();}finally{db.endTransaction();}}
         for(String id:files)if(!known.contains(id)){JSONObject doc=read(id);if(doc!=null)indexDocument(db,doc);}ArrayList<String> missing=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT id FROM docs WHERE id NOT IN (SELECT doc FROM fingerprints)",null)){while(c.moveToNext())missing.add(c.getString(0));}for(String id:missing){JSONObject doc=read(id);if(doc!=null)db.execSQL("INSERT OR REPLACE INTO fingerprints(fingerprint,doc) VALUES(?,?)",new Object[]{fingerprint(termMac(),doc.getJSONArray("chunks")),id});}
         missing.clear();try(Cursor c=db.rawQuery("SELECT id FROM docs WHERE id NOT IN (SELECT doc FROM source_scopes)",null)){while(c.moveToNext())missing.add(c.getString(0));}Mac scopeMac=termMac();for(String id:missing){JSONObject doc=read(id);if(doc!=null)db.execSQL("INSERT OR REPLACE INTO source_scopes(doc,tag) VALUES(?,?)",new Object[]{id,scopeTag(scopeMac,demoDocument(doc))});}
+        missing.clear();try(Cursor c=db.rawQuery("SELECT id FROM docs WHERE id NOT IN (SELECT doc FROM answer_scopes)",null)){while(c.moveToNext())missing.add(c.getString(0));}for(String id:missing){JSONObject doc=read(id);if(doc!=null)db.execSQL("INSERT OR REPLACE INTO answer_scopes(doc,tag) VALUES(?,?)",new Object[]{id,answerScopeTag(scopeMac,doc)});}
+
     }
     private String hash(Mac mac,String term){
         byte[] bytes=mac.doFinal(term.getBytes(StandardCharsets.UTF_8)); StringBuilder hex=new StringBuilder(64);for(byte b:bytes){int v=b&255;hex.append("0123456789abcdef".charAt(v>>>4)).append("0123456789abcdef".charAt(v&15));}return hex.toString();
     }
     private String scopeTag(Mac mac,boolean demo){return hash(mac,demo?"source-scope-v1:demo":"source-scope-v1:personal");}
+    /** Chat answers and generated summaries are retained for browsing, never promoted to independent evidence. */
+    private static boolean primarySource(JSONObject doc){
+        String name=doc.optString("name").toLowerCase(Locale.ROOT),origin=doc.optString("origin").toLowerCase(Locale.ROOT);
+        if(origin.startsWith("chat:")||name.contains(" · ai notes")||name.startsWith("ai notes")||name.startsWith("web summary")||name.startsWith("web ai notes")||name.startsWith("confirmed · "))return false;
+        JSONArray parts=doc.optJSONArray("chunks");if(parts==null||parts.length()==0)return false;
+        for(int i=0;i<parts.length();i++){JSONObject part=parts.optJSONObject(i);if(part==null)return false;String location=part.optString("location").toLowerCase(Locale.ROOT);if(location.contains("ai notes")||location.contains("summary")||location.contains("ai research")||location.startsWith("turn "))return false;}
+        return true;
+    }
+    private String answerScopeTag(Mac mac,JSONObject doc){return primarySource(doc)?scopeTag(mac,demoDocument(doc)):hash(mac,"answer-scope-v1:derived");}
     private Mac termMac()throws Exception{Mac mac=Mac.getInstance("HmacSHA256");mac.init(indexKey);return mac;}
     private void indexDocument(SQLiteDatabase db,JSONObject doc)throws Exception{
         String id=doc.getString("id");JSONArray chunks=doc.getJSONArray("chunks");Mac mac=termMac();Map<String,String> memo=new HashMap<>();
         db.beginTransaction();try{
             removeIndex(db,id);
-            db.execSQL("INSERT INTO docs(id,chars,parts) VALUES(?,?,?)",new Object[]{id,doc.getInt("chars"),chunks.length()});db.execSQL("INSERT INTO source_scopes(doc,tag) VALUES(?,?)",new Object[]{id,scopeTag(mac,demoDocument(doc))});
+            db.execSQL("INSERT INTO docs(id,chars,parts) VALUES(?,?,?)",new Object[]{id,doc.getInt("chars"),chunks.length()});db.execSQL("INSERT INTO source_scopes(doc,tag) VALUES(?,?)",new Object[]{id,scopeTag(mac,demoDocument(doc))});db.execSQL("INSERT INTO answer_scopes(doc,tag) VALUES(?,?)",new Object[]{id,answerScopeTag(mac,doc)});
             db.execSQL("INSERT OR REPLACE INTO fingerprints(fingerprint,doc) VALUES(?,?)",new Object[]{fingerprint(mac,chunks),id});
             if(doc.has("origin"))db.execSQL("INSERT OR REPLACE INTO origins(origin,doc) VALUES(?,?)",new Object[]{hash(mac,doc.getString("origin")),id});
             if(doc.optString("origin").startsWith("web:"))db.execSQL("INSERT OR IGNORE INTO web_docs(doc) VALUES(?)",new Object[]{id});
@@ -491,18 +502,20 @@ final class LocalDocuments {
     }
     JSONArray search(String query)throws Exception{return search(query,3);}
     JSONArray search(String query,int limit)throws Exception{return search(query,limit,demoQuery(query));}
-    private JSONArray search(String query,int limit,boolean demo)throws Exception{
+    private JSONArray search(String query,int limit,boolean demo)throws Exception{return search(query,limit,demo,false);}
+    private JSONArray search(String query,int limit,boolean demo,boolean primary)throws Exception{
+        String scopeTable=primary?"answer_scopes":"source_scopes";
         Map<String,Integer> terms=tokens(query);if(terms.isEmpty())throw new IOException("Use a more specific document question");
         PriorityQueue<Match> top=new PriorityQueue<>(Comparator.comparingDouble(m->m.score));
         try(SQLiteDatabase db=database()){
             Mac mac=termMac();List<String> tags=new ArrayList<>();for(String term:new TreeSet<>(terms.keySet())){tags.add(hash(mac,term));if(tags.size()==48)break;}
             String placeholders=String.join(",",Collections.nCopies(tags.size(),"?"));String scope=scopeTag(mac,demo);tags.add(scope);String[] args=tags.toArray(new String[0]);
             long count=0;double avg=1;
-            try(Cursor c=db.rawQuery("SELECT COUNT(*),COALESCE(AVG(c.len),1) FROM chunks c JOIN source_scopes s ON c.doc=s.doc WHERE s.tag=?",new String[]{scope})){if(c.moveToFirst()){count=c.getLong(0);avg=Math.max(1,c.getDouble(1));}}
+            try(Cursor c=db.rawQuery("SELECT COUNT(*),COALESCE(AVG(c.len),1) FROM chunks c JOIN "+scopeTable+" s ON c.doc=s.doc WHERE s.tag=?",new String[]{scope})){if(c.moveToFirst()){count=c.getLong(0);avg=Math.max(1,c.getDouble(1));}}
             Map<String,Double> idf=new HashMap<>();
-            try(Cursor c=db.rawQuery("SELECT p.term,COUNT(*) FROM postings p JOIN source_scopes s ON p.doc=s.doc WHERE p.term IN ("+placeholders+") AND s.tag=? GROUP BY p.term",args)){while(c.moveToNext()){long df=c.getLong(1);idf.put(c.getString(0),Math.log(1+(count-df+.5)/(df+.5)));}}
+            try(Cursor c=db.rawQuery("SELECT p.term,COUNT(*) FROM postings p JOIN "+scopeTable+" s ON p.doc=s.doc WHERE p.term IN ("+placeholders+") AND s.tag=? GROUP BY p.term",args)){while(c.moveToNext()){long df=c.getLong(1);idf.put(c.getString(0),Math.log(1+(count-df+.5)/(df+.5)));}}
             Match current=null;
-            try(Cursor c=db.rawQuery("SELECT p.doc,p.part,p.term,p.tf,c.len FROM postings p JOIN chunks c ON c.doc=p.doc AND c.part=p.part JOIN source_scopes s ON p.doc=s.doc WHERE p.term IN ("+placeholders+") AND s.tag=? ORDER BY p.doc,p.part",args)){
+            try(Cursor c=db.rawQuery("SELECT p.doc,p.part,p.term,p.tf,c.len FROM postings p JOIN chunks c ON c.doc=p.doc AND c.part=p.part JOIN "+scopeTable+" s ON p.doc=s.doc WHERE p.term IN ("+placeholders+") AND s.tag=? ORDER BY p.doc,p.part",args)){
                 while(c.moveToNext()){String id=c.getString(0);int part=c.getInt(1);if(current==null||!id.equals(current.id)||part!=current.part){keep(top,current);current=new Match(id,part);}
                     double tf=c.getDouble(3),length=c.getDouble(4);current.score+=idf.getOrDefault(c.getString(2),0.0)*tf*2.2/(tf+1.2*(.25+.75*length/avg));}
                 keep(top,current);
@@ -510,7 +523,7 @@ final class LocalDocuments {
         }
         ArrayList<Match> ranked=new ArrayList<>(top);ranked.sort((a,b)->Double.compare(b.score,a.score));JSONArray result=new JSONArray();Set<String> unique=new HashSet<>();
         String lastId=null;JSONObject doc=null;
-        for(Match m:ranked){if(!m.id.equals(lastId)){doc=read(m.id);lastId=m.id;}if(doc==null||demoDocument(doc)!=demo)continue;JSONObject row=doc.getJSONArray("chunks").getJSONObject(m.part);String excerpt=row.getString("text");if(!unique.add(excerpt))continue;
+        for(Match m:ranked){if(!m.id.equals(lastId)){doc=read(m.id);lastId=m.id;}if(doc==null||demoDocument(doc)!=demo||(primary&&!primarySource(doc)))continue;JSONObject row=doc.getJSONArray("chunks").getJSONObject(m.part);String excerpt=row.getString("text");if(!unique.add(excerpt))continue;
             JSONObject hit=new JSONObject().put("id",m.id).put("part",m.part).put("title",doc.getString("name")).put("location",row.getString("location")).put("excerpt",excerpt);if(WebRetrieval.safeLink(row.optString("url")))hit.put("url",row.getString("url"));result.put(hit);if(result.length()>=Math.max(1,Math.min(30,limit)))break;}
         if(result.length()==0)throw new IOException("No relevant text in your local library; try other search terms");return result;
     }
@@ -637,7 +650,7 @@ final class LocalDocuments {
     private static String claimAad(int part,int seq){return "claim-v2:"+part+":"+seq;}
     private static boolean sourcePassage(JSONObject doc,JSONObject part){
         String name=doc.optString("name"),location=part.optString("location").toLowerCase(Locale.ROOT);
-        return !name.contains(" · AI notes")&&!name.startsWith("AI notes")&&!name.startsWith("Web summary ·")&&!name.startsWith("Web AI notes ·")&&!location.contains("ai notes")&&!location.contains("summary");
+        return !doc.optString("origin").startsWith("chat:")&&!name.contains(" · AI notes")&&!name.startsWith("AI notes")&&!name.startsWith("Web summary ·")&&!name.startsWith("Web AI notes ·")&&!location.contains("ai notes")&&!location.contains("summary");
     }
     /** Incremental graph projection; directed relation/claim payloads encrypted with source key.
      * Only opaque row pointers, keyed topic hashes and passage indexes remain queryable. */
@@ -924,15 +937,18 @@ final class LocalDocuments {
         final long row;final int depth;final String path;
         GraphStep(long row,int depth,String path){this.row=row;this.depth=depth;this.path=path;}
     }
-    JSONArray graphExpand(String query,JSONArray initial,boolean demo,java.util.function.Consumer<String> stage)throws Exception{synchronized(LocalDocuments.class){
+    JSONArray graphExpand(String query,JSONArray initial,boolean demo,java.util.function.Consumer<String> stage)throws Exception{return graphExpand(query,initial,demo,stage,false);}
+    private JSONArray graphExpand(String query,JSONArray initial,boolean demo,java.util.function.Consumer<String> stage,boolean primary)throws Exception{synchronized(LocalDocuments.class){
         JSONArray result=new JSONArray();try(SQLiteDatabase db=database()){
             Set<Long> seeds=graphSeeds(db,query,initial,demo);if(seeds.isEmpty())return result;
             stage.accept("GraphRAG · traversing source evidence");
             Identities ids=identities(db);ArrayDeque<GraphStep> todo=new ArrayDeque<>();Set<Long> visited=new HashSet<>();Set<String> passages=new HashSet<>();
             Set<String> initialKeys=new HashSet<>();for(int i=0;i<initial.length();i++){JSONObject h=initial.getJSONObject(i);initialKeys.add(h.getString("id")+":"+h.optInt("part"));}
             for(long seed:seeds)todo.add(new GraphStep(seed,0,""));
+            Map<String,JSONObject> checkedDocs=new HashMap<>();
             while(!todo.isEmpty()&&visited.size()<96&&result.length()<24){GraphStep step=todo.remove();long row=step.row;int depth=step.depth;if(!visited.add(row))continue;
                 JSONObject m=graphNode(db,ids,row);if(m==null||m.optBoolean("demo")!=demo)continue;
+                if(primary){JSONObject d=cachedDocument(checkedDocs,m.getString("id"));if(d==null||!primarySource(d))continue;}
                 String node=m.optString("label")+" ["+m.optString("title")+" · "+m.optString("location")+"]";
                 String path=step.path.isEmpty()?node:step.path+node;
                 String key=m.getString("id")+":"+m.optInt("part");
@@ -967,10 +983,10 @@ final class LocalDocuments {
             for(long row:path){JSONObject node=graphNode(db,ids,row);node.put("relationship",edges.getOrDefault(row,"Start · source mention"));out.put(node);}return out;
         }
     }}
-    private JSONArray graphFuse(String query,JSONArray lexical,JSONArray semantic,int limit,java.util.function.Consumer<String> stage)throws Exception{
+    private JSONArray graphFuse(String query,JSONArray lexical,JSONArray semantic,int limit,java.util.function.Consumer<String> stage,boolean primary)throws Exception{
         boolean demo=demoQuery(query);lexical=scoped(lexical,demo);semantic=scoped(semantic,demo);
         JSONArray initial=new JSONArray();for(JSONArray list:new JSONArray[]{lexical,semantic})for(int i=0;i<Math.min(10,list.length());i++)initial.put(list.get(i));
-        JSONArray graph=new JSONArray();try{graph=graphExpand(query,initial,demo,stage);}catch(Exception e){android.util.Log.w("NemoGraph","Graph retrieval deferred: "+e.getClass().getSimpleName());}
+        JSONArray graph=new JSONArray();try{graph=graphExpand(query,initial,demo,stage,primary);}catch(Exception e){android.util.Log.w("NemoGraph","Graph retrieval deferred: "+e.getClass().getSimpleName());}
         if(lexical.length()>0&&semantic.length()>0||graph.length()>0)stage.accept("Hybrid retrieval · reciprocal rank fusion");
         Map<String,Double> scores=new HashMap<>();Map<String,JSONObject> entries=new HashMap<>();
         for(JSONArray list:new JSONArray[]{lexical,semantic,graph})for(int i=0;i<list.length();i++){JSONObject h=list.getJSONObject(i);String k=h.getString("id")+":"+h.optInt("part");scores.merge(k,(list==graph?.8:1.0)/(20+i),Double::sum);entries.put(k,h);}
@@ -988,21 +1004,23 @@ final class LocalDocuments {
         return completed;
     }
     JSONArray searchHybrid(String query,int limit)throws Exception{return searchHybrid(query,limit,stage->{});}
-    JSONArray searchHybrid(String query,int limit,java.util.function.Consumer<String> stage)throws Exception{
-        stage.accept("BM25 · keyword retrieval");JSONArray lexical=new JSONArray();try{lexical=search(query,30);}catch(IOException ignored){}
-        if((qa&&!qaSemantic)||(!qa&&!context.getSharedPreferences("semantic-model",0).getBoolean("enabled",true))||!SemanticEncoder.ready(context))return graphFuse(query,lexical,new JSONArray(),limit,stage);
+    JSONArray searchHybrid(String query,int limit,java.util.function.Consumer<String> stage)throws Exception{return searchHybrid(query,limit,stage,false);}
+    JSONArray searchAnswerEvidence(String query,int limit,java.util.function.Consumer<String> stage)throws Exception{return searchHybrid(query,limit,stage,true);}
+    private JSONArray searchHybrid(String query,int limit,java.util.function.Consumer<String> stage,boolean primary)throws Exception{
+        stage.accept("BM25 · keyword retrieval");JSONArray lexical=new JSONArray();try{lexical=search(query,30,demoQuery(query),primary);}catch(IOException ignored){}
+        if((qa&&!qaSemantic)||(!qa&&!context.getSharedPreferences("semantic-model",0).getBoolean("enabled",true))||!SemanticEncoder.ready(context))return graphFuse(query,lexical,new JSONArray(),limit,stage,primary);
         JSONArray semantic=new JSONArray();
         try{
-            if(semanticCounts()[0]==0)return graphFuse(query,lexical,new JSONArray(),limit,stage);
+            if(semanticCounts()[0]==0)return graphFuse(query,lexical,new JSONArray(),limit,stage,primary);
             stage.accept("MiniLM · embedding query");float[] wanted;try(SemanticEncoder encoder=new SemanticEncoder(context)){wanted=encoder.encode(query);}stage.accept("Vector search · cosine similarity");
             VectorCrypto crypto=new VectorCrypto(context,qa);PriorityQueue<Match> top=new PriorityQueue<>(Comparator.comparingDouble(m->m.score));
-            try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT v.doc,v.part,v.vector FROM semantic_vectors v JOIN source_scopes s ON v.doc=s.doc WHERE s.tag=? LIMIT "+VECTOR_LIMIT,new String[]{scopeTag(termMac(),demoQuery(query))})){while(c.moveToNext()){Match m=new Match(c.getString(0),c.getInt(1));try{float[] v=crypto.decrypt(m.id,m.part,c.getBlob(2));double score=0;for(int j=0;j<v.length;j++)score+=(double)v[j]*wanted[j];if(score>=.20){m.score=score;keep(top,m);}}catch(GeneralSecurityException ignored){}}}
-            ArrayList<Match> ranked=new ArrayList<>(top);ranked.sort((a,b)->Double.compare(b.score,a.score));for(Match m:ranked){JSONObject doc=read(m.id);if(doc==null)continue;JSONObject part=doc.getJSONArray("chunks").getJSONObject(m.part);JSONObject hit=new JSONObject().put("id",m.id).put("part",m.part).put("title",doc.getString("name")).put("location",part.getString("location")).put("excerpt",part.getString("text")).put("similarity",m.score);if(WebRetrieval.safeLink(part.optString("url")))hit.put("url",part.getString("url"));semantic.put(hit);}
+            try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT v.doc,v.part,v.vector FROM semantic_vectors v JOIN "+(primary?"answer_scopes":"source_scopes")+" s ON v.doc=s.doc WHERE s.tag=? LIMIT "+VECTOR_LIMIT,new String[]{scopeTag(termMac(),demoQuery(query))})){while(c.moveToNext()){Match m=new Match(c.getString(0),c.getInt(1));try{float[] v=crypto.decrypt(m.id,m.part,c.getBlob(2));double score=0;for(int j=0;j<v.length;j++)score+=(double)v[j]*wanted[j];if(score>=.20){m.score=score;keep(top,m);}}catch(GeneralSecurityException ignored){}}}
+            ArrayList<Match> ranked=new ArrayList<>(top);ranked.sort((a,b)->Double.compare(b.score,a.score));for(Match m:ranked){JSONObject doc=read(m.id);if(doc==null||(primary&&!primarySource(doc)))continue;JSONObject part=doc.getJSONArray("chunks").getJSONObject(m.part);JSONObject hit=new JSONObject().put("id",m.id).put("part",m.part).put("title",doc.getString("name")).put("location",part.getString("location")).put("excerpt",part.getString("text")).put("similarity",m.score);if(WebRetrieval.safeLink(part.optString("url")))hit.put("url",part.getString("url"));semantic.put(hit);}
         }catch(Exception e){android.util.Log.w("NemoSemantic","Semantic search deferred: "+e.getClass().getSimpleName());}
-        return graphFuse(query,lexical,semantic,limit,stage);
+        return graphFuse(query,lexical,semantic,limit,stage,primary);
     }
 
     private static JSONArray limitHits(JSONArray hits,int limit)throws IOException{if(hits.length()==0)throw new IOException("No relevant text in your local library; try different search terms");JSONArray result=new JSONArray();for(int i=0;i<Math.min(hits.length(),Math.max(1,Math.min(30,limit)));i++)result.put(hits.opt(i));return result;}
     static String evidence(JSONArray sources){StringBuilder b=new StringBuilder();for(int i=0;i<sources.length();i++){JSONObject s=sources.optJSONObject(i);if(s!=null)b.append("[").append(i+1).append("] ").append(JSONObject.quote(s.optString("title"))).append(" ").append(JSONObject.quote(s.optString("location"))).append(": ").append(JSONObject.quote(s.optString("excerpt"))).append("\n");if(s!=null&&s.has("graphPath")){String path=s.optString("graphPath");b.append("Candidate graph path (not proof of identity or truth): ").append(JSONObject.quote(path.substring(0,Math.min(500,path.length())))).append("\n");}}return b.toString();}
-    static JSONArray citationMetadata(JSONArray sources)throws JSONException{JSONArray list=new JSONArray();for(int i=0;i<sources.length();i++){JSONObject s=sources.getJSONObject(i);JSONObject item=new JSONObject().put("title",s.getString("title")).put("location",s.getString("location"));if(WebRetrieval.safeLink(s.optString("url")))item.put("url",s.getString("url"));list.put(item);}return list;}
+    static JSONArray citationMetadata(JSONArray sources)throws JSONException{JSONArray list=new JSONArray();for(int i=0;i<sources.length();i++){JSONObject s=sources.getJSONObject(i);JSONObject item=new JSONObject().put("id",s.getString("id")).put("part",s.optInt("part")).put("title",s.getString("title")).put("location",s.getString("location"));if(WebRetrieval.safeLink(s.optString("url")))item.put("url",s.getString("url"));list.put(item);}return list;}
 }

@@ -25,7 +25,7 @@ final class ModelEvidence {
             if(!between.equals(predicate)||between.isEmpty()||lower.matches("(?s).*\\b(?:not|never|might|could|would|may|if|unless|allegedly|possibly|potentially|whether)\\b.*")||between.matches("(?s).*[.!?;:].*")||quote.contains("?"))continue;
             relations.put(new JSONObject().put("from",from).put("to",to).put("fromStart",start+x).put("toStart",start+y).put("predicate",predicate).put("quote",quote));}
         for(int i=0;i<Math.min(cs.length(),4);i++){JSONObject item=cs.optJSONObject(i);if(item==null)continue;String subject=bounded(item,"subject",100),property=bounded(item,"property",60),value=bounded(item,"value",120),date=bounded(item,"date",60),quote=bounded(item,"quote",500);int start=uniqueOffset(source,quote),x=uniqueIn(quote,subject),y=uniqueIn(quote,value);
-            if(start<0||x<0||y<0||!nameValid(subject)||property.isEmpty()||value.isEmpty()||!wordBoundary(quote,x,subject.length())||quote.contains("?"))continue;
+            if(start<0||x<0||y<0||!nameValid(subject)||property.isEmpty()||value.isEmpty()||!wordBoundary(quote,x,subject.length())||!wordBoundary(quote,y,value.length())||quote.contains("?"))continue;
             if(!date.isEmpty()&&!quote.contains(date))date="";String lower=quote.toLowerCase(Locale.ROOT),status="Source assertion · model-proposed, unverified";
             if(item.optString("status").equals("historical")&&lower.matches("(?s).*\\b(?:formerly|previously|superseded|original|replaced|moved from|no longer|not approved)\\b.*"))status="Historical candidate · review source wording";
             else if(lower.matches("(?s).*\\b(?:not|never|unless|if|might|could|would)\\b.*"))status="Negated or conditional · source wording";

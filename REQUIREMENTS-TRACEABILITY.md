@@ -154,7 +154,7 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 | ASR-003 | Word error rate against reference | Full only | REQ-012 |
 | ASR-004 | Speaker timing and decoder confidence | Full only | REQ-012 |
 | ASR-005 | Transcription to encrypted meeting and retrieval | Full only | REQ-013 |
-| BAK-001 | Encrypted backup round-trip | Full only | REQ-032 |
+| BAK-001 | Encrypted portable archive restores original source and searchable provenance | Full only | REQ-032 |
 | BAK-002 | Wrong backup password rejected | Full only | REQ-032 |
 | BAK-003 | Tampered archive rejected | Full only | REQ-032 |
 | CHAT-001 | Encrypted conversation save and reopen | Smoke + full | REQ-007, REQ-022 |
@@ -184,11 +184,11 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 | MTG-007 | Legacy fictional meeting classification | Smoke + full | REQ-018 |
 | POL-001 | Context budget | Smoke + full | REQ-002 |
 | POL-002 | First output and idle timeout boundaries | Smoke + full | REQ-002 |
-| POL-003 | Resumable download range validation | Smoke + full | REQ-004 |
+| POL-003 | Real partial model transfer, resume, truncation, cancellation and ignored Range | Smoke + full | REQ-004 |
 | POL-004 | Model storage reserve and ranking | Smoke + full | REQ-004 |
 | POL-005 | Meeting title sanitation | Smoke + full | REQ-014 |
-| POL-006 | Source grounding rejects hallucinated evidence | Smoke + full | REQ-023, REQ-025 |
-| RAG-001 | BM25 exact source provenance | Smoke + full | REQ-023 |
+| POL-006 | Adversarial source grounding rejects fabricated, negated and partial evidence | Smoke + full | REQ-023, REQ-025 |
+| RAG-001 | BM25 exact source provenance, original meeting vs false AI feedback | Smoke + full | REQ-023 |
 | RAG-002 | Entity and graph index saved meetings | Smoke + full | REQ-013 |
 | RAG-003 | Graph and entity receipts survive reopening | Smoke + full | REQ-013 |
 | RAG-004 | Fictional scope isolation | Smoke + full | REQ-029 |
@@ -196,7 +196,7 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 | RAG-006 | Temporal source evidence | Smoke + full | REQ-027 |
 | RAG-007 | Cross-source review and undo | Smoke + full | REQ-026 |
 | RAG-008 | Alias survives index reopening | Full only | REQ-026 |
-| RAG-009 | Cross-scope retrieval under competing fixture load | Full only | REQ-029 |
+| RAG-009 | Cross-scope and original-source retrieval under 70 competing wrong answers | Full only | REQ-029 |
 | SEM-001 | Local MiniLM vector dimension and repeatability | Full only | REQ-024 |
 | SEM-002 | Encrypted vector storage and authenticated source binding | Full only | REQ-022 |
 | SEM-004 | Encrypted semantic index and hybrid retrieval | Full only | REQ-024 |
@@ -209,7 +209,7 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 | TUT-007 | Price replacement and effective date | Smoke + full | REQ-027, REQ-031 |
 | TUT-008 | Maison Ridicule synthetic voice fixture | Full only | REQ-031 |
 | TUT-009 | Actual tutorial meetings feed encyclopedia retrieval | Smoke + full | REQ-029, REQ-031 |
-| UI-002 | Horizontal swipe gesture thresholds | Smoke + full | REQ-016 |
+| UI-002 | Production meeting gesture cancellation, tap and scroll rejection | Smoke + full | REQ-016 |
 | UI-003 | Main looper scheduling latency | Smoke + full | REQ-003 |
 | UPD-002 | Newest published compatible APK | Smoke + full | REQ-034 |
 
@@ -243,3 +243,9 @@ For every release, track requirement ID, test ID, profile, version, PASS/FAIL/BL
 - [Open and historical issues](https://github.com/MonsterMunch/orak/issues?q=is%3Aissue), with emphasis on #123–140 and historical closed product defects.
 - [PhoneSelfTest.java](https://github.com/MonsterMunch/orak/blob/main/app/src/main/java/ie/dory/pocket/PhoneSelfTest.java), exact blob above.
 - Requirements consolidated into 42 capability-level acceptance statements rather than one per historical issue or cosmetic detail. Some historical requirements may need clarification; this is not a formal exhaustive contract. No inferred behavior is claimed to be device-verified. No developer-run tests or APK build requested by this document-only change.
+
+### Test-depth audit after v92 device feedback (#142)
+
+The structural denominator is unchanged (131 unique IDs). The prior RAG happy-path checks were insufficient: they did not place contradictory AI output and notes in competition with original transcripts. The answer path now applies keyed original-source eligibility before lexical/vector ranking, rejects derived graph passages, omits prior assistant output from grounded-answer inference and stops with an explicit no-evidence result. Conversation and generated notes remain browsable but are not independent evidence. RAG-001, RAG-009, CUR-001, and LLM-003 exercise original-source ranking, missing-source refusal, source-link identity, cross-scope contamination, 70 contradictory records and a real model's final-price decision. The isolated lexical tests do not certify native vector ranking; SEM-004/005 continue to exercise actual vector paths. No private screenshot, transcript or prompt is committed.
+
+Additional upgraded checks: POL-003 real on-disk transfer and adverse resume path, POL-006 fabricated/negated/partial evidence, UI-002 actual motion events on a production-wired detached row, DEV-001 actual executable startup, DEV-002 native silent-audio hallucination check, BAK-001 actual encrypted archive restore and source retrieval, POL-001/002 budget and stream boundary cases. Some policy, accessibility and platform checks still need production-driven scenarios or guided hardware acceptance; count is not proof of depth. No developer-run tests; phone evidence is mandatory.
