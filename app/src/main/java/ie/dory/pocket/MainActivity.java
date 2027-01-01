@@ -787,6 +787,12 @@ public final class MainActivity extends Activity {
             return path[5].matches("[A-Za-z0-9._-]+")&&path[6].matches("[A-Za-z0-9._-]+")&&!path[5].equals(".")&&!path[5].equals("..")&&!path[6].equals(".")&&!path[6].equals("..");
         }catch(Exception e){return false;}
     }
+    private static boolean releaseAssetMatches(JSONObject release,String name,String url){
+        if(!officialReleaseUrl(url))return false;
+        try{String[] path=new java.net.URI(url).getPath().split("/",-1);String tag=release.optString("tag_name");
+            return name.equals(path[6])&&(tag.isEmpty()||tag.equals(path[5]));
+        }catch(Exception e){return false;}
+    }
     static final class ReleaseChoice {
         final String url,label,notes;final long code;
         ReleaseChoice(String url,String label,String notes,long code){this.url=url;this.label=label;this.notes=notes;this.code=code;}
@@ -794,9 +800,9 @@ public final class MainActivity extends Activity {
     static ReleaseChoice selectPublishedRelease(JSONArray releases,boolean mobile)throws Exception{
         String url=null,label=null,notes="";long newest=-1;Pattern p=Pattern.compile(mobile?"orak-mobile-version([0-9]+)[.]apk":"(?:nemos-baby|orak)-v([0-9]+[.][0-9]+[.][0-9]+)-code([0-9]+)-build([0-9]+)[.]apk");
         for(int j=0;j<releases.length();j++){JSONObject release=releases.optJSONObject(j);if(release==null||release.optBoolean("draft")||release.optBoolean("prerelease"))continue;
-            JSONArray assets=release.optJSONArray("assets");if(assets==null)continue;for(int k=0;k<assets.length();k++){JSONObject asset=assets.optJSONObject(k);if(asset==null)continue;Matcher match=p.matcher(asset.optString("name"));String link=asset.optString("browser_download_url");if(!match.matches()||!officialReleaseUrl(link))continue;
+            JSONArray assets=release.optJSONArray("assets");if(assets==null)continue;for(int k=0;k<assets.length();k++){JSONObject asset=assets.optJSONObject(k);if(asset==null)continue;Matcher match=p.matcher(asset.optString("name"));String link=asset.optString("browser_download_url");if(!match.matches()||!releaseAssetMatches(release,asset.optString("name"),link))continue;
                 long code;try{code=Long.parseLong(match.group(mobile?1:2));}catch(NumberFormatException invalid){continue;}if(!mobile&&!match.group(2).equals(match.group(3)))continue;if(code<=newest)continue;newest=code;label="Version "+match.group(mobile?1:3);notes=release.optString("body","");url=link;
-                if(!mobile)for(int a=0;a<assets.length();a++){JSONObject canonical=assets.optJSONObject(a);if(canonical==null)continue;String name=canonical.optString("name"),direct=canonical.optString("browser_download_url");if((name.equals("nemos-baby-version"+match.group(3)+".apk")||name.equals("orak-version"+match.group(3)+".apk"))&&officialReleaseUrl(direct))url=direct;}
+                if(!mobile)for(int a=0;a<assets.length();a++){JSONObject canonical=assets.optJSONObject(a);if(canonical==null)continue;String name=canonical.optString("name"),direct=canonical.optString("browser_download_url");if((name.equals("nemos-baby-version"+match.group(3)+".apk")||name.equals("orak-version"+match.group(3)+".apk"))&&releaseAssetMatches(release,name,direct))url=direct;}
             }
         }
         return new ReleaseChoice(url,label,notes,newest);
@@ -952,7 +958,7 @@ public final class MainActivity extends Activity {
     private String lastLibraryQuery="",lastGraphQuery="",suggestedKnowledgeTerm="";private boolean demoLibraryScope;
     static String answerRetrievalQuery(String question,List<JSONObject> history){
         if(!java.util.regex.Pattern.compile("(?i)\\b(?:they|them|their|it|that|this|actually|agreed|previous|instead|what about)\\b").matcher(question).find())return question;
-        for(int i=history.size()-1;i>=0;i--){JSONObject prior=history.get(i);if(!"user".equals(prior.optString("role")))continue;String text=prior.optString("content");if(!text.isEmpty()&&!text.equals(question)){int end=Math.min(240,text.length());if(end<text.length()&&Character.isHighSurrogate(text.charAt(end-1)))end--;return question+" "+text.substring(0,end);} }
+        for(int i=history.size()-1;i>=0;i--){JSONObject prior=history.get(i);if(!"user".equals(prior.optString("role")))continue;String text=prior.optString("content");if(!text.isEmpty()&&!text.equals(question)){int end=Math.min(240,text.length());if(end<text.length()&&Character.isHighSurrogate(text.charAt(end-1)))end--;return question+" "+text.substring(0,end).replaceAll("(?i)\\b(?:demo|fictional)\\b"," ");} }
         return question;
     }
     static String scopedLibraryQuestion(String q,boolean demo){return demo&&!java.util.regex.Pattern.compile("(?i)\\b(?:demo|fictional)\\b").matcher(q).find()?"demo "+q:q;}

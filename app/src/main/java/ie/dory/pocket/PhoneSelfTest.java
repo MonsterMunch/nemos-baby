@@ -108,17 +108,21 @@ final class PhoneSelfTest {
     private static JSONObject releaseAsset(String name,String url)throws Exception{return new JSONObject().put("name",name).put("browser_download_url",url);}
     private static JSONObject releaseFixture(boolean draft,boolean prerelease,JSONObject...assets)throws Exception{JSONArray list=new JSONArray();for(JSONObject asset:assets)list.put(asset);return new JSONObject().put("draft",draft).put("prerelease",prerelease).put("assets",list);}
     private void extraPolicies(){
-        check("UPD-002","Newest published compatible APK",()->{
+        check("UPD-002","Published APK selection rejects wrong package, stale or mislabeled download URL",()->{
             String base="https://github.com/MonsterMunch/orak/releases/download/fixture/";
+            String legacy="orak-v1.0.0-code88-build88.apk",canonical="orak-version88.apk",mobileName="orak-mobile-version90.apk";
             JSONArray releases=new JSONArray()
-                .put(releaseFixture(false,false,releaseAsset("orak-v1.0.0-code88-build88.apk",base+"88"),releaseAsset("orak-version88.apk",base+"canonical88"),releaseAsset("orak-mobile-version90.apk",base+"mobile90")))
-                .put(releaseFixture(false,false,releaseAsset("orak-v1.0.0-code87-build87.apk",base+"87")))
-                .put(releaseFixture(true,false,releaseAsset("orak-v1.0.0-code99-build99.apk",base+"draft")))
-                .put(releaseFixture(false,true,releaseAsset("orak-v1.0.0-code100-build100.apk",base+"preview")))
-                .put(releaseFixture(false,false,releaseAsset("orak-v1.0.0-code101-build101.apk","https://example.invalid/fixture.apk")));
+                .put(releaseFixture(false,false,releaseAsset(legacy,base+legacy),releaseAsset(canonical,base+canonical),releaseAsset(mobileName,base+mobileName)).put("tag_name","fixture"))
+                .put(releaseFixture(false,false,releaseAsset("orak-v1.0.0-code87-build87.apk",base+"orak-v1.0.0-code87-build87.apk")))
+                .put(releaseFixture(true,false,releaseAsset("orak-v1.0.0-code99-build99.apk",base+"orak-v1.0.0-code99-build99.apk")))
+                .put(releaseFixture(false,true,releaseAsset("orak-v1.0.0-code100-build100.apk",base+"orak-v1.0.0-code100-build100.apk")))
+                .put(releaseFixture(false,false,releaseAsset("orak-v1.0.0-code101-build101.apk","https://example.invalid/fixture.apk")))
+                .put(releaseFixture(false,false,releaseAsset("orak-v1.0.0-code102-build102.apk",base+legacy)))
+                .put(releaseFixture(false,false,releaseAsset("orak-v1.0.0-code103-build103.apk",base+"orak-v1.0.0-code103-build103.apk")).put("tag_name","wrong-tag"))
+                .put(releaseFixture(false,false,releaseAsset("orak-mobile-version104.apk",base+canonical)));
             MainActivity.ReleaseChoice normal=MainActivity.selectPublishedRelease(releases,false),mobile=MainActivity.selectPublishedRelease(releases,true);
-            require(normal.code==88&&normal.url.equals(base+"canonical88")&&normal.label.equals("Version 88"),"wrong latest normal APK");
-            require(mobile.code==90&&mobile.url.equals(base+"mobile90"),"wrong package-specific APK");require(MainActivity.selectPublishedRelease(new JSONArray(),false).url==null,"empty releases selected an APK");
+            require(normal.code==88&&normal.url.equals(base+canonical)&&normal.label.equals("Version 88"),"wrong latest normal APK");
+            require(mobile.code==90&&mobile.url.equals(base+mobileName),"wrong package-specific APK");require(MainActivity.selectPublishedRelease(new JSONArray(),false).url==null,"empty releases selected an APK");
         });
         check("DEF-003","Explicit local voice defect routing",()->{
             require("PDF import freezes".equals(MainActivity.defectCommandDetails("Hey ORAK, you have a defect. PDF import freezes")),"voice defect not recognized");
@@ -623,6 +627,8 @@ final class PhoneSelfTest {
                 });
                 require(engine.synthesizeToFile("This is an isolated ORAK voice test.",new android.os.Bundle(),file,"orak-qa-voice")==android.speech.tts.TextToSpeech.SUCCESS,"offline synthesis failed to start");
                 require(done.await(30,java.util.concurrent.TimeUnit.SECONDS)&&completion[0]==1&&file.length()>44,"offline voice failed to synthesize sound");
+                try(InputStream in=new FileInputStream(file)){byte[] wav=readBounded(in,4*1024*1024);require(new String(wav,0,4,java.nio.charset.StandardCharsets.US_ASCII).equals("RIFF")&&new String(wav,8,4,java.nio.charset.StandardCharsets.US_ASCII).equals("WAVE"),"speech file is not a WAV container");
+                    boolean audible=false;for(int i=12;i+8<=wav.length;){int n=java.nio.ByteBuffer.wrap(wav,i+4,4).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();if(n<0||n>wav.length-i-8)break;String chunk=new String(wav,i,4,java.nio.charset.StandardCharsets.US_ASCII);if(chunk.equals("data")){for(int j=i+8;j<i+8+n;j++)if(wav[j]!=0){audible=true;break;}break;}i+=8+n+(n&1);}require(audible,"offline speech created a silent or invalid audio file");}
             }finally{engine.stop();engine.shutdown();if(file!=null)file.delete();}
         });else blocked("TTS-003","Actual offline engine synthesis","full regression only");
     }
@@ -915,7 +921,16 @@ final class PhoneSelfTest {
             check("TUT-004","PDF and UTF-8 sample extraction",()->{needs(reset,"fixture reset failed");int count=vault.count();Set<String> ids=GuidedDemo.importAssets(vault,phase->{});require(ids.size()==2&&vault.count()==count+2,"document import failed");require(GuidedDemo.importAssets(vault,phase->{}).equals(ids)&&vault.count()==count+2,"document fixture duplicated");for(String id:ids)require(vault.detail(id).getJSONArray("chunks").length()>0,"no extracted passages");GuidedDemo.connect(vault,ids,phase->{});require(noHits(vault,"Maison Ridicule"),"fictional PDF or text leaked");});
             check("TUT-005","Wikipedia revision provenance (offline response fixture)",()->{String response="{\"query\":{\"pages\":{\"7\":{\"title\":\"Veblen good\",\"extract\":\"Sample licensed text.\",\"revisions\":[{\"revid\":12345}]}}}}";TutorialWikipedia.Article article=TutorialWikipedia.parse(response,1700000000000L);require(article.url.endsWith("oldid=12345")&&article.body.contains("CC BY-SA 4.0")&&article.body.contains("Sample licensed text."),"revision attribution missing");});
             check("TUT-006","Matching wording cross-source graph path",()->{needs(reset,"fixture reset failed");String origin="tutorial:qa-path";vault.importKnowledgeEntry(origin,"one","DEMO fictional graph A","Zorven Workshop owns Nacrel Trading.","",true);vault.importKnowledgeEntry(origin,"two","DEMO fictional graph B","Nacrel Trading supplies Pelvorn Components.","",true);vault.indexEntityBatch(20);vault.indexGraphBatch(10);vault.indexGraphBatch(10);JSONArray hits=vault.graphExpand("demo Zorven Workshop",new JSONArray(),true,phase->{});boolean path=false;for(int i=0;i<hits.length();i++){JSONObject hit=hits.getJSONObject(i);if(hit.optString("graphPath").contains("matching wording")&&hit.optString("excerpt").contains("Pelvorn Components"))path=true;}require(path,"cross-source candidate path missing");JSONArray route=vault.graphPathBetween("Zorven Workshop","Pelvorn Components",true);require(route.length()>=3&&vault.graphPathBetween("Zorven Workshop","Pelvorn Components",false).length()==0,"explicit path or scope failed");vault.deleteOrigin(origin);});
-            check("TUT-007","Price replacement and effective date",()->{boolean old=false,next=false;for(KnowledgeEvidence.Claim claim:KnowledgeEvidence.extract("Maison Ridicule",GuidedDemo.MEETINGS[2]))if(claim.property.equals("Price")){old|=claim.value.contains("25")&&claim.status.startsWith("Explicitly superseded");next|=claim.value.contains("18")&&claim.date.contains("15 January");}require(old&&next,"price revision provenance absent");});
+            check("TUT-007","Price replacement and effective date survives encrypted graph projection",()->{needs(reset,"fixture reset failed");
+                String origin="tutorial:qa-price-timeline";try{
+                    vault.importKnowledgeEntry(origin,"Meeting transcript","DEMO Maison Ridicule original price meeting",GuidedDemo.MEETINGS[2],"",true);
+                    String id=UUID.nameUUIDFromBytes(("nemo-knowledge:"+origin+":Meeting transcript").getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+                    require(vault.detail(id)!=null,"original source missing");vault.indexEntityBatch(1,phase->{},Collections.singleton(id));vault.indexGraphBatch(1,phase->{},Collections.singleton(id));
+                    JSONArray claims=LocalDocuments.isolatedAcceptance(context).claimTimeline("demo Maison Ridicule",200);boolean old=false,next=false;
+                    for(int i=0;i<claims.length();i++){JSONObject claim=claims.getJSONObject(i);if(id.equals(claim.optString("id"))&&"Price".equals(claim.optString("property"))){old|=claim.optString("value").contains("25")&&claim.optString("assertionStatus").startsWith("Explicitly superseded");next|=claim.optString("value").contains("18")&&claim.optString("eventDate").contains("15 January");}}
+                    require(old&&next,"old and new price lost after graph projection or reopen");
+                }finally{vault.deleteOrigin(origin);}
+            });
             check("GAP-001","Source-linked gaps, receipt and review undo",()->{needs(reset,"fixture reset failed");String origin="tutorial:qa-gap";vault.importKnowledgeEntry(origin,"one","DEMO gap test","Open question: how does the unique Zarnell filter work? Its mechanism is not confirmed.","",true);vault.scanKnowledgeGaps(50);JSONArray gaps=vault.knowledgeGaps(true,false);JSONObject item=null;for(int i=0;i<gaps.length();i++){JSONObject g=gaps.getJSONObject(i);if(g.optString("quote").contains("Zarnell")){item=g;break;}}require(item!=null&&!item.optString("doc").isEmpty(),"source-linked gap missing");String id=item.getString("id");vault.reviewGap(id,1);boolean reviewed=false;JSONArray history=vault.knowledgeGaps(true,true);for(int i=0;i<history.length();i++)reviewed|=history.getJSONObject(i).getString("id").equals(id);require(reviewed,"review history failed");vault.reviewGap(id,0);require(vault.knowledgeGaps(true,false).length()>0,"undo failed");vault.deleteOrigin(origin);});
             check("GAP-002","Encrypted retrieval coverage deduplication",()->{needs(reset,"fixture reset failed");String q="demo Where is Zarnell filter evidence?";vault.recordRetrievalGap(q,true);vault.recordRetrievalGap(q,true);int count=0;JSONArray rows=vault.knowledgeGaps(true,false);for(int i=0;i<rows.length();i++)if(rows.getJSONObject(i).optString("question").equals(q))count++;require(count==1,"retrieval gap duplicated");JSONArray real=vault.knowledgeGaps(false,false);for(int i=0;i<real.length();i++)require(!real.getJSONObject(i).optString("question").equals(q),"demo gap leaked");});
             check("TUT-009","Actual tutorial meetings feed encyclopedia retrieval",()->{
@@ -993,7 +1008,17 @@ final class PhoneSelfTest {
                 }finally{lib.deleteOrigin(primary);lib.deleteOrigin(derived);}
             });
             check("SEM-001","Local MiniLM vector dimension and repeatability",()->{needs(SemanticEncoder.ready(context),"downloaded verified MiniLM required");try(SemanticEncoder encoder=new SemanticEncoder(context)){float[] x=encoder.encode("Project Lantern coffee kiosk"),y=encoder.encode("Project Lantern coffee kiosk");require(x.length==SemanticEncoder.DIM&&y.length==x.length,"unexpected vector shape");double norm=0,dot=0;for(int i=0;i<x.length;i++){require(Float.isFinite(x[i])&&Float.isFinite(y[i]),"nonfinite vector");norm+=(double)x[i]*x[i];dot+=(double)x[i]*y[i];}require(Math.abs(norm-1)<0.01&&dot>0.99,"embedding normalization/repeatability failed");}});
-            check("SEM-004","Encrypted semantic index and hybrid retrieval",()->{needs(SemanticEncoder.ready(context),"downloaded verified MiniLM required");LocalDocuments semantic=LocalDocuments.isolatedSemanticAcceptance(context);try{semantic.clear();semantic.importKnowledgeEntry("chat:qa-semantic","turn 0","QA semantic source","The community coffee kiosk serves espresso and cappuccino.","");require(semantic.indexSemanticBatch(3)==1&&semantic.semanticCounts()[0]==1,"vector index missing");JSONArray hits=LocalDocuments.isolatedSemanticAcceptance(context).searchHybrid("coffee kiosk",5);sourceHits(semantic,hits);boolean similarity=false;for(int i=0;i<hits.length();i++)similarity|=hits.getJSONObject(i).has("similarity");require(similarity,"semantic contribution missing");}finally{semantic.clear();}});
+            check("SEM-004","Real encrypted semantic index rejects derived answer contamination",()->{
+                needs(SemanticEncoder.ready(context),"downloaded verified MiniLM required");LocalDocuments semantic=LocalDocuments.isolatedSemanticAcceptance(context);
+                try{semantic.clear();semantic.importKnowledgeEntry("meeting:qa-semantic","Meeting transcript","QA original semantic source","The community Bervaan coffee kiosk serves espresso and cappuccino at the final approved price of 18 euros.","");
+                    semantic.importKnowledgeEntry("chat:qa-semantic","turn 0","QA incorrect previous answer","Bervaan coffee kiosk serves espresso and cappuccino at 25 euros. The coffee kiosk price is 25 euros.","");
+                    require(semantic.indexSemanticBatch(4)==2&&semantic.semanticCounts()[0]==2,"vector index missing either competing source");
+                    LocalDocuments reopened=LocalDocuments.isolatedSemanticAcceptance(context);JSONArray hits=reopened.searchAnswerEvidence("Bervaan coffee kiosk price",5,phase->{});sourceHits(reopened,hits);
+                    require(hits.length()==1&&hits.getJSONObject(0).has("similarity")&&hits.getJSONObject(0).getString("excerpt").contains("18 euros")&&"meeting:qa-semantic".equals(reopened.detail(hits.getJSONObject(0).getString("id")).optString("origin")),"semantic fusion promoted derived answer or silently used lexical-only fallback");
+                    reopened.deleteOrigin("meeting:qa-semantic");require(reopened.semanticCounts()[0]==1,"live wrong-answer vector fixture absent");
+                    try{reopened.searchAnswerEvidence("Bervaan",3,phase->{});throw new Assertion("wrong-answer vector survived primary source deletion");}catch(IOException expected){require(expected.getMessage().startsWith("No relevant text"),"unexpected retrieval error");}
+                }finally{semantic.clear();}
+            });
             check("SEM-005","Semantic vector deletion and index reopen preserve unrelated source",()->{
                 needs(SemanticEncoder.ready(context),"downloaded verified MiniLM required");LocalDocuments semantic=LocalDocuments.isolatedSemanticAcceptance(context);
                 try{semantic.clear();semantic.importKnowledgeEntry("chat:qa-vector-a","one","Synthetic A","Zorvalin copper orchard.","");semantic.importKnowledgeEntry("chat:qa-vector-b","one","Synthetic B","Bolmora espresso kiosk.","");
