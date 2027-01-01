@@ -214,7 +214,7 @@ final class PhoneSelfTest {
     static {
         Map<String,Integer> faults=new LinkedHashMap<>();
         faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("BAK-003",5);faults.put("UPD-004",2);
-        faults.put("LLM-004",6);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",5);faults.put("ISO-004",4);
+        faults.put("LLM-004",6);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",5);faults.put("ISO-004",4);
         FAULT_COUNTS=Collections.unmodifiableMap(faults);
     }
     private static boolean validFaultMetric(String metric,int expected){return metric.startsWith("FAULTS "+expected+"/"+expected+": ");}
@@ -1003,7 +1003,7 @@ final class PhoneSelfTest {
             StringBuilder allPass=new StringBuilder();for(String id:CHECK_IDS)allPass.append(id).append(" Synthetic receipt: PASS\n");
             require(dashboard(allPass.toString(),true,false,false).requirementsPassed==REQUIREMENT_CHECKS.size(),"complete mapped test evidence not credited");
             Dashboard faults=dashboard("RAG-001 Source: PASS (FAULTS 2/2: synthetic) · 1ms\nCHAT-010 Vault: PASS (FAULTS 1/2: incomplete) · 1ms\nBAK-003 Archive: FAIL (fixture) · 1ms\n",true,false,false);
-            require(faults.faultsDetected==2&&faults.faultsExpected==28&&faults.faultsUnmeasured==26,"incomplete or failed fault case credited as detected");
+            require(faults.faultsDetected==2&&faults.faultsExpected==31&&faults.faultsUnmeasured==29,"incomplete or failed fault case credited as detected");
             Dashboard stopped=dashboard("POL-004 Fourth: RUNNING\nPOL-005 Fifth: BLOCKED (cancelled)\n",true,false,true);
             require(stopped.totals.running==0&&stopped.totals.blocked==0&&stopped.totals.pending==CHECK_IDS.size()&&stopped.noRuns.stream().allMatch(row->row.contains("run stopped")),"stopped run still advertises active or blocked test");
             MainActivity activity=qaActivity();require(onMain(()->{
@@ -1233,7 +1233,27 @@ final class PhoneSelfTest {
             });
             boolean graph=check("RAG-002","Entity and graph index saved meetings",()->{needs(allSources,"meeting fixtures unavailable");require(vault.indexEntityBatch(10)==3,"not every meeting entity-indexed");require(vault.entityCounts()[2]>0,"no source entities");require(vault.indexGraphBatch(10)==3,"not every meeting graph-indexed");require(vault.meetingSourceStatus(launch,DemoMeeting.TRANSCRIPT)==2&&vault.meetingSourceStatus(supplier,DemoMeeting.SUPPLIER_REVIEW)==2&&vault.meetingSourceStatus(pilot,DemoMeeting.PILOT_REVIEW)==2,"meeting graph receipt missing");});
             check("RAG-003","Graph and entity receipts survive reopening",()->{needs(graph,"graph fixture unavailable");LocalDocuments reopened=LocalDocuments.isolatedAcceptance(context);require(reopened.indexEntityBatch(10)==0&&reopened.indexGraphBatch(10)==0&&reopened.count()==3,"completed graph reran");});
-            check("RAG-004","Fictional scope isolation",()->{needs(graph,"graph fixture unavailable");require(noHits(vault,"Project Lantern"),"fictional material leaked into real search");sourceHits(vault,vault.searchHybrid("demo Project Lantern",10));});
+            check("RAG-004","Fictional scope isolation",()->{
+                needs(graph,"graph fixture unavailable");require(noHits(vault,"Project Lantern"),"fictional material leaked into real search");sourceHits(vault,vault.searchHybrid("demo Project Lantern",10));
+                String origin="meeting:qa-scope-override",demoOrigin="meeting:qa-scope-override-demo",q="Is the fictional demo Xyqmarn supplier actually verified?";
+                try{
+                    vault.importKnowledgeEntry(origin,"Meeting transcript","QA real supplier","Xyqmarn supplier is Real Workshop. Verified record.", "",false);
+                    vault.importKnowledgeEntry(demoOrigin,"Meeting transcript","QA fictional supplier","Xyqmarn supplier is Imagined Workshop. Fictional demo.", "",true);
+                    LocalDocuments reopened=LocalDocuments.isolatedAcceptance(context);
+                    JSONArray real=reopened.searchAnswerEvidence(q,3,phase->{},false),sample=reopened.searchAnswerEvidence(q,3,phase->{},true);
+                    boolean realFound=false,sampleFound=false;
+                    for(int i=0;i<real.length();i++){JSONObject hit=real.getJSONObject(i),doc=reopened.detail(hit.getString("id"));require(!doc.optBoolean("demo"),"fictional wording overrode explicit real scope");realFound|=hit.getString("excerpt").contains("Real Workshop");}
+                    for(int i=0;i<sample.length();i++){JSONObject hit=sample.getJSONObject(i),doc=reopened.detail(hit.getString("id"));require(doc.optBoolean("demo"),"real source leaked into selected demo scope");sampleFound|=hit.getString("excerpt").contains("Imagined Workshop");}
+                    require(realFound&&sampleFound,"selected scopes did not retrieve their source");
+                    JSONArray lexical=reopened.search(q,3,false);for(int i=0;i<lexical.length();i++)require(!reopened.detail(lexical.getJSONObject(i).getString("id")).optBoolean("demo"),"keyword fallback switched selected scope");
+                    reopened.recordRetrievalGap(q,true,false);boolean realGap=false;
+                    JSONArray realGaps=reopened.knowledgeGaps(false,false),demoGaps=reopened.knowledgeGaps(true,false);
+                    for(int i=0;i<realGaps.length();i++)realGap|=q.equals(realGaps.getJSONObject(i).optString("question"));
+                    for(int i=0;i<demoGaps.length();i++)require(!q.equals(demoGaps.getJSONObject(i).optString("question")),"real query misfiled into demo gaps");
+                    require(realGap,"real-scope gap missing");
+                    measured("FAULTS 3/3: explicit scope versus query wording, lexical fallback and gap persistence");
+                }finally{vault.deleteOrigin(origin);vault.deleteOrigin(demoOrigin);}
+            });
             check("RAG-005","Graph expansion returns source passages",()->{needs(graph,"graph fixture unavailable");JSONArray hits=vault.searchHybrid("demo Maeve",10);sourceHits(vault,hits);boolean linked=false;for(int i=0;i<hits.length();i++)linked|=hits.getJSONObject(i).optInt("graphDepth",0)>0;require(linked,"graph traversal returned no linked evidence");});
             check("RAG-006","Temporal source evidence",()->{needs(graph,"graph fixture unavailable");JSONArray claims=vault.claimTimeline("demo Project Lantern");require(claims.length()>0,"no temporal evidence");for(int i=0;i<claims.length();i++)require(vault.detail(claims.getJSONObject(i).getString("id"))!=null,"claim missing source");});
             check("RAG-007","Cross-source review and undo",()->{needs(graph,"graph fixture unavailable");long[] p=pair(vault);long a=p[0],b=p[1];vault.compareEntityMentions(a,b);String before=canonical(vault,a),other=canonical(vault,b);require(!before.isEmpty()&&!other.isEmpty()&&!before.equals(other),"ambiguous names silently merged");vault.answerEntityQuestion(a,b,1);try{require(canonical(vault,a).equals(canonical(vault,b)),"confirmed merge failed");}finally{vault.answerEntityQuestion(a,b,0);}require(before.equals(canonical(vault,a))&&other.equals(canonical(vault,b)),"undo failed");});
@@ -1270,9 +1290,9 @@ final class PhoneSelfTest {
             check("TUT-009","Actual tutorial meetings feed encyclopedia retrieval",()->{
                 needs(reset,"fixture reset failed");int count=GuidedDemo.prepareFixtures(mv,vault,phase->{});require(count==GuidedDemo.REFERENCES.length+GuidedDemo.MEETINGS.length,"sample sources missing");require(GuidedDemo.prepareFixtures(mv,vault,phase->{})==count,"sample prep not repeat safe");
                 for(int i=0;i<GuidedDemo.MEETINGS.length;i++)require(vault.meetingSourceStatus(GuidedDemo.meetingId(i),GuidedDemo.MEETINGS[i])==2,"tutorial meeting missing graph receipt");
-                String q=MainActivity.scopedLibraryQuestion("Where do we get coffee beans from?",true);JSONArray hits=vault.searchHybrid(q,15);sourceHits(vault,hits);boolean meetingFound=false;
+                String q="Where do we get coffee beans from?";JSONArray hits=LocalDocuments.isolatedAcceptance(context).searchAnswerEvidence(q,3,phase->{},true);sourceHits(vault,hits);boolean meetingFound=false;
                 for(int i=0;i<hits.length();i++){JSONObject hit=hits.getJSONObject(i);JSONObject doc=vault.detail(hit.getString("id"));if(doc.optString("origin").equals("meeting:"+GuidedDemo.meetingId(3))&&hit.getString("excerpt").contains("Ember Beans"))meetingFound=true;}
-                require(meetingFound,"coffee supplier meeting evidence missing");require(noHits(vault,"Ember Beans"),"fictional coffee supplier leaked into personal scope");
+                require(meetingFound,"coffee supplier meeting evidence missing from production three-result budget");require(LocalDocuments.citationMetadata(hits).length()==hits.length(),"citation metadata lost tutorial evidence");require(noHits(vault,"Ember Beans"),"fictional coffee supplier leaked into personal scope");
             });
             if(full)check("RAG-009","Cross-scope and AI feedback contamination under competing fixture load",()->{
                 needs(reset,"fixture reset failed");String origin="tutorial:qa-scope-load",pollution="chat:qa-scope-load";int previous=vault.count();try{

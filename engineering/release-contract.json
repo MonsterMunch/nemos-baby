@@ -1,36 +1,40 @@
 {
   "schema": 1,
-  "previous_release": "android-build-99",
+  "previous_release": "android-build-100",
   "issues": [
     {
-      "number": 149,
+      "number": 140,
+      "summary": "Tutorial questions now carry explicit demo scope through original-source retrieval; the actual coffee supplier fixture must appear in the three-result production answer budget.",
       "checks": [
-        "LLM-004",
-        "LLM-001",
-        "LLM-003"
+        "TUT-009",
+        "RAG-004"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/CurationTransport.java",
+        "app/src/main/java/ie/dory/pocket/LocalDocuments.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+      ]
+    },
+    {
+      "number": 142,
+      "summary": "Selected source scope cannot be overridden by words in a question. Keyword, semantic, graph and gap persistence use the same explicit scope; vector candidates are rechecked against the actual source.",
+      "checks": [
+        "RAG-004",
+        "RAG-001",
+        "RAG-009"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/LocalDocuments.java",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
       ]
     },
     {
       "number": 133,
+      "summary": "Retry keeps the original document or web retrieval mode and visibly labels the source mode, instead of silently retrying with a different evidence path.",
       "checks": [
         "LLM-004",
-        "LLM-001"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
-      ]
-    },
-    {
-      "number": 136,
-      "checks": [
-        "CHAT-009",
-        "UI-011",
-        "LLM-004"
+        "RAG-004"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/MainActivity.java"
@@ -38,13 +42,15 @@
     },
     {
       "number": 148,
+      "summary": "CI seals fresh issue-linked release notes with the signed artifact evidence; the publisher independently rejects missing, stale or modified notes. Scope fault detection is now mandatory.",
       "checks": [
-        "LLM-004",
+        "RAG-004",
         "UI-010"
       ],
       "paths": [
         "engineering/release-contract.json",
-        "scripts/engineering-release-gate.py"
+        "scripts/engineering-release-gate.py",
+        ".github/workflows/release.yml"
       ]
     }
   ],
@@ -57,58 +63,57 @@
     },
     "defects": {
       "checks": [
-        "LLM-004",
-        "LLM-001",
-        "CHAT-009"
+        "TUT-009",
+        "RAG-004",
+        "LLM-004"
       ],
-      "evidence": "Explicit stop required in foreground and curation; abnormal or length completion stays incomplete; source metadata disk commit moves off UI thread."
+      "evidence": "Explicit real or demo selection across all production retrieval stages and source-mode retry, with actual coffee supplier fixture."
     },
     "adversarial": {
       "checks": [
-        "LLM-004",
+        "RAG-004",
         "UI-010"
       ],
-      "evidence": "Six new actual loopback controlled faults covering missing, abnormal and conflicting terminal events, token limit and hard stalled-body deadline; verify positive control and cancellation."
+      "evidence": "Three new controlled scope mutations: query wording, lexical fallback and persisted gap classification; CI enforces exact count."
     },
     "ai_quality": {
       "checks": [
+        "TUT-009",
         "RAG-001",
-        "LLM-003",
-        "LLM-004"
+        "RAG-004"
       ],
-      "evidence": "Prevent incomplete local model outputs entering completed chat history or curated knowledge; source-specific response evidence still requires phone model execution."
+      "evidence": "Tutorial check exercises identical original-source retrieval and three-result limit as the real answer; scope cannot switch by query terms."
     },
     "resilience": {
       "checks": [
         "LLM-004",
-        "CHAT-009",
-        "ISO-005"
+        "RAG-004",
+        "RAG-009"
       ],
-      "evidence": "Partial output remains retryable; curation section not committed on failed terminal; real loopback stalled body must release worker within deadline."
+      "evidence": "Retry preserves the original source mode and source selection survives recreation via saved chat metadata."
     },
     "performance": {
       "checks": [
         "UI-003",
         "UI-011",
-        "CHAT-009",
-        "LLM-004"
+        "TUT-009"
       ],
-      "evidence": "Source receipt persistence uses serialized background checkpoint writer rather than UI-thread encrypted save; actual phone responsiveness still pending."
+      "evidence": "Test real production three-result cap rather than allowing fifteen matches; performance still requires actual phone latency evidence."
     },
     "privacy": {
       "checks": [
         "DEF-010",
-        "DEF-011",
-        "CHAT-010"
+        "RAG-004"
       ],
-      "evidence": "Synthetic fixtures only; no private content in release evidence; ciphertext preserved."
+      "evidence": "Explicit selected scope is carried into keyword, vector, graph and encrypted gap storage; synthetic fixtures only."
     },
     "usability": {
       "checks": [
         "UI-010",
-        "LLM-004"
+        "RAG-004",
+        "TUT-009"
       ],
-      "evidence": "Token-limited output shown as partial with retry and no completed knowledge receipt; dashboard expects 28 controlled fault cases."
+      "evidence": "Selected scope stays active in tutorial and local questions; retry button indicates Web or Docs mode instead of hiding it."
     },
     "release": {
       "checks": [
@@ -116,15 +121,15 @@
         "UPD-004",
         "DEV-001"
       ],
-      "evidence": "CI signs both APKs, verifies native payload and 32 MB budget; publisher verifies exact artifact hashes."
+      "evidence": "CI signs and binds exact artifacts and generated current-batch notes to the same contract and commit; publisher verifies both."
     },
     "device_acceptance": {
       "checks": [
-        "LLM-001",
-        "LLM-004",
-        "UI-011"
+        "TUT-009",
+        "RAG-004",
+        "LLM-001"
       ],
-      "evidence": "Require actual physical-device smoke plus full regression, including six streamed transport faults and real-model completion; no developer-run tests."
+      "evidence": "Require actual phone smoke and full regression plus source-specific native model answer; no developer-run app tests."
     }
   }
 }

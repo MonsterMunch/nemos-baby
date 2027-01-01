@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = ROOT / 'engineering/release-contract.json'
 SOURCE = ROOT / 'app/src/main/java/ie/dory/pocket/PhoneSelfTest.java'
 REVIEW = {'requirements','defects','adversarial','ai_quality','resilience','performance','privacy','usability','release','device_acceptance'}
-FAULT_BASE = {'RAG-001':2,'CHAT-010':2,'BAK-003':5,'UPD-004':2,'DEF-010':1,'DEF-005':1,'DEF-006':5,'ISO-004':4,'LLM-004':6}
+FAULT_BASE = {'RAG-001':2,'CHAT-010':2,'BAK-003':5,'UPD-004':2,'DEF-010':1,'DEF-005':1,'DEF-006':5,'ISO-004':4,'LLM-004':6,'RAG-004':3}
 APK_NAMES = ('app-release.apk','orak-mobile.apk')
 MAX_BYTES = 32_000_000
 
@@ -46,6 +46,7 @@ def contract(check_git=True, check_issues=False):
     paths=set()
     for item in items:
         must(item.get('checks') and set(item['checks'])<=ids and item.get('paths'),'issue lacks linked checks/paths')
+        must(isinstance(item.get('summary'),str) and 30<=len(item['summary'].strip())<=500 and '\n' not in item['summary'],'missing concise current-batch issue summary')
         paths.update(item['paths'])
         if check_issues:
             repo=os.environ['GITHUB_REPOSITORY']
@@ -64,6 +65,12 @@ def contract(check_git=True, check_issues=False):
         must(paths<=set(changed),'issue claims unchanged paths: '+', '.join(sorted(paths-set(changed))))
     return data,counts,changed
 
+def release_notes(data,commit,run):
+    lines=[f'# ORAK version {run}', '', f'Main commit: `{commit}`', '', '## Changes in this release', '']
+    lines += [f"- #{item['number']}: {item['summary']}" for item in data['issues']]
+    lines += ['', '## Verification', '', 'Signed release artifacts and engineering CI checks verified. Physical-device smoke and full regression remain pending; issues are not closed by publication alone.', '', 'Engineering evidence: attached JSON binds the signed APKs and these release notes to their main commit.', '']
+    return '\n'.join(lines)
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('mode',choices=['preflight','seal','verify']);parser.add_argument('--directory',default='.');parser.add_argument('--commit',default=os.getenv('GITHUB_SHA'));parser.add_argument('--run',default=os.getenv('GITHUB_RUN_NUMBER'));args=parser.parse_args()
     directory=Path(args.directory);evidence=directory/'engineering-evidence.json'
@@ -72,6 +79,7 @@ def main():
         must(record.get('schema')==1 and record.get('commit')==args.commit and str(record.get('run'))==str(args.run),'evidence not bound to this build')
         must(record.get('contract_sha256')==digest(CONTRACT) and record.get('fault_counts')==counts and record.get('device_verification')=='PENDING_PHYSICAL_DEVICE','evidence contract or device status mismatch')
         must(record.get('issues')==[i['number'] for i in data['issues']] and record.get('review_dimensions')==sorted(REVIEW),'evidence issue/review mismatch')
+        notes=directory/'release-notes.md';must(notes.is_file() and notes.read_text()==release_notes(data,args.commit,args.run) and record.get('release_notes_sha256')==digest(notes),'release notes are stale or changed')
         must(record.get('ci_status')=='PASSED' and set(record.get('apks',{}))==set(APK_NAMES),'required CI/APK evidence missing')
         for name in APK_NAMES:
             path=directory/name;entry=record['apks'][name]
@@ -85,7 +93,8 @@ def main():
     for name in APK_NAMES:
         path=directory/name;must(path.is_file() and 0<path.stat().st_size<=MAX_BYTES,'APK missing or oversize: '+name)
         apks[name]={'bytes':path.stat().st_size,'sha256':digest(path)}
-    record={'schema':1,'commit':args.commit,'run':int(args.run),'previous_release':data['previous_release'],'contract_sha256':digest(CONTRACT),'issues':[i['number'] for i in data['issues']],'review_dimensions':sorted(REVIEW),'changed_files':changed,'fault_counts':counts,'ci_status':'PASSED','device_verification':'PENDING_PHYSICAL_DEVICE','apks':apks}
+    notes=directory/'release-notes.md';notes.write_text(release_notes(data,args.commit,args.run))
+    record={'release_notes_sha256':digest(notes),'schema':1,'commit':args.commit,'run':int(args.run),'previous_release':data['previous_release'],'contract_sha256':digest(CONTRACT),'issues':[i['number'] for i in data['issues']],'review_dimensions':sorted(REVIEW),'changed_files':changed,'fault_counts':counts,'ci_status':'PASSED','device_verification':'PENDING_PHYSICAL_DEVICE','apks':apks}
     evidence.write_text(json.dumps(record,indent=2,sort_keys=True)+'\n');print('Sealed engineering evidence: '+str(evidence))
 
 if __name__=='__main__':main()

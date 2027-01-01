@@ -169,3 +169,9 @@ Continue directly on main with `[skip ci]` until the implementation gate is met.
 - #133: LLM-004 now exercises six adverse real loopback SSE/deadline scenarios, a valid control and in-flight cancellation. Controlled faults increase from 22 to 28; catalogue baseline is enforced in CI. Actual native engine recovery remains to verify.
 - #136: web/document citation snapshots use ordered background writer rather than synchronous main-thread vault write. Other explicit transitions still perform synchronous persistence; physical UI latency remains to measure.
 - 42 requirements, 132 checks, 175 mappings. No developer-side tests. Physical-device evidence remains pending; publication must pass the release contract, signed build and independent publisher.
+
+### Continued P0 acceptance work (after v100)
+- #140/#142: explicit demo/real scope is passed to lexical, vector, graph, source filtering and encrypted retrieval-gap persistence; words in the user question no longer silently override a scope selected in the library or tutorial. Tutorial test TUT-009 uses the actual source-only answer retrieval cap of three and reopens isolated stores before retrieval. RAG-004 now detects three controlled scope faults.
+- #133: partial answer retry retains actual prior web/document selection and marks the retry button accordingly; preserves no-save web setting. Native engine arithmetic recovery still requires physical-device results.
+- #148: current-batch issue summaries required by release contract. CI generates notes from this exact contract, seals their hash alongside signed APKs, and independent publisher verifies content and hash; no stale historical text.
+- 42 requirements / 132 checks / 175 mappings / 31 controlled scenarios; physical tests pending. Remaining high-priority work: actual native/touch/mic/upgrade evidence, foreground chat transition/startup latency, and failure recurrence on phone.
