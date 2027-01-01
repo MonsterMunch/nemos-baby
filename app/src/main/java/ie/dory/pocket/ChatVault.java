@@ -86,13 +86,25 @@ final class ChatVault {
         if(!prefs.edit().putBoolean("migrated",true).commit())throw new IOException("Could not finish legacy migration");
     }
     void initialize()throws Exception {migrate();}
-    JSONArray load()throws Exception {
-        migrate();JSONArray chats=new JSONArray();Set<String> ids=new TreeSet<>();
+    static final class ReadableRecords {
+        final JSONArray records;final int unreadable;
+        ReadableRecords(JSONArray records,int unreadable){this.records=records;this.unreadable=unreadable;}
+    }
+    /** Strict by default for backups, migrations and reconciliation. */
+    JSONArray load()throws Exception{return loadRecords(false).records;}
+    /** Interactive browsing only: keep healthy records accessible; never delete damaged ciphertext or keys. */
+    ReadableRecords loadReadable()throws Exception{return loadRecords(true);}
+    private ReadableRecords loadRecords(boolean isolate)throws Exception {
+        migrate();JSONArray chats=new JSONArray();Set<String> ids=new TreeSet<>();int unreadable=0;
         File[] paths=dir.listFiles();if(paths==null)throw new IOException("Vault listing unavailable");
         for(File path:paths){String n=path.getName();int end=n.indexOf(".enc");if(end>0){try{ids.add(validId(n.substring(0,end)));}catch(IOException ignored){}}}
-        for(String id:ids){File base=new File(dir,id+".enc");if(!base.exists()&&!new File(dir,id+".enc.bak").exists())continue;JSONObject chat=read(id);if(chat!=null)chats.put(chat);}
-        // Wipe known redundant plaintext sidecars only after encrypted migration and restore succeed.
-        cleanLegacy(false);return chats;
+        for(String id:ids){
+            File base=new File(dir,id+".enc");if(!base.exists()&&!new File(dir,id+".enc.bak").exists())continue;
+            try{JSONObject chat=read(id);if(chat!=null)chats.put(chat);}
+            catch(Exception failure){if(!isolate)throw failure;unreadable++;}
+        }
+        // Wipe known redundant plaintext sidecars only after encrypted migration and complete restore succeed.
+        if(unreadable==0)cleanLegacy(false);return new ReadableRecords(chats,unreadable);
     }
     private boolean overwriteAndRemove(File path){
         if(!path.exists())return true;if(!path.isFile())return false;

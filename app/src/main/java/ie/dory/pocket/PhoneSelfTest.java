@@ -45,6 +45,7 @@ final class PhoneSelfTest {
         names.put("CHAT-007","Background checkpoint snapshots and explicit save ordering");
         names.put("CHAT-008","Pending deletion suppresses delayed background chat checkpoint");
         names.put("CHAT-009","Ordered required request and completion commits");
+        names.put("CHAT-010","Encrypted chat and meeting corruption isolation and strict restore");
         names.put("CUR-001","Completed encrypted chat to searchable source and notes");
         names.put("CUR-002","Chat curation interruption and idempotent reopen");
         names.put("CUR-003","Incremental completed turns and demo exclusion");
@@ -170,7 +171,7 @@ final class PhoneSelfTest {
         requirements.put("REQ-004","POL-003 POL-004 MOD-003".split(" "));
         requirements.put("REQ-005","MOD-001 MOD-002 MOD-003".split(" "));
         requirements.put("REQ-006","UI-004 UI-005 UI-006 UI-007".split(" "));
-        requirements.put("REQ-007","CHAT-001 CHAT-003 CHAT-005 CHAT-007 CHAT-008 CHAT-009".split(" "));
+        requirements.put("REQ-007","CHAT-001 CHAT-003 CHAT-005 CHAT-007 CHAT-008 CHAT-009 CHAT-010".split(" "));
         requirements.put("REQ-008","CHAT-002 CHAT-004 CHAT-006 CHAT-008".split(" "));
         requirements.put("REQ-009","CUR-001 CUR-002 CUR-003 CHAT-009".split(" "));
         requirements.put("REQ-010","DEV-002 UI-007 ASR-006 ASR-001".split(" "));
@@ -180,7 +181,7 @@ final class PhoneSelfTest {
         requirements.put("REQ-014","POL-005 NOTE-001 NOTE-003".split(" "));
         requirements.put("REQ-015","NOTE-001 NOTE-002 NOTE-003".split(" "));
         requirements.put("REQ-016","MTG-005 UI-002 MTG-008 MTG-009 UI-009".split(" "));
-        requirements.put("REQ-017","EXP-001 EXP-002 EXP-003".split(" "));
+        requirements.put("REQ-017","EXP-001 EXP-002 EXP-003 CHAT-010".split(" "));
         requirements.put("REQ-018","MTG-007 MTG-008 MTG-009".split(" "));
         requirements.put("REQ-019","TUT-004 DOC-001 DOC-002 DOC-003 DOC-006".split(" "));
         requirements.put("REQ-020","DOC-004 DOC-005 DOC-006".split(" "));
@@ -365,7 +366,7 @@ final class PhoneSelfTest {
             require(UpdateEvidence.matches(installed.packageName,version,signer,installed.packageName,version+1,signer,version+1),"compatible signed update rejected");
             require(!UpdateEvidence.matches(installed.packageName,version,signer,"invalid.qa.package",version+1,signer,version+1),"wrong package accepted");
             android.content.pm.Signature[] wrong={new android.content.pm.Signature(new byte[]{1,2,3,4})};
-            require(!UpdateEvidence.matches(installed.packageName,version,signer,installed.packageName,version+1,wrong,version+1),"wrong signer accepted");
+            require(!UpdateEvidence.matches(installed.packageName,version,signer,installed.packageName,version+1,wrong,version+1),"wrong signer accepted");measured("2/2 mutated package or signature rejected by installer preflight");
         });
         check("UPD-005","Reinstall, downgrade and mismatched queued APK rejected",()->{
             android.content.pm.PackageInfo installed=UpdateEvidence.installed(context);long v=installed.getLongVersionCode();
@@ -881,13 +882,30 @@ final class PhoneSelfTest {
                 SharedPreferences reopened=context.getSharedPreferences("orak-qa-selftest-schedule",Context.MODE_PRIVATE);
                 require(!SelfTestSchedule.smokeDue(reopened,"99",true)&&SelfTestSchedule.fullDue(reopened,"99",true,true,true),"smoke receipt suppressed full");
                 require(SelfTestSchedule.begin(reopened,"99",true)&&!SelfTestSchedule.fullDue(reopened,"99",true,true,true)&&SelfTestSchedule.smokeDue(reopened,"100",true),"profile version checkpoint incorrect");
+                require(reopened.edit().putString("selftest_last_version_smoke","99").putString("selftest_partial","synthetic partial receipt").commit(),"partial fixture not saved");
+                for(int retry=0;retry<SelfTestSchedule.MAX_INTERRUPTION_RETRIES;retry++){
+                    SharedPreferences.Editor crashed=reopened.edit();SelfTestSchedule.markAbandoned(crashed);require(crashed.commit(),"crash checkpoint missing");
+                    require(!SelfTestSchedule.smokeDue(reopened,"99",true)&&SelfTestSchedule.fullDue(reopened,"99",true,true,true)&&!SelfTestSchedule.fullDue(reopened,"99",true,false,true),"interrupted full not eligible only under charging conditions or stale smoke rerun");
+                    require(SelfTestSchedule.begin(reopened,"99",true)&&SelfTestSchedule.interruptionRetries(reopened)==retry+1,"retry allowance not persisted");
+                }
+                SharedPreferences.Editor exhausted=reopened.edit();SelfTestSchedule.markAbandoned(exhausted);require(exhausted.commit(),"exhausted checkpoint missing");
+                require(!SelfTestSchedule.fullDue(reopened,"99",true,true,true)&&!SelfTestSchedule.smokeDue(reopened,"99",true)&&SelfTestSchedule.fullDue(reopened,"100",true,true,true),"repeated crash loops or new version not eligible");
+                require(SelfTestSchedule.begin(reopened,"100",false)&&SelfTestSchedule.interruptionRetries(reopened)==0,"retry counter leaked into new version");
+                SharedPreferences.Editor smokeCrash=reopened.edit();SelfTestSchedule.markAbandoned(smokeCrash);require(smokeCrash.commit(),"smoke crash not persisted");
+                require(SelfTestSchedule.smokeDue(reopened,"100",true)&&!SelfTestSchedule.fullDue(reopened,"100",true,true,true),"abandoned smoke bypassed by full");
+                require(SelfTestSchedule.requestStop(reopened)&&!SelfTestSchedule.smokeDue(reopened,"100",true)&&!SelfTestSchedule.fullDue(reopened,"100",true,true,true),"stop intent lost after simulated process death");
+                require(reopened.edit().putBoolean("selftest_interrupted",false).putBoolean("selftest_cancelled",true).commit()&&!SelfTestSchedule.smokeDue(reopened,"100",true)&&!SelfTestSchedule.fullDue(reopened,"100",true,true,true),"explicitly stopped smoke automatically retried");
+                measured("4 injected interruption/stop scenarios detected; retry cap "+SelfTestSchedule.MAX_INTERRUPTION_RETRIES);
             }finally{isolated.edit().clear().commit();}
         });
         check("ISO-005","Foreground yield preserves full and smoke retry eligibility",()->{
             require(isolated.edit().clear().commit(),"schedule reset failed");
             try{require(SelfTestSchedule.begin(isolated,"99",true),"full intent not saved");
-                SharedPreferences.Editor e=isolated.edit();SelfTestSchedule.allowRetryAfterYield(e,true);require(e.commit(),"yield receipt commit failed");
+                SharedPreferences.Editor e=isolated.edit();SelfTestSchedule.allowRetryAfterYield(isolated,e,"99",true);require(e.commit(),"yield receipt commit failed");
                 require(SelfTestSchedule.smokeDue(isolated,"99",true)&&SelfTestSchedule.fullDue(isolated,"99",true,true,true),"cancelled full exhausted retry");
+                isolated.edit().putString("selftest_last_version_smoke","99").putBoolean("selftest_interrupted",false).commit();require(SelfTestSchedule.begin(isolated,"99",true),"full intent with completed smoke not saved");
+                SharedPreferences.Editor again=isolated.edit();SelfTestSchedule.allowRetryAfterYield(isolated,again,"99",true);again.putBoolean("selftest_interrupted",false);require(again.commit(),"yield of full after completed smoke not saved");
+                require(!SelfTestSchedule.smokeDue(isolated,"99",true)&&SelfTestSchedule.fullDue(isolated,"99",true,true,true),"yield discarded already completed smoke receipt");
                 isolated.edit().putBoolean("auto_selftest",false).commit();
                 require(!SelfTestSchedule.smokeDue(isolated,"99",true)&&!SelfTestSchedule.fullDue(isolated,"99",true,true,true),"disabled automatic suite still due");
             }finally{isolated.edit().clear().commit();}
@@ -923,6 +941,26 @@ final class PhoneSelfTest {
                 MainActivity.updateResultRows(list,old,Collections.emptyList(),factory);return reused&&list.getChildCount()==0&&old.isEmpty();
             }),"dashboard rebuilt completed views or retained obsolete results");
         });
+    }
+    private void vaultCorruptionFixture(boolean meetings)throws Exception{
+        ChatVault vault=ChatVault.isolatedAcceptance(context,meetings);String a=UUID.randomUUID().toString(),b=UUID.randomUUID().toString();
+        File dir=new File(context.getFilesDir(),"acceptance-sandbox/"+(meetings?"meeting-vault":"chat-vault"));File first=new File(dir,a+".enc"),second=new File(dir,b+".enc");
+        try{
+            vault.save(meetings?meeting(a,"QA first","First synthetic transcript"):chatFixture(a),true);
+            vault.save(meetings?meeting(b,"QA second","Second synthetic transcript"):chatFixture(b),true);
+            byte[] originalA=readBounded(new FileInputStream(first),1024*1024),originalB=readBounded(new FileInputStream(second),1024*1024);
+            byte[] damagedA=originalA.clone(),damagedB=originalB.clone();damagedA[damagedA.length-1]^=1;damagedB[damagedB.length-1]^=1;
+            try(FileOutputStream out=new FileOutputStream(first)){out.write(damagedA);out.getFD().sync();}
+            ChatVault reopened=ChatVault.isolatedAcceptance(context,meetings);ChatVault.ReadableRecords partial=reopened.loadReadable();
+            require(partial.unreadable==1&&partial.records.length()==1&&b.equals(partial.records.getJSONObject(0).getString("id")),"corrupt record hid healthy record or was not flagged");
+            try{reopened.load();throw new Assertion("incomplete strict vault load accepted");}catch(javax.crypto.AEADBadTagException expected){}
+            require(Arrays.equals(damagedA,readBounded(new FileInputStream(first),1024*1024)),"damaged ciphertext silently modified");
+            try(FileOutputStream out=new FileOutputStream(second)){out.write(damagedB);out.getFD().sync();}
+            ChatVault.ReadableRecords allDamaged=reopened.loadReadable();require(allDamaged.unreadable==2&&allDamaged.records.length()==0,"all-unreadable vault not distinguished from healthy empty vault");
+            try(FileOutputStream out=new FileOutputStream(first)){out.write(originalA);out.getFD().sync();}
+            try(FileOutputStream out=new FileOutputStream(second)){out.write(originalB);out.getFD().sync();}
+            require(reopened.load().length()==2&&reopened.loadReadable().unreadable==0&&reopened.read(a)!=null&&reopened.read(b)!=null,"original encrypted fixture not recovered or key lost");
+        }finally{vault.delete(a);vault.delete(b);}
     }
     private void extraVaultChecks(ChatVault cv,LocalDocuments vault,boolean reset){
         check("CHAT-005","Interrupted encrypted reply and draft remain distinct after reopen",()->{
@@ -1037,7 +1075,7 @@ final class PhoneSelfTest {
             try{DefectJournal journal=new DefectJournal(p);JSONObject d=new JSONObject().put("schema",1).put("events",new JSONArray().put(new JSONObject().put("ageMs",10).put("event","Engine health ready")).put(new JSONObject().put("ageMs",0).put("event","PRIVATE_QA_MARKER github_pat_123")));
                 journal.capture("fixture","99","smoke","QA-901 Synthetic check: FAIL (fixture) · 12ms",100,Collections.singletonMap("QA-901",d));
                 ReportFixture remote=new ReportFixture();DefectReporter.submitWithTransport(new DefectJournal(p).entries().getJSONObject(0),journal,remote);
-                require(remote.issue.getString("body").contains("Engine health ready")&&!remote.issue.getString("body").contains("github_pat"),"outbound diagnostic filter failed");
+                require(remote.issue.getString("body").contains("Engine health ready")&&!remote.issue.getString("body").contains("github_pat"),"outbound diagnostic filter failed");measured("1/1 injected credential-like diagnostic excluded from outbound payload");
             }finally{p.edit().clear().commit();}
         });
         check("DEF-012","Concurrent reopened journals preserve failures and receipts",()->{
@@ -1088,6 +1126,7 @@ final class PhoneSelfTest {
                     require(mv.read(m)!=null,"chat deletion removed meeting");
                 }finally{cv.deleteAll();mv.delete(m);}
             });
+            check("CHAT-010","Encrypted chat and meeting corruption isolation and strict restore",()->{needs(reset,"fixture reset failed");vaultCorruptionFixture(false);vaultCorruptionFixture(true);measured("2/2 vault types isolated damaged record and rejected incomplete strict reads; restored original bytes");});
             extraVaultChecks(cv,vault,reset);
             boolean sources=check("MTG-001","Saved meeting to production source queue",()->{needs(reset,"fixture reset failed");mv.save(launchNote,false);MeetingSourceIndex.enqueue(queue,launch);require(MeetingSourceIndex.pending(queue),"queue missing saved meeting");require(MeetingSourceIndex.reconcile(queue,mv,vault,false)==1,"wrong first import count");require(vault.meetingSourceStatus(launch,DemoMeeting.TRANSCRIPT)==1,"raw transcript not searchable");require(!MeetingSourceIndex.pending(queue),"source receipt not committed");});
             check("MTG-002","Restart with no new meeting work",()->{needs(sources,"source import failed");LocalDocuments reopened=LocalDocuments.isolatedAcceptance(context);ChatVault reopenedMeetings=ChatVault.isolatedAcceptance(context,true);require(!MeetingSourceIndex.pending(queue)&&MeetingSourceIndex.reconcile(queue,reopenedMeetings,reopened,false)==0&&reopened.count()==1,"restart regenerated completed work");});
@@ -1104,7 +1143,7 @@ final class PhoneSelfTest {
                     require(query.contains("Zervon coffee board")&&!query.contains("False private price"),"follow-up retrieved model hallucination instead of user context");
                     JSONArray primary=LocalDocuments.isolatedAcceptance(context).searchAnswerEvidence(query,3,phase->{});
                     sourceHits(vault,primary);require(primary.length()==1&&primary.getJSONObject(0).getString("excerpt").contains("privately agreed 18 euros"),"wrong earlier answer displaced original meeting");
-                    require(LocalDocuments.citationMetadata(primary).getJSONObject(0).getString("id").equals(primary.getJSONObject(0).getString("id")),"original citation id absent");
+                    require(LocalDocuments.citationMetadata(primary).getJSONObject(0).getString("id").equals(primary.getJSONObject(0).getString("id")),"original citation id absent");measured("2/2 conflicting derived sources excluded; original citation retained");
                 }finally{vault.deleteOrigin(original);vault.deleteOrigin(generated);}
             });
             boolean graph=check("RAG-002","Entity and graph index saved meetings",()->{needs(allSources,"meeting fixtures unavailable");require(vault.indexEntityBatch(10)==3,"not every meeting entity-indexed");require(vault.entityCounts()[2]>0,"no source entities");require(vault.indexGraphBatch(10)==3,"not every meeting graph-indexed");require(vault.meetingSourceStatus(launch,DemoMeeting.TRANSCRIPT)==2&&vault.meetingSourceStatus(supplier,DemoMeeting.SUPPLIER_REVIEW)==2&&vault.meetingSourceStatus(pilot,DemoMeeting.PILOT_REVIEW)==2,"meeting graph receipt missing");});
@@ -1260,7 +1299,7 @@ final class PhoneSelfTest {
     }
     /** In-memory fake: exercises production submission logic without credentials, sockets or public issues. */
     private static final class ReportFixture implements DefectReporter.Transport {
-        JSONObject issue;final JSONArray comments=new JSONArray();int creates,requests;boolean loseCreateResponse;
+        JSONObject issue;final JSONArray comments=new JSONArray();int creates,requests,reopens;boolean loseCreateResponse,loseReopenResponse,loseCommentResponse;
         @Override public String request(String url,String method,JSONObject payload)throws Exception{
             requests++;
             if(url.startsWith("https://api.github.com/search/issues?q=")&&method.equals("GET")){
@@ -1276,10 +1315,14 @@ final class PhoneSelfTest {
                 return issue.toString();
             }
             if(url.equals(base+"/42")&&method.equals("GET"))return issue.toString();
+            if(url.equals(base+"/42")&&method.equals("PATCH")){
+                require("open".equals(payload.getString("state"))&&"closed".equals(issue.optString("state")),"invalid or duplicate issue reopen");issue.put("state","open");reopens++;
+                if(loseReopenResponse){loseReopenResponse=false;throw new IOException("fixture ambiguous reopen");}return issue.toString();
+            }
             if(url.startsWith(base+"/42/comments?")&&method.equals("GET"))return comments.toString();
             if(url.equals(base+"/42/comments")&&method.equals("POST")){
                 require(!payload.toString().contains("PRIVATE_QA_MARKER"),"unstructured private marker transmitted");
-                comments.put(new JSONObject().put("body",payload.getString("body")));return "{}";
+                comments.put(new JSONObject().put("body",payload.getString("body")));if(loseCommentResponse){loseCommentResponse=false;throw new IOException("fixture ambiguous comment");}return "{}";
             }
             throw new Assertion("unexpected reporter request");
         }
@@ -1300,17 +1343,37 @@ final class PhoneSelfTest {
             }
             DefectReporter.submitWithTransport(journal.entries().getJSONObject(0),journal,remote);
             JSONObject reported=new DefectJournal(isolated).entries().getJSONObject(0);
-            require(remote.creates==1&&reported.optInt("issue")==42&&!DefectJournal.pending(reported),"submission or receipt missing");
+            require(remote.creates==1&&reported.optInt("issue")==42&&!DefectJournal.pending(reported)&&remote.comments.length()==0,"submission duplicated first occurrence or receipt missing");
             int requests=remote.requests;DefectReporter.submitWithTransport(reported,journal,remote);
             require(remote.requests==requests,"reported occurrence submitted again");
             if(scenario==2){
+                remote.issue.put("state","closed");remote.loseReopenResponse=true;remote.loseCommentResponse=true;
                 journal.capture("second","100","full",fail,200);
+                for(int fault=0;fault<2;fault++)try{DefectReporter.submitWithTransport(journal.entries().getJSONObject(0),journal,remote);throw new Assertion("injected transport fault not detected");}catch(IOException expected){require(DefectJournal.pending(journal.entries().getJSONObject(0)),"ambiguous recurrence lost pending evidence");}
                 DefectReporter.submitWithTransport(journal.entries().getJSONObject(0),journal,remote);
+                require(remote.reopens==1&&"open".equals(remote.issue.optString("state")),"closed recurrence not reopened exactly once");
                 require(remote.creates==1&&remote.comments.length()==1&&remote.comments.getJSONObject(0).getString("body").contains("ORAK-OCCURRENCE-QA-901-2-second"),"recurrence receipt absent");
                 journal.capture("third","101","full","QA-901 Synthetic check: PASS · 2ms",300);
                 DefectReporter.submitWithTransport(journal.entries().getJSONObject(0),journal,remote);
                 require(remote.comments.length()==2&&remote.comments.getJSONObject(1).getString("body").contains("ORAK-PASS-QA-901-101-2"),"recovery receipt absent");
                 require(!DefectJournal.pending(new DefectJournal(isolated).entries().getJSONObject(0)),"recovery still pending");
+                // A closed issue receiving recovery cannot be reopened or receive a new occurrence.
+                remote.issue.put("state","closed");journal.capture("fourth","102","smoke","QA-901 Synthetic check: PASS · 2ms",400);
+                DefectReporter.submitWithTransport(journal.entries().getJSONObject(0),journal,remote);
+                require(remote.reopens==1&&remote.comments.length()==2&&"closed".equals(remote.issue.optString("state")),"recovery-only receipt changed closed issue");
+                journal.capture("fifth","103","smoke",fail,500);String originalBody=remote.issue.getString("body");remote.issue.put("body","ORAK-SELFTEST-QA-902");
+                try{DefectReporter.submitWithTransport(journal.entries().getJSONObject(0),journal,remote);throw new Assertion("wrong issue accepted");}catch(IOException expected){require(DefectJournal.pending(journal.entries().getJSONObject(0))&&remote.reopens==1&&remote.comments.length()==2,"wrong issue mutated or evidence lost");}remote.issue.put("body",originalBody);
+                // First report deliberately fails; independent subsequent report still reaches the fake endpoint.
+                journal.capture("independent","103","smoke","QA-902 Independent check: FAIL (fixture) · 1ms",600);
+                final int[] independentCreates={0};DefectReporter.Transport queue=(url,method,payload)->{
+                    if(url.contains("/42"))throw new IOException("fixture unavailable issue");
+                    if(url.contains("search/issues")&&url.contains("QA-902"))return "{\"items\":[]}";
+                    if(method.equals("POST")&&payload.optString("body").contains("ORAK-SELFTEST-QA-902")){independentCreates[0]++;return new JSONObject().put("number",43).put("body",payload.getString("body")).put("state","open").toString();}
+                    throw new Assertion("unexpected independent queue request");
+                };
+                try{DefectReporter.submitPendingWithTransport(journal,queue);throw new Assertion("partial queue failure not surfaced");}catch(IOException expected){JSONArray outstanding=journal.entries();require(DefectJournal.pending(outstanding.getJSONObject(0))&&!DefectJournal.pending(outstanding.getJSONObject(1))&&independentCreates[0]==1,"first failed report starved independent report");}
+                require("QA-902".equals(new DefectJournal(isolated).dispatchCursor()),"dispatch fairness checkpoint not durable");
+                measured("5 fault scenarios: reopen response, comment response, closed recovery, wrong identity, independent queue");
             }
         }finally{isolated.edit().clear().commit();}
     }
@@ -1351,7 +1414,11 @@ final class PhoneSelfTest {
                 }finally{lib.clear();}
             });
             check("BAK-002","Wrong backup password rejected",()->{needs(saved,"archive creation failed");try{PortableBackup.read(new ByteArrayInputStream(bytes[0]),wrong);throw new Assertion("wrong password accepted");}catch(javax.crypto.AEADBadTagException expected){}});
-            check("BAK-003","Tampered archive rejected",()->{needs(saved,"archive creation failed");byte[] corrupt=bytes[0].clone();corrupt[corrupt.length-1]^=1;try{PortableBackup.read(new ByteArrayInputStream(corrupt),password);throw new Assertion("tampered archive accepted");}catch(javax.crypto.AEADBadTagException expected){}});
+            check("BAK-003","Tampered archive rejected",()->{needs(saved,"archive creation failed");int detected=0;
+                for(int offset:new int[]{8,24,bytes[0].length-1}){byte[] corrupt=bytes[0].clone();corrupt[offset]^=1;try{PortableBackup.read(new ByteArrayInputStream(corrupt),password);}catch(javax.crypto.AEADBadTagException expected){detected++;}}
+                byte[] magic=bytes[0].clone();magic[0]^=1;for(byte[] corrupt:new byte[][]{magic,Arrays.copyOf(bytes[0],35)})try{PortableBackup.read(new ByteArrayInputStream(corrupt),password);}catch(IOException expected){detected++;}
+                require(detected==5,"archive fault detection "+detected+"/5; corrupted archive accepted");measured("5/5 mutated salt, nonce, tag, magic and truncated archive rejected");
+            });
         }finally{Arrays.fill(password,'\0');Arrays.fill(wrong,'\0');}
     }
 }

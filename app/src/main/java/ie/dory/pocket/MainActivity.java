@@ -53,6 +53,8 @@ public final class MainActivity extends Activity {
     private static final long LIMIT_MS=600000;
     private static final int DEFAULT_OUTPUT_TOKENS=2048,MAX_OUTPUT_TOKENS=3072;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private static final java.util.concurrent.atomic.AtomicBoolean SELF_TEST_PROCESS_ACTIVE=new java.util.concurrent.atomic.AtomicBoolean();
+    private final ExecutorService selfTestWorker=Executors.newSingleThreadExecutor();
     private final List<JSONObject> history=new ArrayList<>();
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final String key=UUID.randomUUID().toString();
@@ -84,7 +86,7 @@ public final class MainActivity extends Activity {
     private boolean followOutput=true,userTouching,programmaticScroll,scrollQueued,hideKeyboardOnReturn=true;
     private float lastScrollTouchY;
     private EditText input;
-    private ChatVault vault;private boolean vaultReady,saveWarning;private final ChatCheckpointWriter chatCheckpoints=new ChatCheckpointWriter();private long chatSaveEpoch;
+    private ChatVault vault;private boolean vaultReady,saveWarning;private int unreadableChats;private final ChatCheckpointWriter chatCheckpoints=new ChatCheckpointWriter();private long chatSaveEpoch;
     private LinearLayout screenshotStrip;private ImageView screenshotPreview;private TextView screenshotStatus;private Button screenshotRead;
     private boolean imageImporting,ocrRunning;private int screenshotEpoch;
     private volatile long engineStartedAt;private volatile long engineSession;private volatile String curationTask="",curationStage="";private volatile long curationStarted,curationLastOutput;private volatile int curationDone,curationTotal,curationOutput;
@@ -142,7 +144,7 @@ public final class MainActivity extends Activity {
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!demoWritePending&&SystemClock.elapsedRealtime()>=nextMeetingSourceSync&&MeetingSourceIndex.pending(MainActivity.this)){nextMeetingSourceSync=SystemClock.elapsedRealtime()+60000;syncMeetingSources(false);}
         if(foreground&&selfTestRecoveryPending&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!modelMaintenance){selfTestRecoveryPending=false;if(!ready&&installedModel(variant)){log("Self-test engine recovery requested");boot();}}
         if(foreground&&pendingOfflineTest&&ready&&!busy&&!libraryBusy)runOfflineSelfTest();
-        if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!deviceSelfTestRunning&&guidedMicField==null&&(deviceSelfTestRequested||idleForBackground()&&(autoFullDue()||(SelfTestSchedule.smokeDue(getPreferences(MODE_PRIVATE),getString(R.string.app_build_number),ready)))))runDeviceSelfTest();
+        if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!deviceSelfTestRunning&&!SELF_TEST_PROCESS_ACTIVE.get()&&guidedMicField==null&&(deviceSelfTestRequested||idleForBackground()&&(autoFullDue()||(SelfTestSchedule.smokeDue(getPreferences(MODE_PRIVATE),getString(R.string.app_build_number),ready)))))runDeviceSelfTest();
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&idleForBackground()&&SystemClock.elapsedRealtime()>=nextMeetingCuration){nextMeetingCuration=SystemClock.elapsedRealtime()+3000;curateNextMeeting();}
         if(foreground&&ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&idleForBackground()&&SystemClock.elapsedRealtime()>=nextChatCuration){nextChatCuration=SystemClock.elapsedRealtime()+15000;curateNextChat();}
         if(foreground&&ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&idleForBackground()&&SystemClock.elapsedRealtime()>=nextWebCuration){nextWebCuration=SystemClock.elapsedRealtime()+30000;curateNextWeb();}
@@ -475,35 +477,37 @@ public final class MainActivity extends Activity {
     private long nextDefectUpload;private boolean defectUploadRunning;
     private void maybeSubmitDefects(){
         if(defectUploadRunning||SystemClock.elapsedRealtime()<nextDefectUpload||!new DefectReporter(this).enabled())return;JSONArray entries=defects().entries();boolean pending=false;for(int i=0;i<entries.length();i++){JSONObject row=entries.optJSONObject(i);if(row!=null&&DefectJournal.pending(row)){pending=true;break;}}if(!pending){nextDefectUpload=SystemClock.elapsedRealtime()+5000;return;}nextDefectUpload=SystemClock.elapsedRealtime()+15*60*1000;defectUploadRunning=true;
-        knowledgeReader.execute(()->{try{new DefectReporter(this).submitPending(defects());}catch(Exception e){log("Automatic defect reporting deferred · "+e.getClass().getSimpleName());}finally{runOnUiThread(()->{defectUploadRunning=false;refreshSelfTestDefectCounter();});}});
+        knowledgeReader.execute(()->{boolean failed=false;try{new DefectReporter(this).submitPending(defects());}catch(Exception e){failed=true;log("Automatic defect reporting deferred · "+e.getClass().getSimpleName());}finally{final boolean retry=failed;runOnUiThread(()->{defectUploadRunning=false;nextDefectUpload=SystemClock.elapsedRealtime()+(retry?120000:30000);refreshSelfTestDefectCounter();});}});
     }
     private void runDeviceSelfTest(){
         final boolean full=(deviceSelfTestRequested&&deviceSelfTestFull)||(!deviceSelfTestRequested&&autoFullDue());
         if(full){prepareQaAssets();if((SemanticEncoder.downloading()||TinyAsrPacks.preparing())&&networkAvailable()){
             if(deviceSelfTestRequested)refreshSelfTestDashboard();return;}}
         if(full&&deviceSelfTestRequested&&!ready&&(installedModel(variant)||networkAvailable())&&SystemClock.elapsedRealtime()>=nextCurationBoot){nextCurationBoot=SystemClock.elapsedRealtime()+120000;boot();return;}
+        if(!SELF_TEST_PROCESS_ACTIVE.compareAndSet(false,true))return;
         deviceSelfTestRunning=true;deviceSelfTestRequested=false;deviceSelfTestFull=false;deviceSelfTestCancel=false;selfTestForegroundYield=false;liveSelfTestReport="";libraryBusy=true;controls();state("Device self-tests · "+(full?"full regression":"smoke"),BrainView.THINK);
         final String version=getString(R.string.app_build_number);final int model=variant;final SharedPreferences prefs=getPreferences(MODE_PRIVATE);final String runId=UUID.randomUUID().toString();
         // Record intent before execution; an app crash must not trigger an endless startup test loop.
         if(!SelfTestSchedule.begin(prefs,version,full)){
-            deviceSelfTestRunning=false;libraryBusy=false;controls();state("Self-test checkpoint unavailable",BrainView.IDLE);return;
+            SELF_TEST_PROCESS_ACTIVE.set(false);deviceSelfTestRunning=false;libraryBusy=false;controls();state("Self-test checkpoint unavailable",BrainView.IDLE);return;
         }
         refreshSelfTestDashboard();
         final PhoneSelfTest.Inference inference=ready&&engine!=null&&engine.isAlive()?(input,instruction,tokens,timeout)->runSelfTestInference(input,model,instruction,tokens,timeout):null;
-        worker.execute(()->{
+        selfTestWorker.execute(()->{try{
             String result;final Map<String,JSONObject> evidence=new HashMap<>();
             try{result=PhoneSelfTest.run(this,inference,full,report->{String terminal=PhoneSelfTest.latestTerminalLine(report);if(!terminal.isEmpty()){prefs.edit().putString("selftest_partial",report).commit();try{defects().capture(runId,version,full?"full":"smoke",terminal,System.currentTimeMillis(),evidence);}catch(Exception e){log("Defect capture failed · "+e.getClass().getSimpleName());}}runOnUiThread(()->{if(!closed){liveSelfTestReport=report;refreshSelfTestDashboard();if(!terminal.isEmpty())maybeSubmitDefects();}});},()->deviceSelfTestCancel||closed,(id,error)->evidence.put(id,defectEvidence(error)));}
             catch(Exception failure){evidence.put("SYS-001",defectEvidence(failure));result=prefs.getString("selftest_partial","")+"SYS-001 Self-test runner: FAIL ("+failure.getClass().getSimpleName()+") · 0ms\n";}
-            final String report=result;final boolean cancelled=deviceSelfTestCancel||closed;try{defects().capture(runId,version,full?"full":"smoke",report,System.currentTimeMillis(),evidence);}catch(Exception e){log("Defect journal capture failed");}
+            final String report=result;final boolean interrupted=closed&&(!deviceSelfTestCancel||selfTestForegroundYield);final boolean cancelled=deviceSelfTestCancel||interrupted;try{defects().capture(runId,version,full?"full":"smoke",report,System.currentTimeMillis(),evidence);}catch(Exception e){log("Defect journal capture failed");}
             String profile=full?"full":"smoke";String previous=prefs.getString("selftest_last_"+profile,"");SharedPreferences.Editor receipt=prefs.edit();if(!cancelled){receipt.putString("selftest_previous_"+profile,previous).putString("selftest_last_"+profile,report).putString("selftest_last_version_"+profile,version);}
-            if(cancelled&&selfTestForegroundYield&&!closed){SelfTestSchedule.allowRetryAfterYield(receipt,full);}
+            if(cancelled&&selfTestForegroundYield&&!closed){SelfTestSchedule.allowRetryAfterYield(prefs,receipt,version,full);}
             if(full&&!cancelled){receipt.putString("selftest_asset_retry_version",version).putBoolean("selftest_wait_voice",report.contains("BLOCKED (verified offline voice packs required)")).putBoolean("selftest_wait_semantic",report.contains("BLOCKED (downloaded verified MiniLM required)"));}
+            if(interrupted){SelfTestSchedule.markAbandoned(receipt);receipt.putString("selftest_partial",report).commit();return;}
             receipt.putString("selftest_version",version).putString("selftest_report",report).putLong("selftest_time",System.currentTimeMillis()).putBoolean("selftest_interrupted",false).putBoolean("selftest_cancelled",cancelled).remove("selftest_partial").commit();
             runOnUiThread(()->{
                 deviceSelfTestRunning=false;libraryBusy=false;liveSelfTestReport=report;refreshSelfTestDashboard();diagnosticSyncAt=0;nextDefectUpload=0;maybeSubmitDefects();
                 if(closed)return;if(inference!=null&&!ready)selfTestRecoveryPending=true;log("Built-in device checks finished · version="+version+" · full="+full+" · cancelled="+cancelled);controls();state(ready?"Ready · offline":"Start model",BrainView.IDLE);
             });
-        });
+        }finally{SELF_TEST_PROCESS_ACTIVE.set(false);}});
     }
     private String currentSelfTestReport(){
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);
@@ -544,7 +548,8 @@ public final class MainActivity extends Activity {
         if(deviceSelfTestRunning)return "Running · "+profile+" · version "+version+(deviceSelfTestRequested?" · "+(deviceSelfTestFull?"full":"smoke")+" queued":"");
         if(deviceSelfTestRequested)return (deviceSelfTestFull&&(SemanticEncoder.downloading()||TinyAsrPacks.preparing())?"Preparing verified QA packs · ":"Queued until idle · ")+profile+" · version "+version;
         if(!selfTestCurrentReceipt(prefs))return "No results for version "+version;
-        return (prefs.getBoolean("selftest_interrupted",false)?"Interrupted":prefs.getBoolean("selftest_cancelled",false)?"Cancelled":"Last run")+" · "+profile+" · version "+version;
+        if(prefs.getBoolean("selftest_interrupted",false)){int retries=SelfTestSchedule.interruptionRetries(prefs);return "Interrupted · "+profile+" · version "+version+" · "+(prefs.getBoolean("selftest_stop_requested",false)?"stopped; manual restart":retries>=SelfTestSchedule.MAX_INTERRUPTION_RETRIES?"retry limit; manual restart":"automatic retries "+retries+"/"+SelfTestSchedule.MAX_INTERRUPTION_RETRIES);}
+        return (prefs.getBoolean("selftest_cancelled",false)?"Cancelled":"Last run")+" · "+profile+" · version "+version;
     }
     private void refreshSelfTestDashboard(){
         refreshSelfTestDefectCounter();if(selfTestRows==null||selfTestSummary==null)return;
@@ -590,7 +595,7 @@ public final class MainActivity extends Activity {
         selfTestSummary=text("",16,TEXT);body.addView(selfTestSummary);
         CheckBox auto=new CheckBox(this);auto.setText("Run smoke checks automatically once per version");auto.setChecked(prefs.getBoolean("auto_selftest",true));auto.setOnCheckedChangeListener((b,value)->prefs.edit().putBoolean("auto_selftest",value).apply());body.addView(auto);
         CheckBox regression=new CheckBox(this);regression.setText("Run full regression once per version while charging");regression.setChecked(prefs.getBoolean("auto_full_selftest",true));regression.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("auto_full_selftest",on).apply());body.addView(regression);
-        LinearLayout runs=new LinearLayout(this);Button smoke=button("Smoke",PANEL,ACCENT),full=button("Full regression",PANEL,ACCENT),cancel=button("Stop",PANEL,MEETING_DEFERRED);runs.addView(smoke,new LinearLayout.LayoutParams(0,dp(44),1));runs.addView(full,new LinearLayout.LayoutParams(0,dp(44),1));runs.addView(cancel,new LinearLayout.LayoutParams(0,dp(44),1));body.addView(runs);smoke.setOnClickListener(v->{if(!deviceSelfTestRunning){deviceSelfTestFull=false;deviceSelfTestRequested=true;refreshSelfTestDashboard();}});full.setOnClickListener(v->{if(deviceSelfTestRunning&&"Full regression".equals(prefs.getString("selftest_mode","")))return;deviceSelfTestFull=true;deviceSelfTestRequested=true;refreshSelfTestDashboard();if(deviceSelfTestRunning)Toast.makeText(this,"Full regression queued after smoke",Toast.LENGTH_SHORT).show();});cancel.setOnClickListener(v->{if(deviceSelfTestRunning){deviceSelfTestRequested=false;deviceSelfTestFull=false;deviceSelfTestCancel=true;cancelCurationCall();Toast.makeText(this,"Stopping after current check; fixture cleanup follows",Toast.LENGTH_SHORT).show();}else{deviceSelfTestRequested=false;deviceSelfTestFull=false;refreshSelfTestDashboard();}});
+        LinearLayout runs=new LinearLayout(this);Button smoke=button("Smoke",PANEL,ACCENT),full=button("Full regression",PANEL,ACCENT),cancel=button("Stop",PANEL,MEETING_DEFERRED);runs.addView(smoke,new LinearLayout.LayoutParams(0,dp(44),1));runs.addView(full,new LinearLayout.LayoutParams(0,dp(44),1));runs.addView(cancel,new LinearLayout.LayoutParams(0,dp(44),1));body.addView(runs);smoke.setOnClickListener(v->{if(!deviceSelfTestRunning){deviceSelfTestFull=false;deviceSelfTestRequested=true;refreshSelfTestDashboard();}});full.setOnClickListener(v->{if(deviceSelfTestRunning&&"Full regression".equals(prefs.getString("selftest_mode","")))return;deviceSelfTestFull=true;deviceSelfTestRequested=true;refreshSelfTestDashboard();if(deviceSelfTestRunning)Toast.makeText(this,"Full regression queued after smoke",Toast.LENGTH_SHORT).show();});cancel.setOnClickListener(v->{if(deviceSelfTestRunning){deviceSelfTestRequested=false;deviceSelfTestFull=false;if(!SelfTestSchedule.requestStop(prefs))log("Self-test stop checkpoint unavailable");deviceSelfTestCancel=true;selfTestForegroundYield=false;cancelCurationCall();Toast.makeText(this,"Stopping after current check; fixture cleanup follows",Toast.LENGTH_SHORT).show();}else{deviceSelfTestRequested=false;deviceSelfTestFull=false;refreshSelfTestDashboard();}});
         Button guidedMic=button("Microphone",PANEL,ACCENT),guidedUi=button("Navigation",PANEL,ACCENT),guidedTransfer=button("Transfer",PANEL,ACCENT);
         guidedMic.setContentDescription("Guided microphone acceptance");guidedUi.setContentDescription("Guided navigation acceptance");guidedTransfer.setContentDescription("Cross-package synthetic transfer");
         LinearLayout guidedActions=new LinearLayout(this);for(Button guided:new Button[]{guidedMic,guidedUi,guidedTransfer})guidedActions.addView(guided,new LinearLayout.LayoutParams(0,dp(44),1));body.addView(text("Guided acceptance",12,MUTED));body.addView(guidedActions);
@@ -1747,8 +1752,10 @@ public final class MainActivity extends Activity {
         catch(Exception e){chatDirty=true;warnChatSave(e);}
     }
     private void loadChats(){
-        vaultReady=false;
-        try{if(vault==null)vault=new ChatVault(this);chats=vault.load();vaultReady=true;String selected=vault.active();JSONObject latest=null;for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c==null||chatDeletePending(c.optString("id")))continue;if(c.optString("id").equals(selected)){openChat(c);return;}if(latest==null||c.optLong("updated")>latest.optLong("updated"))latest=c;}if(latest!=null){openChat(latest);return;}}
+        vaultReady=false;unreadableChats=0;
+        try{if(vault==null)vault=new ChatVault(this);ChatVault.ReadableRecords restored=vault.loadReadable();chats=restored.records;unreadableChats=restored.unreadable;
+            if(restored.unreadable>0){log("Unreadable encrypted chat records · "+restored.unreadable);Toast.makeText(this,restored.unreadable+" encrypted chat(s) unreadable. Existing files preserved; backup requires recovery.",Toast.LENGTH_LONG).show();if(chats.length()==0){newChat();return;}}
+            vaultReady=true;String selected=vault.active();JSONObject latest=null;for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c==null||chatDeletePending(c.optString("id")))continue;if(c.optString("id").equals(selected)){openChat(c);return;}if(latest==null||c.optLong("updated")>latest.optLong("updated"))latest=c;}if(latest!=null){openChat(latest);return;}}
         catch(Exception e){log("Encrypted chat restore failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Chat storage unavailable. Existing files were kept; this session cannot be saved.",Toast.LENGTH_LONG).show();}
         newChat();
     }
@@ -1836,6 +1843,7 @@ public final class MainActivity extends Activity {
         Button demos=button("Learn ORAK",EDGE,ACCENT);shortcuts.addView(demos,new LinearLayout.LayoutParams(0,-1,1));demos.setOnClickListener(v->{closeDrawer();showDemoPrompts();});
         Button tools=button("Tools & settings",EDGE,ACCENT);LinearLayout.LayoutParams toolParams=new LinearLayout.LayoutParams(0,-1,1);toolParams.leftMargin=dp(6);shortcuts.addView(tools,toolParams);tools.setOnClickListener(v->{closeDrawer();showTools();});
         LinearLayout libraryShortcuts=new LinearLayout(this);left.addView(libraryShortcuts,new LinearLayout.LayoutParams(-1,dp(44)));Button encyclopedia=button("Encyclopaedia",EDGE,ACCENT);libraryShortcuts.addView(encyclopedia,new LinearLayout.LayoutParams(0,-1,1));encyclopedia.setOnClickListener(v->{closeDrawer();showDocumentLibrary();});Button meetings=button("Meetings",EDGE,ACCENT);LinearLayout.LayoutParams meetingParams=new LinearLayout.LayoutParams(0,-1,1);meetingParams.leftMargin=dp(6);libraryShortcuts.addView(meetings,meetingParams);meetings.setOnClickListener(v->{closeDrawer();showSavedMeetings();});
+        if(unreadableChats>0)left.addView(text(unreadableChats+" encrypted chat(s) unreadable · files preserved",13,MEETING_DEFERRED));
         ScrollView list=new ScrollView(this);list.setFillViewport(true);list.setVerticalScrollBarEnabled(true);left.addView(list,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=new LinearLayout(this);items.setOrientation(1);list.addView(items);ArrayList<JSONObject> ordered=new ArrayList<>();for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&!chatDeletePending(c.optString("id"))&&(c==currentChat||c.optBoolean("titleEdited")||c.optJSONArray("messages")!=null&&c.optJSONArray("messages").length()>0||!c.optString("draft","").isEmpty()||!c.optString("draftScreenshot","").isEmpty()))ordered.add(c);}ordered.sort((a,b)->Long.compare(b.optLong("updated"),a.optLong("updated")));
         for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);LinearLayout entry=new LinearLayout(this);entry.setGravity(Gravity.CENTER_VERTICAL);entry.addView(row,new LinearLayout.LayoutParams(0,dp(66),1));Button options=button("⋮",PANEL,TEXT);options.setTextSize(24);options.setContentDescription("Chat options");entry.addView(options,new LinearLayout.LayoutParams(dp(44),dp(48)));options.setOnClickListener(v->{PopupMenu menu=new PopupMenu(this,options);menu.getMenu().add("Rename");menu.getMenu().add("Delete");menu.setOnMenuItemClickListener(item->{if("Rename".contentEquals(item.getTitle()))renameChat(c,row,date);else deleteChat(c);return true;});menu.show();});row.setOnLongClickListener(v->{renameChat(c,row,date);return true;});items.addView(entry,p);row.setOnClickListener(v->{if(!busy&&!libraryBusy){saveChats();closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
     }
@@ -2082,12 +2090,13 @@ public final class MainActivity extends Activity {
     }
     private void showSavedMeetings(){
         AlertDialog loading=navigationLoading("Opening saved meetings");
-        navigationReader.execute(()->{JSONArray data=null;try{data=new ChatVault(this,true).load();}catch(Exception e){log("Meeting vault unavailable · "+e.getClass().getSimpleName());}
-            final JSONArray notes=data;runOnUiThread(()->{if(!loading.isShowing())return;loading.dismiss();if(closed||!foreground)return;if(notes==null){observeNavigation(GuidedUiReceipt.MEETINGS,false);Toast.makeText(this,"Meeting notes unavailable",Toast.LENGTH_LONG).show();return;}
+        navigationReader.execute(()->{ChatVault.ReadableRecords data=null;try{data=new ChatVault(this,true).loadReadable();}catch(Exception e){log("Meeting vault unavailable · "+e.getClass().getSimpleName());}
+            final JSONArray notes=data==null?null:data.records;final int unreadable=data==null?0:data.unreadable;runOnUiThread(()->{if(!loading.isShowing())return;loading.dismiss();if(closed||!foreground)return;if(notes==null){observeNavigation(GuidedUiReceipt.MEETINGS,false);Toast.makeText(this,"Meeting notes unavailable",Toast.LENGTH_LONG).show();return;}
                 ArrayList<JSONObject> rows=new ArrayList<>();int legacy=0;for(int i=0;i<notes.length();i++){JSONObject item=notes.optJSONObject(i);if(item==null)continue;if(isKnownDemo(item)){legacy++;continue;}rows.add(item);}final int legacyCount=legacy;rows.sort((a,b)->Long.compare(b.optLong("created",b.optLong("updated")),a.optLong("created",a.optLong("updated"))));
-                if(rows.isEmpty()&&legacyCount==0){AlertDialog empty=new AlertDialog.Builder(this).setTitle("Saved meetings").setMessage("No transcripts yet").setNeutralButton("Add demo",(d,w)->addDemoMeeting()).setPositiveButton("Close",null).show();observeNavigation(GuidedUiReceipt.MEETINGS,empty.isShowing());return;}
+                if(rows.isEmpty()&&legacyCount==0&&unreadable==0){AlertDialog empty=new AlertDialog.Builder(this).setTitle("Saved meetings").setMessage("No transcripts yet").setNeutralButton("Add demo",(d,w)->addDemoMeeting()).setPositiveButton("Close",null).show();observeNavigation(GuidedUiReceipt.MEETINGS,empty.isShowing());return;}
                 LinearLayout list=new LinearLayout(this);list.setOrientation(1);list.setPadding(dp(16),dp(8),dp(16),dp(8));list.setBackgroundColor(BG);ScrollView scroll=new ScrollView(this);scroll.addView(list);
                 AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Saved meetings").setView(scroll).setNegativeButton("Close",null).setNeutralButton("Refresh",(d,w)->showSavedMeetings()).setPositiveButton("Add demo",(d,w)->addDemoMeeting()).create();
+                if(unreadable>0){list.addView(text(unreadable+" encrypted meeting(s) unreadable. Existing files preserved; backup requires recovery.",14,MEETING_DEFERRED));log("Unreadable encrypted meeting records · "+unreadable);}
                 if(legacyCount>0){Button cleanup=button("Remove "+legacyCount+" hidden legacy Project Lantern sample(s)",PANEL,MEETING_DEMO);list.addView(cleanup,new LinearLayout.LayoutParams(-1,dp(54)));cleanup.setOnClickListener(v->confirmLegacyDemoCleanup(dialog,legacyCount));}list.addView(text("Swipe left or right to delete a meeting.",12,MUTED));
                 Map<String,Runnable> live=new HashMap<>();Map<String,JSONObject[]> current=new HashMap<>();
                 for(JSONObject row:rows){
@@ -2103,7 +2112,7 @@ public final class MainActivity extends Activity {
                     item.setOnClickListener(v->{dialog.dismiss();showMeetingNote(state[0]);});item.setOnLongClickListener(v->{renameMeeting(state[0],dialog);return true;});attachMeetingSwipe(item,()->confirmMeetingDelete(id,dialog));Button delete=button("Delete",PANEL,MEETING_DEFERRED);delete.setContentDescription("Delete meeting");item.addView(delete,new LinearLayout.LayoutParams(-2,dp(44)));delete.setOnClickListener(v->confirmMeetingDelete(id,dialog));
                     LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(7);list.addView(item,params);
                 }
-                dialog.show();observeNavigation(GuidedUiReceipt.MEETINGS,dialog.isShowing());
+                dialog.show();observeNavigation(GuidedUiReceipt.MEETINGS,dialog.isShowing()&&(unreadable==0||notes.length()>0));
                 ui.postDelayed(new Runnable(){String previous="";public void run(){if(closed||!dialog.isShowing())return;String active=curatingMeetingId;
                     Set<String> wanted=new LinkedHashSet<>();if(current.containsKey(active))wanted.add(active);if(current.containsKey(previous))wanted.add(previous);previous=active;
                     if(wanted.isEmpty()){ui.postDelayed(this,2500);return;}
@@ -2841,5 +2850,5 @@ public final class MainActivity extends Activity {
     private void startGenerationProtection(){if(!foreground)return;try{startForegroundService(new Intent(this,GenerationService.class));log("Generation foreground service requested");}catch(Exception e){log("Foreground generation protection unavailable: "+e.getClass().getSimpleName());}}
     private void stopGenerationProtection(){try{stopService(new Intent(this,GenerationService.class));}catch(Exception ignored){}}
     private void stopEngine(){Process p=engine;if(p!=null)p.destroyForcibly();engine=null;ready=false;}
-    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();chatCheckpoints.close();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;cancelCurationCall();stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();chatDeletionWorker.shutdown();imageWorker.shutdownNow();knowledgeReader.shutdownNow();navigationReader.shutdownNow();diagnosticWriter.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();chatCheckpoints.close();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;cancelCurationCall();stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();selfTestWorker.shutdown();chatDeletionWorker.shutdown();imageWorker.shutdownNow();knowledgeReader.shutdownNow();navigationReader.shutdownNow();diagnosticWriter.shutdownNow();super.onDestroy();}
 }

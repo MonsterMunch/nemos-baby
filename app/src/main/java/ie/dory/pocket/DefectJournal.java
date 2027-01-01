@@ -38,6 +38,9 @@ final class DefectJournal {
         JSONArray rows=read();JSONObject row=find(rows,id);if(row==null)return;
         row.put("issue",issue).put("url",url).put("reportedCount",Math.max(row.optInt("reportedCount"),occurrence)).put("reportedAt",System.currentTimeMillis());save(rows);
     }}
+    JSONObject entry(String id){synchronized(prefs){return find(read(),id);}}
+    String dispatchCursor(){synchronized(prefs){return prefs.getString("dispatchCursor","");}}
+    void advanceDispatch(String id)throws Exception{synchronized(prefs){if(!prefs.edit().putString("dispatchCursor",id).commit())throw new java.io.IOException("Dispatch checkpoint unavailable");}}
     static boolean pendingPass(JSONObject row){return row.optString("status").startsWith("PASS AFTER FAILURE")&&!row.optString("passVersion").isEmpty()&&row.optInt("passCount")==row.optInt("count")&&(!row.optString("passVersion").equals(row.optString("reportedPassVersion"))||row.optInt("passCount")!=row.optInt("reportedPassCount"));}
     static boolean pending(JSONObject row){return row.optInt("count")>row.optInt("reportedCount")||pendingPass(row);}
     void reportedPass(String id,String version,int count)throws Exception{synchronized(prefs){
