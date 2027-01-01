@@ -131,7 +131,7 @@ public final class MainActivity extends Activity {
         if(foreground)maybeSubmitDefects();
         if(foreground&&SystemClock.elapsedRealtime()>=diagnosticSyncAt){diagnosticSyncAt=SystemClock.elapsedRealtime()+120000;syncCurationReport(false);}
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!demoWritePending&&SystemClock.elapsedRealtime()>=nextMeetingSourceSync&&MeetingSourceIndex.pending(MainActivity.this)){nextMeetingSourceSync=SystemClock.elapsedRealtime()+60000;syncMeetingSources(false);}
-        if(foreground&&selfTestRecoveryPending&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!modelMaintenance){selfTestRecoveryPending=false;if(!ready&&installedModel(variant))boot();}
+        if(foreground&&selfTestRecoveryPending&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!modelMaintenance){selfTestRecoveryPending=false;if(!ready&&installedModel(variant)){log("Self-test engine recovery requested");boot();}}
         if(foreground&&pendingOfflineTest&&ready&&!busy&&!libraryBusy)runOfflineSelfTest();
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!deviceSelfTestRunning&&(deviceSelfTestRequested||autoFullDue()||(getPreferences(MODE_PRIVATE).getBoolean("auto_selftest",true)&&!getString(R.string.app_build_number).equals(getPreferences(MODE_PRIVATE).getString("selftest_attempted_version",getPreferences(MODE_PRIVATE).getString("selftest_version",""))))))runDeviceSelfTest();
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextMeetingCuration){nextMeetingCuration=SystemClock.elapsedRealtime()+3000;curateNextMeeting();}
@@ -377,6 +377,9 @@ public final class MainActivity extends Activity {
     static void appLog(File dir,String message){
         byte[] bytes=(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS",Locale.ROOT).format(new Date())+" "+message+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
         appendRolling(dir,"diagnostics.log","diagnostics.previous.log",APP_LOG_LIMIT,bytes,bytes.length);
+        // Public-shareable history is projected at emission, never reconstructed from raw logs.
+        byte[] event=DefectDiagnostics.eventLine(message,System.currentTimeMillis());
+        if(event!=null)appendRolling(dir,DefectDiagnostics.LOG,DefectDiagnostics.PREVIOUS,DefectDiagnostics.LOG_LIMIT,event,event.length);
     }
     private void log(String message){appLog(getFilesDir(),message);}
     private void logPreviousExit(){try{
@@ -387,7 +390,7 @@ public final class MainActivity extends Activity {
     private void installCrashLogging(){
         synchronized(logLock){if(crashHandlerInstalled)return;crashHandlerInstalled=true;File dir=getApplicationContext().getFilesDir();
             Thread.UncaughtExceptionHandler prior=Thread.getDefaultUncaughtExceptionHandler();
-            Thread.setDefaultUncaughtExceptionHandler((thread,error)->{try{StringWriter trace=new StringWriter();error.printStackTrace(new PrintWriter(trace));appLog(dir,"FATAL "+thread.getName()+" "+trace);}finally{if(prior!=null)prior.uncaughtException(thread,error);else android.os.Process.killProcess(android.os.Process.myPid());}});
+            Thread.setDefaultUncaughtExceptionHandler((thread,error)->{try{appLog(dir,"App uncaught exception");StringWriter trace=new StringWriter();error.printStackTrace(new PrintWriter(trace));appLog(dir,"FATAL "+thread.getName()+" "+trace);}finally{if(prior!=null)prior.uncaughtException(thread,error);else android.os.Process.killProcess(android.os.Process.myPid());}});
         }
     }
     private void drainEngine(Process process){
@@ -461,10 +464,10 @@ public final class MainActivity extends Activity {
         }
         final PhoneSelfTest.Inference inference=ready&&engine!=null&&engine.isAlive()?(input,instruction,tokens,timeout)->runSelfTestInference(input,model,instruction,tokens,timeout):null;
         worker.execute(()->{
-            String result;
-            try{result=PhoneSelfTest.run(this,inference,full,report->{prefs.edit().putString("selftest_partial",report).commit();try{defects().capture(runId,version,full?"full":"smoke",report,System.currentTimeMillis());}catch(Exception e){log("Defect capture failed · "+e.getClass().getSimpleName());}runOnUiThread(()->{if(!closed){liveSelfTestReport=report;refreshSelfTestDashboard();maybeSubmitDefects();}});},()->deviceSelfTestCancel||closed);}
-            catch(Exception failure){result=prefs.getString("selftest_partial","")+"SYS-001 Self-test runner: FAIL ("+failure.getClass().getSimpleName()+") · 0ms\n";}
-            final String report=result;final boolean cancelled=deviceSelfTestCancel||closed;try{defects().capture(runId,version,full?"full":"smoke",report,System.currentTimeMillis());}catch(Exception e){log("Defect journal capture failed");}
+            String result;final Map<String,JSONObject> evidence=new HashMap<>();
+            try{result=PhoneSelfTest.run(this,inference,full,report->{prefs.edit().putString("selftest_partial",report).commit();try{defects().capture(runId,version,full?"full":"smoke",report,System.currentTimeMillis(),evidence);}catch(Exception e){log("Defect capture failed · "+e.getClass().getSimpleName());}runOnUiThread(()->{if(!closed){liveSelfTestReport=report;refreshSelfTestDashboard();maybeSubmitDefects();}});},()->deviceSelfTestCancel||closed,(id,error)->evidence.put(id,defectEvidence(error)));}
+            catch(Exception failure){evidence.put("SYS-001",defectEvidence(failure));result=prefs.getString("selftest_partial","")+"SYS-001 Self-test runner: FAIL ("+failure.getClass().getSimpleName()+") · 0ms\n";}
+            final String report=result;final boolean cancelled=deviceSelfTestCancel||closed;try{defects().capture(runId,version,full?"full":"smoke",report,System.currentTimeMillis(),evidence);}catch(Exception e){log("Defect journal capture failed");}
             String profile=full?"full":"smoke";String previous=prefs.getString("selftest_last_"+profile,"");SharedPreferences.Editor receipt=prefs.edit();if(!cancelled){receipt.putString("selftest_previous_"+profile,previous).putString("selftest_last_"+profile,report).putString("selftest_last_version_"+profile,version);}
             receipt.putString("selftest_version",version).putString("selftest_report",report).putLong("selftest_time",System.currentTimeMillis()).putBoolean("selftest_interrupted",false).putBoolean("selftest_cancelled",cancelled).remove("selftest_partial").commit();
             runOnUiThread(()->{
@@ -501,7 +504,7 @@ public final class MainActivity extends Activity {
     private void showDefectInbox(){
         JSONArray rows=defects().entries();LinearLayout form=tutorialBody();ScrollView scroll=new ScrollView(this);scroll.addView(form);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Device defect inbox").setView(scroll).setNegativeButton("Close",null).create();
         form.addView(text("Captured automatically from isolated failing checks. Repeated failures update the same entry. Blocked tests are not defects; a subsequent pass never automatically closes a GitHub issue.",14,MUTED));
-        DefectReporter reporter=new DefectReporter(this);tutorialAction(form,"GitHub reporting · "+(reporter.enabled()?"automatic":reporter.configured()?"manual":"draft only"),"Optional scoped credential. Only source-free diagnostic metadata is submitted.",ACCENT,()->{dialog.dismiss();showDefectReportingSettings();});
+        DefectReporter reporter=new DefectReporter(this);tutorialAction(form,"GitHub reporting · "+(reporter.enabled()?"automatic":reporter.configured()?"manual":"draft only"),"Optional scoped credential. Only allowlisted operational events, resource measurements and app-code stack frames are submitted. No raw logs or personal content.",ACCENT,()->{dialog.dismiss();showDefectReportingSettings();});
         if(rows.length()==0)form.addView(text("No captured failures yet.",15,MEETING_DONE));
         for(int i=rows.length()-1;i>=0;i--){JSONObject row=rows.optJSONObject(i);if(row==null)continue;boolean fail=row.optString("status").equals("FAIL");tutorialAction(form,row.optString("id")+" · "+row.optString("name"),row.optString("status")+" · "+row.optInt("count")+" occurrence(s)"+(row.optInt("issue")>0?" · GitHub #"+row.optInt("issue"):" · not submitted"),fail?MEETING_DEFERRED:MEETING_DONE,()->{dialog.dismiss();showCapturedDefect(row);});}
         dialog.show();
@@ -515,7 +518,7 @@ public final class MainActivity extends Activity {
         });dialog.show();
     }
     private void showDefectReportingSettings(){
-        DefectReporter reporter=new DefectReporter(this);LinearLayout form=tutorialBody();form.addView(text("For direct submission, create a fine-grained GitHub token restricted to MonsterMunch/orak, Issues read/write only. The token is encrypted in Android Keystore. Automatic reporting is optional; never sends personal source data.",14,TEXT));
+        DefectReporter reporter=new DefectReporter(this);LinearLayout form=tutorialBody();form.addView(text("For direct submission, create a fine-grained GitHub token restricted to MonsterMunch/orak, Issues read/write only. The token is encrypted in Android Keystore. Automatic reporting is optional; only allowlisted operational events, resource measurements and app-code stack frames are added. No raw logs or personal source data.",14,TEXT));
         EditText token=new EditText(this);token.setSingleLine(true);token.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setHint(reporter.configured()?"Credential stored · enter only to replace":"Fine-grained GitHub token");form.addView(token);
         CheckBox auto=new CheckBox(this);auto.setText("Automatically report failures, recurrences and recovery evidence");auto.setChecked(reporter.enabled());form.addView(auto);
         new AlertDialog.Builder(this).setTitle("Defect reporting settings").setView(form).setNegativeButton("Cancel",(d,w)->showDefectInbox()).setNeutralButton("Remove token",(d,w)->{try{reporter.clear();}catch(Exception e){Toast.makeText(this,"Could not remove credential",Toast.LENGTH_SHORT).show();}showDefectInbox();}).setPositiveButton("Save",(d,w)->{try{String value=token.getText().toString().trim();if(!value.isEmpty())reporter.configure(value,auto.isChecked());else reporter.setEnabled(auto.isChecked());token.setText("");nextDefectUpload=0;maybeSubmitDefects();}catch(Exception e){Toast.makeText(this,"Could not save reporting settings",Toast.LENGTH_LONG).show();}showDefectInbox();}).show();
@@ -573,41 +576,12 @@ public final class MainActivity extends Activity {
         TextView t=text(report,12,TEXT);t.setTypeface(Typeface.MONOSPACE);t.setTextIsSelectable(true);t.setPadding(dp(12),dp(12),dp(12),dp(12));ScrollView sc=new ScrollView(this);sc.addView(t);
         new AlertDialog.Builder(this).setTitle("Local diagnostics").setView(sc).setNegativeButton("Close",null).setNeutralButton("Copy",(d,w)->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nemo diagnostics",report))).setPositiveButton("Share",(d,w)->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,report);startActivity(Intent.createChooser(i,"Share diagnostics (native logs may include chat data)"));}).show();
     }
+    private JSONObject defectEvidence(Throwable failure){
+        Process current=engine;
+        return DefectDiagnostics.capture(this,variant,activeThreads,ready,current!=null&&current.isAlive(),busy,generating,engineSession,engineStartedAt>0?Math.max(0L,SystemClock.elapsedRealtime()-engineStartedAt):-1,failure);
+    }
     private String safeBugReport(){
-        ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(mem);
-        StringBuilder b=new StringBuilder("ORAK ").append(versionDisplay()).append(" (code ").append(installedCode()).append(")\n")
-            .append("Device: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\nAndroid: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
-            .append("Model: ").append(MODEL_NAMES[variant]).append(" · Q4 · CPU threads ").append(activeThreads).append("\n")
-            .append("RAM: ").append(mem.availMem/1048576).append(" MiB available / ").append(mem.totalMem/1048576).append(" MiB total\n")
-            .append("Storage available: ").append(getFilesDir().getUsableSpace()/1048576).append(" MiB\n")
-            .append("Engine ready: ").append(ready).append(" · busy: ").append(busy).append(" · generating: ").append(generating).append("\n")
-            .append("Download bytes observed: ").append(downloadBytes).append("\n")
-            .append("Original cached: ").append(installedModel(0)).append(" · partial bytes: ").append(new File(getFilesDir(),catalogFile(0).getName()+".part").length()).append("\n")
-            .append("Modified model cached: ").append(installedModel(1)).append(" · partial bytes: ").append(new File(getFilesDir(),catalogFile(1).getName()+".part").length()).append("\n")
-            .append("Qwen cached: ").append(installedModel(2)).append("\n")
-            .append("Stream events: ").append(streamEvents).append(" · answer characters: ").append(answerChars).append(" · reasoning characters: ").append(reasoningChars).append("\n");
-        if(generating)b.append("Elapsed: ").append(seconds(SystemClock.elapsedRealtime()-requestStarted)).append(" · idle: ").append(seconds(SystemClock.elapsedRealtime()-lastActivity)).append("\n");
-        // Only reconstruct explicitly allowlisted operational events. Never copy raw exception messages, user input, native logs, or chat contents.
-        ArrayDeque<String> events=new ArrayDeque<>();String data=tail("diagnostics.previous.log",24000)+"\n"+tail("diagnostics.log",48000);
-        Pattern line=Pattern.compile("^(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2})\\.\\d{3} (.*)$");
-        Pattern numeric=Pattern.compile("^(HTTP status [0-9]{3}|Direct download HTTP [0-9]{3}|Offline speech error=[0-9]+ · session=[0-9]+|Native engine exited · code=-?[0-9]+|Stream events=[0-9]+ answerChars=[0-9]+ reasoningChars=[0-9]+|Token usage · prompt=-?[0-9]+ completion=-?[0-9]+|First (?:stream event|model reasoning|answer) at [0-9]+\\.[0-9]+s|Download id=[0-9]+ status=[0-9]+ reason=[0-9]+ bytes=[0-9]+ / [0-9]+|Inference attempt=[0-9]+ · max_tokens=[0-9]+ · reasoning_budget=[0-9]+)$");
-        for(String raw:data.split("\\r?\\n")){Matcher m=line.matcher(raw);if(!m.matches())continue;String value=m.group(2),event=null;
-            if(numeric.matcher(value).matches())event=value;
-            else if(value.startsWith("Request started"))event="Request started";
-            else if(value.startsWith("Request failed"))event="Request failed (details omitted)";
-            else if(value.startsWith("Request completed"))event="Request completed";
-            else if(value.startsWith("Setup failed"))event="Model setup failed (details omitted)";
-            else if(value.startsWith("FATAL "))event="Fatal exception (details omitted)";
-            else if(value.startsWith("Chat save failed"))event="Chat save failed";
-            else if(value.startsWith("Chat restore failed"))event="Chat restore failed";
-            else if(value.startsWith("Offline speech setup failed"))event="Offline speech setup failed";
-            else if(value.startsWith("Offline speech result"))event="Offline speech result";
-            else if(value.startsWith("Offline speech start"))event="Offline speech started";
-            else if(value.startsWith("Cancel "))event="Generation cancelled";
-            else if(value.equals("Switching to direct model download")||value.equals("Direct model verified and ready")||value.equals("Engine health ready")||value.equals("Native engine started")||value.equals("Restarting local engine")||value.equals("Background model verified and ready")||value.equals("SSE [DONE]"))event=value;
-            if(event!=null){events.addLast(m.group(1)+" "+event);while(events.size()>18)events.removeFirst();}
-        }
-        b.append("\nRecent diagnostic events (sanitised):\n");for(String event:events)b.append(event).append("\n");return b.toString();
+        return "ORAK "+versionDisplay()+" · Android API "+Build.VERSION.SDK_INT+"\n"+DefectDiagnostics.format(defectEvidence(null));
     }
     private void openFeedbackUrl(String url){
         try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)));}catch(Exception e){Toast.makeText(this,"Could not open browser",Toast.LENGTH_SHORT).show();}
@@ -631,24 +605,29 @@ public final class MainActivity extends Activity {
     private void showVoiceDefect(String dictated){
         final String requestId=UUID.randomUUID().toString();
         LinearLayout layout=tutorialBody();ScrollView scroll=new ScrollView(this);scroll.addView(layout);
-        layout.addView(text("Review before sending. Your description and app version will be posted to the public ORAK GitHub repository. No chat history, recordings or raw logs are attached.",14,MUTED));
+        layout.addView(text("Review before sending. Your reviewed description and optional diagnostics will be posted to public GitHub. Do not include names, credentials or private information. No chat history, recordings or raw logs are attached.",14,MUTED));
         EditText title=new EditText(this);title.setSingleLine(true);title.setHint("Short defect title");title.setFilters(new InputFilter[]{new InputFilter.LengthFilter(120)});layout.addView(title);
         String summary=dictated.replaceAll("\\s+"," ").trim();title.setText(summary.substring(0,Math.min(100,summary.length())));
         EditText description=new EditText(this);description.setHint("What happened? What did you expect?");description.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);description.setMinLines(4);description.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3000)});description.setText(dictated);layout.addView(description);
+        final JSONObject diagnostics=defectEvidence(null);
+        CheckBox include=new CheckBox(this);include.setText("Include source-free diagnostic context");include.setChecked(true);layout.addView(include);
+        TextView diagnosticPreview=text(DefectDiagnostics.format(diagnostics),12,TEXT);diagnosticPreview.setTypeface(Typeface.MONOSPACE);diagnosticPreview.setTextIsSelectable(true);layout.addView(diagnosticPreview);
+        include.setOnCheckedChangeListener((v,on)->diagnosticPreview.setVisibility(on?View.VISIBLE:View.GONE));
+
         Button speak=button("Dictate description",PANEL,ACCENT);layout.addView(speak,new LinearLayout.LayoutParams(-1,dp(44)));speak.setOnClickListener(v->dictateInto(description,speak));
         description.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){public void onViewAttachedToWindow(View v){}public void onViewDetachedFromWindow(View v){if(dialogVoiceField==description)cancelDictation();}});
         TextView status=text(new DefectReporter(this).configured()?"Ready to submit using your stored GitHub credential.":"GitHub credential not configured. Copy this draft or set up reporting in Device self-tests.",13,MUTED);layout.addView(status);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Report ORAK defect").setView(scroll).setNegativeButton("Cancel",null).setNeutralButton("Copy draft",null).setPositiveButton("Submit to GitHub",null).create();
         dialog.show();Button submit=dialog.getButton(AlertDialog.BUTTON_POSITIVE),cancel=dialog.getButton(AlertDialog.BUTTON_NEGATIVE),copy=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
-        copy.setOnClickListener(v->copyFeedback(title.getText().toString().trim()+"\n\n"+description.getText().toString().trim()));
+        copy.setOnClickListener(v->copyFeedback(title.getText().toString().trim()+"\n\n"+description.getText().toString().trim()+(include.isChecked()?"\n\n"+DefectDiagnostics.format(diagnostics):"")));
         submit.setOnClickListener(v->{
             if(listening){status.setText("Finish dictating before submitting.");return;}
             String heading=title.getText().toString().trim(),body=description.getText().toString().trim();
             if(heading.isEmpty()){title.setError("Enter a short title");return;}if(body.isEmpty()){description.setError("Describe the defect");return;}
             DefectReporter reporter=new DefectReporter(this);if(!reporter.configured()){status.setText("Configure GitHub reporting in Device self-tests first. You can copy this draft.");return;}
-            submit.setEnabled(false);cancel.setEnabled(false);title.setEnabled(false);description.setEnabled(false);speak.setEnabled(false);dialog.setCancelable(false);status.setText("Submitting to GitHub…");
-            final String version=getString(R.string.app_build_number);
-            knowledgeReader.execute(()->{try{int number=reporter.submitUserDefect(requestId,heading,body,version);runOnUiThread(()->{if(closed||!dialog.isShowing())return;status.setText("Submitted successfully · GitHub #"+number);dialog.setCancelable(true);cancel.setEnabled(true);cancel.setText("Close");copy.setText("Copy issue link");copy.setOnClickListener(w->copyFeedback("https://github.com/MonsterMunch/orak/issues/"+number));submit.setText("Open issue #"+number);submit.setEnabled(true);submit.setOnClickListener(w->openFeedbackUrl("https://github.com/MonsterMunch/orak/issues/"+number));});}catch(Exception e){runOnUiThread(()->{if(closed||!dialog.isShowing())return;status.setText("Submission not confirmed · draft retained. Check connectivity or credential and retry.");dialog.setCancelable(true);cancel.setEnabled(true);submit.setEnabled(true);title.setEnabled(true);description.setEnabled(true);speak.setEnabled(true);});}});
+            submit.setEnabled(false);cancel.setEnabled(false);title.setEnabled(false);description.setEnabled(false);speak.setEnabled(false);include.setEnabled(false);dialog.setCancelable(false);status.setText("Submitting to GitHub…");
+            final String version=getString(R.string.app_build_number);final JSONObject selectedDiagnostics=include.isChecked()?diagnostics:null;
+            knowledgeReader.execute(()->{try{int number=reporter.submitUserDefect(requestId,heading,body,version,selectedDiagnostics);runOnUiThread(()->{if(closed||!dialog.isShowing())return;status.setText("Submitted successfully · GitHub #"+number);dialog.setCancelable(true);cancel.setEnabled(true);cancel.setText("Close");copy.setText("Copy issue link");copy.setOnClickListener(w->copyFeedback("https://github.com/MonsterMunch/orak/issues/"+number));submit.setText("Open issue #"+number);submit.setEnabled(true);submit.setOnClickListener(w->openFeedbackUrl("https://github.com/MonsterMunch/orak/issues/"+number));});}catch(Exception e){runOnUiThread(()->{if(closed||!dialog.isShowing())return;status.setText("Submission not confirmed · draft retained. Check connectivity or credential and retry.");dialog.setCancelable(true);cancel.setEnabled(true);submit.setEnabled(true);title.setEnabled(true);description.setEnabled(true);speak.setEnabled(true);include.setEnabled(true);});}});
         });
     }
     private void showFeatureReport(){showReport(false);}

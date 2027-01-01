@@ -8,6 +8,7 @@ import org.json.JSONObject;
 import java.io.*;
 import java.util.*;
 import java.util.function.BooleanSupplier;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /** Fixture-only device regression. Never opens live chat, meeting or document vaults. */
@@ -23,28 +24,37 @@ final class PhoneSelfTest {
     private final StringBuilder report=new StringBuilder();
     private final Consumer<String> progress;
     private final BooleanSupplier cancelled;
+    private final Context context;
+    private final BiConsumer<String,Throwable> failureObserver;
     private final boolean full;private String metric="";
     private void measured(String value){metric=value;}
-    private PhoneSelfTest(boolean full,Consumer<String> progress,BooleanSupplier cancelled){this.full=full;this.progress=progress;this.cancelled=cancelled;}
+    private PhoneSelfTest(Context context,boolean full,Consumer<String> progress,BooleanSupplier cancelled,BiConsumer<String,Throwable> failureObserver){this.context=context;this.full=full;this.progress=progress;this.cancelled=cancelled;this.failureObserver=failureObserver;}
     private void publish(String value){try{progress.accept(value);}catch(RuntimeException ignored){}}
     private static void require(boolean value,String reason)throws Assertion{if(!value)throw new Assertion(reason);}
     private static void needs(boolean value,String reason)throws Blocked{if(!value)throw new Blocked(reason);}
     private boolean check(String id,String name,Check check){
         long start=SystemClock.elapsedRealtime();
         if(cancelled.getAsBoolean()){record(id,name,"BLOCKED (cancelled)",start);return false;}
-        publish(report.toString()+id+" "+name+": RUNNING\n");
+        MainActivity.appLog(context.getFilesDir(),"Self-test "+id+" RUNNING");publish(report.toString()+id+" "+name+": RUNNING\n");
         try{metric="";check.run();if(cancelled.getAsBoolean()){record(id,name,"BLOCKED (cancelled)",start);return false;}record(id,name,metric.isEmpty()?"PASS":"PASS ("+metric+")",start);return true;}
         catch(Blocked e){record(id,name,"BLOCKED ("+e.getMessage()+")",start);}
-        catch(Assertion e){record(id,name,"FAIL ("+e.getMessage()+")",start);}
+        catch(Assertion e){record(id,name,"FAIL ("+e.getMessage()+")",start,e);}
         catch(InferenceUnavailable e){record(id,name,"BLOCKED (engine unavailable after previous check)",start);}
-        catch(InferenceFailure e){record(id,name,cancelled.getAsBoolean()?"BLOCKED (cancelled)":"FAIL ("+e.getMessage()+")",start);}
-        catch(Exception e){record(id,name,cancelled.getAsBoolean()?"BLOCKED (cancelled)":"FAIL ("+e.getClass().getSimpleName()+")",start);}
+        catch(InferenceFailure e){record(id,name,cancelled.getAsBoolean()?"BLOCKED (cancelled)":"FAIL ("+e.getMessage()+")",start,e);}
+        catch(Exception e){record(id,name,cancelled.getAsBoolean()?"BLOCKED (cancelled)":"FAIL ("+e.getClass().getSimpleName()+")",start,e);}
         return false;
     }
-    private void record(String id,String name,String result,long start){report.append(id).append(" ").append(name).append(": ").append(result).append(" · ").append(SystemClock.elapsedRealtime()-start).append("ms\n");publish(report.toString());}
+    private void record(String id,String name,String result,long start){record(id,name,result,start,null);}
+    private void record(String id,String name,String result,long start,Throwable failure){
+        long elapsed=SystemClock.elapsedRealtime()-start;
+        String status=result.startsWith("FAIL")?"FAIL":result.startsWith("PASS")?"PASS":"BLOCKED";
+        MainActivity.appLog(context.getFilesDir(),"Self-test "+id+" "+status+" · "+elapsed+"ms");
+        if("FAIL".equals(status))try{failureObserver.accept(id,failure);}catch(RuntimeException ignored){}
+        report.append(id).append(" ").append(name).append(": ").append(result).append(" · ").append(elapsed).append("ms\n");publish(report.toString());
+    }
     private void blocked(String id,String name,String reason){record(id,name,"BLOCKED ("+reason+")",SystemClock.elapsedRealtime());}
-    static String run(Context context,Inference inference,boolean full,Consumer<String> progress,BooleanSupplier cancelled){
-        PhoneSelfTest test=new PhoneSelfTest(full,progress,cancelled);test.exercise(context,inference);test.publish(test.report.toString());return test.report.toString();
+    static String run(Context context,Inference inference,boolean full,Consumer<String> progress,BooleanSupplier cancelled,BiConsumer<String,Throwable> failureObserver){
+        PhoneSelfTest test=new PhoneSelfTest(context,full,progress,cancelled,failureObserver);test.exercise(context,inference);test.publish(test.report.toString());return test.report.toString();
     }
     private static JSONObject meeting(String id,String name,String transcript)throws Exception{return new JSONObject().put("id",id).put("title",name).put("transcript",transcript).put("complete",true).put("demo",true);}
     private static boolean noHits(LocalDocuments lib,String q)throws Exception{
@@ -68,6 +78,37 @@ final class PhoneSelfTest {
         check("POL-004","Model storage reserve and ranking",()->{List<ModelStoragePolicy.Candidate> ordered=ModelStoragePolicy.ranked(Arrays.asList(new ModelStoragePolicy.Candidate(2,100,4,0),new ModelStoragePolicy.Candidate(1,200,0,1)));require(ordered.get(0).index==1&&ModelStoragePolicy.recommend(ordered,150)[0],"wrong cleanup recommendation");require(ModelStoragePolicy.downloadSpace(100)==200+256L*1024*1024,"storage reserve lost");});
         check("POL-005","Meeting title sanitation",()->{require(MeetingTitle.clean("Title: **Project Lantern**\nOther").equals("Project Lantern"),"title not sanitized");require(MeetingTitle.generic("Meeting")&&MeetingTitle.fallback("").equals("Untitled meeting"),"fallback incorrect");});
         check("POL-006","Source grounding rejects hallucinated evidence",()->{String source="Maeve works with Omar.";JSONObject evidence=new JSONObject().put("entities",new JSONArray().put(new JSONObject().put("name","Maeve").put("type","person").put("quote",source)).put(new JSONObject().put("name","Fabricated").put("type","person").put("quote","Fabricated works here."))).put("relations",new JSONArray()).put("claims",new JSONArray());JSONArray valid=ModelEvidence.validate(source,evidence.toString()).getJSONArray("entities");require(valid.length()==1&&valid.getJSONObject(0).getString("name").equals("Maeve"),"unsupported entity survived");});
+        check("DEF-002","Public diagnostic privacy and bounds",()->{
+            final String secret="PRIVATE-FIXTURE-secret@example.invalid github_pat_never_publish /private/file.pdf";
+            require(DefectDiagnostics.event("user said "+secret)==null,"unknown log reached public projection");
+            require(DefectDiagnostics.event("Request failed · "+secret).equals("Chat generation failed"),"private exception payload forwarded");
+            require(DefectDiagnostics.event("Request failed · "+secret+"\nHTTP status 200")==null,"multiline injection accepted");
+            require(DefectDiagnostics.event("Native engine started · session=3 · port=43210 · threads=6").equals("Native engine start · session=3 · threads=6"),"engine event projection incorrect");
+            IOException failure=new IOException(secret);failure.setStackTrace(new StackTraceElement[]{new StackTraceElement("ie.dory.pocket.PhoneSelfTest","check",secret,42),new StackTraceElement("ie.dory.pocket.PrivateFixtureName","check",secret,1),new StackTraceElement("outside.PrivateFixtureName","check",secret,1)});
+            File dir=new File(context.getCacheDir(),"orak-qa-public-events-"+UUID.randomUUID());require(dir.mkdir(),"fixture directory unavailable");
+            File file=new File(dir,DefectDiagnostics.LOG);long now=System.currentTimeMillis();
+            try{
+                try(FileOutputStream out=new FileOutputStream(file)){
+                    out.write(DefectDiagnostics.eventLine("Engine health ready",now-100));
+                    for(int i=0;i<40;i++)out.write(DefectDiagnostics.eventLine("Self-test QA-001 PASS · "+i+"ms",now-i));
+                    out.write((now+"\t"+secret+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                JSONArray events=DefectDiagnostics.recent(dir,now);
+                require(events.length()<=DefectDiagnostics.MAX_EVENTS&&events.toString().contains("Engine health ready"),"routine checks displaced engine history");
+                JSONObject evidence=new JSONObject().put("schema",1).put("events",events).put("types",DefectDiagnostics.exceptionTypes(failure)).put("frames",DefectDiagnostics.frames(failure));
+                evidence.getJSONArray("events").put(new JSONObject().put("ageMs",0).put("event",secret));
+                evidence.getJSONArray("frames").put("ie.dory.pocket.PrivateFixtureName.check:1");
+                String report=DefectDiagnostics.format(evidence);
+                require(report.contains("Engine health ready")&&report.contains("java.io.IOException")&&report.contains("ie.dory.pocket.PhoneSelfTest.check:42"),"diagnostic context missing");
+                require(!report.contains("PRIVATE-FIXTURE")&&!report.contains("github_pat")&&!report.contains("PrivateFixtureName")&&!report.contains("/private/")&&!report.contains("43210"),"private diagnostic material exposed");
+                SharedPreferences isolated=context.getSharedPreferences("orak-qa-diagnostic-evidence",Context.MODE_PRIVATE);isolated.edit().clear().commit();
+                try{DefectJournal journal=new DefectJournal(isolated);Map<String,JSONObject> m=new HashMap<>();m.put("QA-001",evidence);
+                    journal.capture("fixture-run","99","smoke","QA-001 Synthetic check: FAIL (fixture) · 12ms",now,m);
+                    String saved=DefectJournal.body(new DefectJournal(isolated).entries().getJSONObject(0));
+                    require(saved.contains("Engine health ready")&&!saved.contains("PRIVATE-FIXTURE")&&!saved.contains("PrivateFixtureName"),"durable public evidence not filtered");
+                }finally{isolated.edit().clear().commit();}
+            }finally{file.delete();dir.delete();}
+        });
         check("DEV-001","Android native engine payload",()->{File lib=new File(context.getApplicationInfo().nativeLibraryDir,"libdory.so");require(lib.isFile()&&lib.length()>0,"native inference payload missing");});
         check("DEV-002","TinyASR native library loading",()->require(TinyAsr.available(),"native speech library unavailable"));
     }
@@ -111,9 +152,9 @@ final class PhoneSelfTest {
             check("GAP-001","Source-linked gaps, receipt and review undo",()->{needs(reset,"fixture reset failed");String origin="tutorial:qa-gap";vault.importKnowledgeEntry(origin,"one","DEMO gap test","Open question: how does the unique Zarnell filter work? Its mechanism is not confirmed.","",true);vault.scanKnowledgeGaps(50);JSONArray gaps=vault.knowledgeGaps(true,false);JSONObject item=null;for(int i=0;i<gaps.length();i++){JSONObject g=gaps.getJSONObject(i);if(g.optString("quote").contains("Zarnell")){item=g;break;}}require(item!=null&&!item.optString("doc").isEmpty(),"source-linked gap missing");String id=item.getString("id");vault.reviewGap(id,1);boolean reviewed=false;JSONArray history=vault.knowledgeGaps(true,true);for(int i=0;i<history.length();i++)reviewed|=history.getJSONObject(i).getString("id").equals(id);require(reviewed,"review history failed");vault.reviewGap(id,0);require(vault.knowledgeGaps(true,false).length()>0,"undo failed");vault.deleteOrigin(origin);});
             check("GAP-002","Encrypted retrieval coverage deduplication",()->{needs(reset,"fixture reset failed");String q="demo Where is Zarnell filter evidence?";vault.recordRetrievalGap(q,true);vault.recordRetrievalGap(q,true);int count=0;JSONArray rows=vault.knowledgeGaps(true,false);for(int i=0;i<rows.length();i++)if(rows.getJSONObject(i).optString("question").equals(q))count++;require(count==1,"retrieval gap duplicated");JSONArray real=vault.knowledgeGaps(false,false);for(int i=0;i<real.length();i++)require(!real.getJSONObject(i).optString("question").equals(q),"demo gap leaked");});
             check("DEF-001","Defect journal failure capture and recurrence",()->{SharedPreferences isolated=context.getSharedPreferences("orak-qa-defects",Context.MODE_PRIVATE);isolated.edit().clear().commit();try{DefectJournal journal=new DefectJournal(isolated);String failure="QA-001 Synthetic check: FAIL (intentional fixture failure) · 12ms";journal.capture("one","99","smoke",failure,100);journal.capture("one","99","smoke",failure,100);journal.capture("two","100","full",failure,200);journal.capture("two","100","full","QA-002 Blocked: BLOCKED (model required) · 0ms",200);JSONArray rows=journal.entries();require(rows.length()==1&&rows.getJSONObject(0).getInt("count")==2,"failure deduplication or blocked handling");journal.capture("three","100","full","QA-001 Synthetic check: PASS · 1ms",300);JSONObject recovered=journal.entries().getJSONObject(0);require(recovered.optString("status").startsWith("PASS AFTER FAILURE")&&DefectJournal.pendingPass(recovered)&&recovered.optString("passVersion").equals("100"),"pass history or pending evidence missing");journal.reported("QA-001",1,"https://example.invalid/1",2);journal.reportedPass("QA-001","100",2);require(!DefectJournal.pending(journal.entries().getJSONObject(0)),"recovery receipt not deduplicated");journal.capture("four","101","smoke",failure,400);require(!DefectJournal.pendingPass(journal.entries().getJSONObject(0))&&DefectJournal.pending(journal.entries().getJSONObject(0)),"new failure treated as old recovery");}finally{isolated.edit().clear().commit();}});
-        }catch(Exception e){record("ISO-002","Fixture setup","FAIL ("+e.getClass().getSimpleName()+")",SystemClock.elapsedRealtime());}
+        }catch(Exception e){record("ISO-002","Fixture setup","FAIL ("+e.getClass().getSimpleName()+")",SystemClock.elapsedRealtime(),e);}
         finally{
-            long started=SystemClock.elapsedRealtime();try{boolean ok=true;if(lib!=null){lib.clear();ok=lib.count()==0;}if(chat!=null)ok=chat.deleteAll()&&ok;if(meetings!=null)ok=meetings.deleteAll()&&ok;ok=queue.edit().clear().commit()&&ok;record("ISO-003","Fixture cleanup",ok?"PASS":"FAIL (fixture remains)",started);}catch(Exception e){record("ISO-003","Fixture cleanup","FAIL ("+e.getClass().getSimpleName()+")",started);}
+            long started=SystemClock.elapsedRealtime();try{boolean ok=true;if(lib!=null){lib.clear();ok=lib.count()==0;}if(chat!=null)ok=chat.deleteAll()&&ok;if(meetings!=null)ok=meetings.deleteAll()&&ok;ok=queue.edit().clear().commit()&&ok;record("ISO-003","Fixture cleanup",ok?"PASS":"FAIL (fixture remains)",started);}catch(Exception e){record("ISO-003","Fixture cleanup","FAIL ("+e.getClass().getSimpleName()+")",started,e);}
         }
         check("LLM-001","Local inference exact arithmetic",()->{needs(inference!=null,"loaded model required");require(inference.run("What is 7 times 8?","Reply only with the number.",16,30000).trim().matches("56[.\\s]*"),"expected 56");});
         if(full){
@@ -147,8 +188,8 @@ final class PhoneSelfTest {
         try {
             VectorCrypto.reset(context,true);
             check("SEM-002","Encrypted vector storage and authenticated source binding",()->{VectorCrypto crypto=new VectorCrypto(context,true);float[] vector=new float[SemanticEncoder.DIM];vector[0]=1;byte[] encrypted=crypto.encrypt("qa-source",2,vector);require(Arrays.equals(vector,new VectorCrypto(context,true).decrypt("qa-source",2,encrypted)),"vector persistence mismatch");try{crypto.decrypt("qa-other-source",2,encrypted);throw new Assertion("vector accepted wrong source");}catch(javax.crypto.AEADBadTagException expected){}});
-        }catch(Exception e){record("SEM-002","Encrypted vector storage","FAIL ("+e.getClass().getSimpleName()+")",started);}
-        finally{try{VectorCrypto.reset(context,true);}catch(Exception e){record("SEM-003","Vector fixture cleanup","FAIL ("+e.getClass().getSimpleName()+")",started);}}
+        }catch(Exception e){record("SEM-002","Encrypted vector storage","FAIL ("+e.getClass().getSimpleName()+")",started,e);}
+        finally{try{VectorCrypto.reset(context,true);}catch(Exception e){record("SEM-003","Vector fixture cleanup","FAIL ("+e.getClass().getSimpleName()+")",started,e);}}
     }
     private void backup(){
         final char[] password="QA-fixture-password-123".toCharArray(),wrong="QA-wrong-password-456".toCharArray();
