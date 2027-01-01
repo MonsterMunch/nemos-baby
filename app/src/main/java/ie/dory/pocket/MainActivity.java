@@ -92,7 +92,7 @@ public final class MainActivity extends Activity {
     private static final Object CHAT_DELETE_LOCK=new Object();private final ExecutorService chatDeletionWorker=Executors.newSingleThreadExecutor();private boolean chatDeletionRunning;private long nextChatDeletion;
     private boolean deviceSelfTestRunning,deviceSelfTestRequested,deviceSelfTestFull;
     private volatile boolean deviceSelfTestCancel;
-    private String liveSelfTestReport="";private LinearLayout selfTestRows;private TextView selfTestSummary;
+    private String liveSelfTestReport="";private LinearLayout selfTestRows;private TextView selfTestSummary;private Button selfTestDefectButton;
     private long nextMeetingSourceSync;
     private static final int PICK_CURATION_REPORT=310;private long diagnosticSyncAt;private boolean diagnosticSyncRunning;private String diagnosticLastReport="";
     private final ExecutorService imageWorker=Executors.newSingleThreadExecutor();private static final int PICK_CHAT_SCREENSHOT=303;
@@ -447,8 +447,8 @@ public final class MainActivity extends Activity {
     private boolean autoFullDue(){SharedPreferences p=getPreferences(MODE_PRIVATE);android.os.BatteryManager battery=(android.os.BatteryManager)getSystemService(BATTERY_SERVICE);return p.getBoolean("auto_selftest",true)&&p.getBoolean("auto_full_selftest",true)&&ready&&battery!=null&&battery.isCharging()&&(input==null||input.length()==0)&&!getString(R.string.app_build_number).equals(p.getString("selftest_attempted_full_version",""));}
     private long nextDefectUpload;private boolean defectUploadRunning;
     private void maybeSubmitDefects(){
-        if(defectUploadRunning||SystemClock.elapsedRealtime()<nextDefectUpload||!new DefectReporter(this).enabled())return;nextDefectUpload=SystemClock.elapsedRealtime()+15*60*1000;defectUploadRunning=true;
-        knowledgeReader.execute(()->{try{new DefectReporter(this).submitPending(defects());}catch(Exception e){log("Automatic defect reporting deferred · "+e.getClass().getSimpleName());}finally{runOnUiThread(()->defectUploadRunning=false);}});
+        if(defectUploadRunning||SystemClock.elapsedRealtime()<nextDefectUpload||!new DefectReporter(this).enabled())return;JSONArray entries=defects().entries();boolean pending=false;for(int i=0;i<entries.length();i++){JSONObject row=entries.optJSONObject(i);if(row!=null&&row.optInt("count")>row.optInt("reportedCount")){pending=true;break;}}if(!pending)return;nextDefectUpload=SystemClock.elapsedRealtime()+15*60*1000;defectUploadRunning=true;
+        knowledgeReader.execute(()->{try{new DefectReporter(this).submitPending(defects());}catch(Exception e){log("Automatic defect reporting deferred · "+e.getClass().getSimpleName());}finally{runOnUiThread(()->{defectUploadRunning=false;refreshSelfTestDefectCounter();});}});
     }
     private void runDeviceSelfTest(){
         final boolean full=(deviceSelfTestRequested&&deviceSelfTestFull)||(!deviceSelfTestRequested&&autoFullDue());
@@ -461,8 +461,8 @@ public final class MainActivity extends Activity {
         final PhoneSelfTest.Inference inference=ready&&engine!=null&&engine.isAlive()?(input,instruction,tokens,timeout)->summarizeKnowledgeSection(input,model,instruction,tokens,timeout):null;
         worker.execute(()->{
             String result;
-            try{result=PhoneSelfTest.run(this,inference,full,report->{prefs.edit().putString("selftest_partial",report).commit();try{defects().capture(runId,version,full?"full":"smoke",report,System.currentTimeMillis());}catch(Exception e){log("Defect capture failed · "+e.getClass().getSimpleName());}runOnUiThread(()->{if(!closed){liveSelfTestReport=report;refreshSelfTestDashboard();}});},()->deviceSelfTestCancel||closed);}
-            catch(Exception failure){result=prefs.getString("selftest_partial","")+"SYS-001 Self-test runner: FAIL ("+failure.getClass().getSimpleName()+")\n";}
+            try{result=PhoneSelfTest.run(this,inference,full,report->{prefs.edit().putString("selftest_partial",report).commit();try{defects().capture(runId,version,full?"full":"smoke",report,System.currentTimeMillis());}catch(Exception e){log("Defect capture failed · "+e.getClass().getSimpleName());}runOnUiThread(()->{if(!closed){liveSelfTestReport=report;refreshSelfTestDashboard();maybeSubmitDefects();}});},()->deviceSelfTestCancel||closed);}
+            catch(Exception failure){result=prefs.getString("selftest_partial","")+"SYS-001 Self-test runner: FAIL ("+failure.getClass().getSimpleName()+") · 0ms\n";}
             final String report=result;final boolean cancelled=deviceSelfTestCancel||closed;try{defects().capture(runId,version,full?"full":"smoke",report,System.currentTimeMillis());}catch(Exception e){log("Defect journal capture failed");}
             String profile=full?"full":"smoke";String previous=prefs.getString("selftest_last_"+profile,"");SharedPreferences.Editor receipt=prefs.edit();if(!cancelled){receipt.putString("selftest_previous_"+profile,previous).putString("selftest_last_"+profile,report).putString("selftest_last_version_"+profile,version);}
             receipt.putString("selftest_version",version).putString("selftest_report",report).putLong("selftest_time",System.currentTimeMillis()).putBoolean("selftest_interrupted",false).putBoolean("selftest_cancelled",cancelled).remove("selftest_partial").commit();
@@ -478,8 +478,11 @@ public final class MainActivity extends Activity {
         if(prefs.getBoolean("selftest_interrupted",false))return prefs.getString("selftest_partial","")+"\nSYS-002 Previous run: BLOCKED (interrupted; run again to complete)\n";
         return prefs.getString("selftest_report","");
     }
+    private void refreshSelfTestDefectCounter(){
+        if(selfTestDefectButton==null)return;JSONArray rows=defects().entries();int reported=0,pending=0;for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row==null)continue;if(row.optInt("issue")>0)reported++;if(row.optInt("count")>row.optInt("reportedCount"))pending++;}DefectReporter reporter=new DefectReporter(this);String mode=reporter.enabled()?"auto":reporter.configured()?"manual":"token required";selfTestDefectButton.setText("Captured "+rows.length()+" · GitHub "+reported+" · Pending "+pending+"\n"+mode);
+    }
     private void refreshSelfTestDashboard(){
-        if(selfTestRows==null||selfTestSummary==null)return;
+        refreshSelfTestDefectCounter();if(selfTestRows==null||selfTestSummary==null)return;
         String report=currentSelfTestReport();int passed=0,failed=0,blocked=0;
         selfTestRows.removeAllViews();
         for(String line:report.split("\\R")){
@@ -523,10 +526,10 @@ public final class MainActivity extends Activity {
         CheckBox auto=new CheckBox(this);auto.setText("Run smoke checks automatically once per version");auto.setChecked(prefs.getBoolean("auto_selftest",true));auto.setOnCheckedChangeListener((b,value)->prefs.edit().putBoolean("auto_selftest",value).apply());body.addView(auto);
         CheckBox regression=new CheckBox(this);regression.setText("Run full regression once per version while charging");regression.setChecked(prefs.getBoolean("auto_full_selftest",true));regression.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("auto_full_selftest",on).apply());body.addView(regression);
         LinearLayout runs=new LinearLayout(this);Button smoke=button("Smoke",PANEL,ACCENT),full=button("Full regression",PANEL,ACCENT),cancel=button("Stop",PANEL,MEETING_DEFERRED);runs.addView(smoke,new LinearLayout.LayoutParams(0,dp(44),1));runs.addView(full,new LinearLayout.LayoutParams(0,dp(44),1));runs.addView(cancel,new LinearLayout.LayoutParams(0,dp(44),1));body.addView(runs);smoke.setOnClickListener(v->{if(!deviceSelfTestRunning){deviceSelfTestFull=false;deviceSelfTestRequested=true;refreshSelfTestDashboard();}});full.setOnClickListener(v->{if(!deviceSelfTestRunning){deviceSelfTestFull=true;deviceSelfTestRequested=true;refreshSelfTestDashboard();}});cancel.setOnClickListener(v->{if(deviceSelfTestRunning){deviceSelfTestCancel=true;cancelCurationCall();Toast.makeText(this,"Stopping after current check; fixture cleanup follows",Toast.LENGTH_SHORT).show();}else{deviceSelfTestRequested=false;deviceSelfTestFull=false;refreshSelfTestDashboard();}});
-        Button reportFailures=button("Captured defects · "+defects().entries().length(),PANEL,MEETING_DEFERRED);body.addView(reportFailures,new LinearLayout.LayoutParams(-1,dp(44)));reportFailures.setOnClickListener(v->showDefectInbox());
+        selfTestDefectButton=button("Captured defects",PANEL,MEETING_DEFERRED);body.addView(selfTestDefectButton,new LinearLayout.LayoutParams(-1,dp(56)));selfTestDefectButton.setOnClickListener(v->showDefectInbox());
         selfTestRows=new LinearLayout(this);selfTestRows.setOrientation(1);ScrollView scroll=new ScrollView(this);scroll.addView(selfTestRows);body.addView(scroll,new LinearLayout.LayoutParams(-1,dp(360)));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Device self-tests").setView(body).setNegativeButton("Close",null).setNeutralButton("Copy report",null).create();
-        dialog.setOnDismissListener(x->{selfTestRows=null;selfTestSummary=null;});dialog.show();
+        dialog.setOnDismissListener(x->{selfTestRows=null;selfTestSummary=null;selfTestDefectButton=null;});dialog.show();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(x->copyFeedback("ORAK device self-tests · version "+prefs.getString("selftest_version",getString(R.string.app_build_number))+"\n"+currentSelfTestReport()));
         refreshSelfTestDashboard();
     }
