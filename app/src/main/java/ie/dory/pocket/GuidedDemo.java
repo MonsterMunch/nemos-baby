@@ -23,11 +23,12 @@ final class GuidedDemo {
         {"memo","FICTIONAL · internal pricing memo","FICTIONAL DEMO — Maison Ridicule pricing memo, 3 January 2027. The signature handbag retails at €30,000; trainers cost €900. Project Overpriced Coffee Kiosk proposes €25 for a vanilla latte. The coffee ingredient cost estimate is €2.20; it excludes labour, rent and other expenses. The board wants the cafe to act as a status signal. No finding about actual consumer psychology is established.",""},
         {"supplier","FICTIONAL · supply chain record","FICTIONAL DEMO — Maison Ridicule sourcing memo, 5 January 2027. Maison Ridicule buys vanilla from fictional Orchid Trading. Orchid Trading purchases Vanilla planifolia from fictional Marava Farms in Madagascar. Maison Ridicule buys coffee from fictional Ember Beans. Northstar Roasters is the backup supplier. The purchasing manager is Claire Denis. A separate list mentions C. Denis; the identity is not confirmed.",""}
     };
-    static final String[] MEETING_TITLES={"Maison Ridicule · private executive meeting","Maison Ridicule · public press conference","Maison Ridicule · crisis and coffee kiosk follow-up"};
+    static final String[] MEETING_TITLES={"Maison Ridicule · private executive meeting","Maison Ridicule · public press conference","Maison Ridicule · crisis and coffee kiosk follow-up","Maison Ridicule · coffee procurement review"};
     static final String[] MEETINGS={
         "FICTIONAL DEMO — private executive meeting, 3 January 2027. Maison Ridicule is wholly invented. Elise Moreau: The signature handbag stays at €30,000 and trainers at €900. Our Project Overpriced Coffee Kiosk will charge €25 for a vanilla latte. Claire Denis: Orchid Trading supplies vanilla for the kiosk. I will check the costs by 8 January. Elise Moreau: We hope the high price itself signals exclusivity; our private objective is higher margin. No customer research has yet established that demand will increase.",
         "FICTIONAL DEMO — public press conference, 6 January 2027. Elise Moreau: Maison Ridicule says the €25 vanilla latte price reflects ingredient quality, not a deliberate exclusivity premium. We promise to review customer feedback. Journalist: Does the company intend to change its price? Elise Moreau: No change approved today.",
-        "FICTIONAL DEMO — crisis and coffee kiosk follow-up, 12 January 2027. Elise Moreau: After the private memo became public, the board approved a revised vanilla latte price of €18 from 15 January, replacing €25. Claire Denis: Ingredient supplier Orchid Trading sources vanilla from Marava Farms in Madagascar; the supply chain memo confirms it. Our volunteer sheet lists C. Denis; please ask whether this means Claire Denis or another person. Omar Bell: I will evaluate sales and customer feedback by 29 January. The handbag and trainer prices remain unchanged."
+        "FICTIONAL DEMO — crisis and coffee kiosk follow-up, 12 January 2027. Elise Moreau: After the private memo became public, the board approved a revised vanilla latte price of €18 from 15 January, replacing €25. Claire Denis: Ingredient supplier Orchid Trading sources vanilla from Marava Farms in Madagascar; the supply chain memo confirms it. Our volunteer sheet lists C. Denis; please ask whether this means Claire Denis or another person. Omar Bell: I will evaluate sales and customer feedback by 29 January. The handbag and trainer prices remain unchanged.",
+        "FICTIONAL DEMO — coffee procurement review, 13 January 2027. Claire Denis: Ember Beans supplies coffee beans to Maison Ridicule. Northstar Roasters is the backup supplier, as recorded in our sourcing memo. Elise Moreau: Where do we get the coffee beans from? Claire Denis: Our primary coffee bean supplier is Ember Beans. We have not confirmed the coffee growing country."
     };
     static final class Example {
         final String section,title,question,search,expected,source;
@@ -45,14 +46,16 @@ final class GuidedDemo {
         new Example("09 · Synthesise","Final investigation","Using all relevant demo sources, explain Maison Ridicule's fictional business model, the contradiction in its public/private coffee pricing claims, how the price changed, and its vanilla supply chain. Relate it to Veblen goods, but distinguish inference from fact. Cite source passages.","demo Maison Ridicule Veblen goods vanilla pricing public private","Connect economics, private and public meetings, revised price, and supply chain. Distinguish real reference concepts from fictional evidence. No guaranteed claim about demand.","Economics, meetings, pricing and supply chain notes")
     };
     private static String stableId(String value){return UUID.nameUUIDFromBytes(value.getBytes(StandardCharsets.UTF_8)).toString();}
-    private static String meetingId(int i){return stableId(PREFIX+"meeting:"+i);}
+    static String meetingId(int i){return stableId(PREFIX+"meeting:"+i);}
     static Set<String> importReferences(LocalDocuments lib)throws Exception{
         Set<String> ids=new LinkedHashSet<>();
         for(String[] ref:REFERENCES){String origin=PREFIX+ref[0];lib.importKnowledgeEntry(origin,PART,"DEMO · "+ref[1],ref[2],ref[3],true);ids.add(stableId("nemo-knowledge:"+origin+":"+PART));}
         return ids;
     }
     static int prepare(Context context,Consumer<String> stage)throws Exception{
-        ChatVault vault=new ChatVault(context,true);LocalDocuments lib=new LocalDocuments(context);
+        return prepareFixtures(new ChatVault(context,true),new LocalDocuments(context),stage);
+    }
+    static int prepareFixtures(ChatVault vault,LocalDocuments lib,Consumer<String> stage)throws Exception{
         synchronized(LocalDocuments.class){
             Set<String> ids=importReferences(lib);
             for(int i=0;i<MEETINGS.length;i++){String id=meetingId(i);JSONObject note=vault.read(id);

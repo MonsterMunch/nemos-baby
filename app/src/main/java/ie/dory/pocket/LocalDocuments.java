@@ -99,7 +99,7 @@ final class LocalDocuments {
             db.execSQL("CREATE TABLE IF NOT EXISTS gap_scanned(doc TEXT PRIMARY KEY)");
             db.execSQL("CREATE TABLE IF NOT EXISTS knowledge_gaps(sig TEXT PRIMARY KEY,doc TEXT NOT NULL,scope INTEGER NOT NULL,priority INTEGER NOT NULL,payload BLOB NOT NULL,decision INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL DEFAULT 0)");
             db.execSQL("CREATE INDEX IF NOT EXISTS knowledge_gaps_scope ON knowledge_gaps(scope,decision,priority)");
-            db.execSQL("CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY,chars INTEGER NOT NULL,parts INTEGER NOT NULL)");
+            db.execSQL("CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY,chars INTEGER NOT NULL,parts INTEGER NOT NULL)");db.execSQL("CREATE TABLE IF NOT EXISTS source_scopes(doc TEXT PRIMARY KEY,tag TEXT NOT NULL)");db.execSQL("CREATE INDEX IF NOT EXISTS source_scopes_tag ON source_scopes(tag)");
             db.execSQL("CREATE TABLE IF NOT EXISTS chunks(doc TEXT NOT NULL,part INTEGER NOT NULL,len INTEGER NOT NULL,PRIMARY KEY(doc,part))");
             db.execSQL("CREATE TABLE IF NOT EXISTS postings(term TEXT NOT NULL,doc TEXT NOT NULL,part INTEGER NOT NULL,tf INTEGER NOT NULL,PRIMARY KEY(term,doc,part))");
             db.execSQL("CREATE INDEX IF NOT EXISTS postings_doc ON postings(doc)");db.execSQL("CREATE TABLE IF NOT EXISTS semantic_vectors(doc TEXT NOT NULL,part INTEGER NOT NULL,vector BLOB NOT NULL,PRIMARY KEY(doc,part))");
@@ -126,7 +126,7 @@ final class LocalDocuments {
         }catch(Exception e){db.close();throw e;}
     }}
     private void removeIndex(SQLiteDatabase db,String id){
-        db.delete("knowledge_gaps","doc=?",new String[]{id});db.delete("gap_scanned","doc=?",new String[]{id});
+        db.delete("source_scopes","doc=?",new String[]{id});db.delete("knowledge_gaps","doc=?",new String[]{id});db.delete("gap_scanned","doc=?",new String[]{id});
         db.delete("model_evidence","doc=?",new String[]{id});db.delete("model_entity_origins","doc=?",new String[]{id});
         db.delete("entity_v2_scanned","doc=?",new String[]{id});db.delete("graph_v2_scanned","doc=?",new String[]{id});db.delete("graph_relations","doc=?",new String[]{id});db.delete("knowledge_claims","doc=?",new String[]{id});
         db.execSQL("DELETE FROM entity_aliases WHERE mention IN (SELECT rowid FROM entity_mentions WHERE doc=?)",new Object[]{id});db.delete("graph_edges","doc=?",new String[]{id});db.delete("graph_scanned","doc=?",new String[]{id});
@@ -142,16 +142,18 @@ final class LocalDocuments {
         try(Cursor c=db.rawQuery("SELECT id FROM docs",null)){while(c.moveToNext())known.add(c.getString(0));}
         for(String id:known)if(!files.contains(id)){db.beginTransaction();try{removeIndex(db,id);db.setTransactionSuccessful();}finally{db.endTransaction();}}
         for(String id:files)if(!known.contains(id)){JSONObject doc=read(id);if(doc!=null)indexDocument(db,doc);}ArrayList<String> missing=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT id FROM docs WHERE id NOT IN (SELECT doc FROM fingerprints)",null)){while(c.moveToNext())missing.add(c.getString(0));}for(String id:missing){JSONObject doc=read(id);if(doc!=null)db.execSQL("INSERT OR REPLACE INTO fingerprints(fingerprint,doc) VALUES(?,?)",new Object[]{fingerprint(termMac(),doc.getJSONArray("chunks")),id});}
+        missing.clear();try(Cursor c=db.rawQuery("SELECT id FROM docs WHERE id NOT IN (SELECT doc FROM source_scopes)",null)){while(c.moveToNext())missing.add(c.getString(0));}Mac scopeMac=termMac();for(String id:missing){JSONObject doc=read(id);if(doc!=null)db.execSQL("INSERT OR REPLACE INTO source_scopes(doc,tag) VALUES(?,?)",new Object[]{id,scopeTag(scopeMac,demoDocument(doc))});}
     }
     private String hash(Mac mac,String term){
         byte[] bytes=mac.doFinal(term.getBytes(StandardCharsets.UTF_8)); StringBuilder hex=new StringBuilder(64);for(byte b:bytes){int v=b&255;hex.append("0123456789abcdef".charAt(v>>>4)).append("0123456789abcdef".charAt(v&15));}return hex.toString();
     }
+    private String scopeTag(Mac mac,boolean demo){return hash(mac,demo?"source-scope-v1:demo":"source-scope-v1:personal");}
     private Mac termMac()throws Exception{Mac mac=Mac.getInstance("HmacSHA256");mac.init(indexKey);return mac;}
     private void indexDocument(SQLiteDatabase db,JSONObject doc)throws Exception{
         String id=doc.getString("id");JSONArray chunks=doc.getJSONArray("chunks");Mac mac=termMac();Map<String,String> memo=new HashMap<>();
         db.beginTransaction();try{
             removeIndex(db,id);
-            db.execSQL("INSERT INTO docs(id,chars,parts) VALUES(?,?,?)",new Object[]{id,doc.getInt("chars"),chunks.length()});
+            db.execSQL("INSERT INTO docs(id,chars,parts) VALUES(?,?,?)",new Object[]{id,doc.getInt("chars"),chunks.length()});db.execSQL("INSERT INTO source_scopes(doc,tag) VALUES(?,?)",new Object[]{id,scopeTag(mac,demoDocument(doc))});
             db.execSQL("INSERT OR REPLACE INTO fingerprints(fingerprint,doc) VALUES(?,?)",new Object[]{fingerprint(mac,chunks),id});
             if(doc.has("origin"))db.execSQL("INSERT OR REPLACE INTO origins(origin,doc) VALUES(?,?)",new Object[]{hash(mac,doc.getString("origin")),id});
             if(doc.optString("origin").startsWith("web:"))db.execSQL("INSERT OR IGNORE INTO web_docs(doc) VALUES(?)",new Object[]{id});
@@ -492,13 +494,13 @@ final class LocalDocuments {
         PriorityQueue<Match> top=new PriorityQueue<>(Comparator.comparingDouble(m->m.score));
         try(SQLiteDatabase db=database()){
             Mac mac=termMac();List<String> tags=new ArrayList<>();for(String term:new TreeSet<>(terms.keySet())){tags.add(hash(mac,term));if(tags.size()==48)break;}
-            String[] args=tags.toArray(new String[0]);String placeholders=String.join(",",Collections.nCopies(args.length,"?"));
+            String placeholders=String.join(",",Collections.nCopies(tags.size(),"?"));String scope=scopeTag(mac,demoQuery(query));tags.add(scope);String[] args=tags.toArray(new String[0]);
             long count=0;double avg=1;
-            try(Cursor c=db.rawQuery("SELECT COUNT(*),COALESCE(AVG(len),1) FROM chunks",null)){if(c.moveToFirst()){count=c.getLong(0);avg=Math.max(1,c.getDouble(1));}}
+            try(Cursor c=db.rawQuery("SELECT COUNT(*),COALESCE(AVG(c.len),1) FROM chunks c JOIN source_scopes s ON c.doc=s.doc WHERE s.tag=?",new String[]{scope})){if(c.moveToFirst()){count=c.getLong(0);avg=Math.max(1,c.getDouble(1));}}
             Map<String,Double> idf=new HashMap<>();
-            try(Cursor c=db.rawQuery("SELECT term,COUNT(*) FROM postings WHERE term IN ("+placeholders+") GROUP BY term",args)){while(c.moveToNext()){long df=c.getLong(1);idf.put(c.getString(0),Math.log(1+(count-df+.5)/(df+.5)));}}
+            try(Cursor c=db.rawQuery("SELECT p.term,COUNT(*) FROM postings p JOIN source_scopes s ON p.doc=s.doc WHERE p.term IN ("+placeholders+") AND s.tag=? GROUP BY p.term",args)){while(c.moveToNext()){long df=c.getLong(1);idf.put(c.getString(0),Math.log(1+(count-df+.5)/(df+.5)));}}
             Match current=null;
-            try(Cursor c=db.rawQuery("SELECT p.doc,p.part,p.term,p.tf,c.len FROM postings p JOIN chunks c ON c.doc=p.doc AND c.part=p.part WHERE p.term IN ("+placeholders+") ORDER BY p.doc,p.part",args)){
+            try(Cursor c=db.rawQuery("SELECT p.doc,p.part,p.term,p.tf,c.len FROM postings p JOIN chunks c ON c.doc=p.doc AND c.part=p.part JOIN source_scopes s ON p.doc=s.doc WHERE p.term IN ("+placeholders+") AND s.tag=? ORDER BY p.doc,p.part",args)){
                 while(c.moveToNext()){String id=c.getString(0);int part=c.getInt(1);if(current==null||!id.equals(current.id)||part!=current.part){keep(top,current);current=new Match(id,part);}
                     double tf=c.getDouble(3),length=c.getDouble(4);current.score+=idf.getOrDefault(c.getString(2),0.0)*tf*2.2/(tf+1.2*(.25+.75*length/avg));}
                 keep(top,current);
@@ -978,7 +980,7 @@ final class LocalDocuments {
             if(semanticCounts()[0]==0)return graphFuse(query,lexical,new JSONArray(),limit,stage);
             stage.accept("MiniLM · embedding query");float[] wanted;try(SemanticEncoder encoder=new SemanticEncoder(context)){wanted=encoder.encode(query);}stage.accept("Vector search · cosine similarity");
             VectorCrypto crypto=new VectorCrypto(context,qa);PriorityQueue<Match> top=new PriorityQueue<>(Comparator.comparingDouble(m->m.score));
-            try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT doc,part,vector FROM semantic_vectors LIMIT "+VECTOR_LIMIT,null)){while(c.moveToNext()){Match m=new Match(c.getString(0),c.getInt(1));try{float[] v=crypto.decrypt(m.id,m.part,c.getBlob(2));double score=0;for(int j=0;j<v.length;j++)score+=(double)v[j]*wanted[j];if(score>=.20){m.score=score;keep(top,m);}}catch(GeneralSecurityException ignored){}}}
+            try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT v.doc,v.part,v.vector FROM semantic_vectors v JOIN source_scopes s ON v.doc=s.doc WHERE s.tag=? LIMIT "+VECTOR_LIMIT,new String[]{scopeTag(termMac(),demoQuery(query))})){while(c.moveToNext()){Match m=new Match(c.getString(0),c.getInt(1));try{float[] v=crypto.decrypt(m.id,m.part,c.getBlob(2));double score=0;for(int j=0;j<v.length;j++)score+=(double)v[j]*wanted[j];if(score>=.20){m.score=score;keep(top,m);}}catch(GeneralSecurityException ignored){}}}
             ArrayList<Match> ranked=new ArrayList<>(top);ranked.sort((a,b)->Double.compare(b.score,a.score));for(Match m:ranked){JSONObject doc=read(m.id);if(doc==null)continue;JSONObject part=doc.getJSONArray("chunks").getJSONObject(m.part);JSONObject hit=new JSONObject().put("id",m.id).put("part",m.part).put("title",doc.getString("name")).put("location",part.getString("location")).put("excerpt",part.getString("text")).put("similarity",m.score);if(WebRetrieval.safeLink(part.optString("url")))hit.put("url",part.getString("url"));semantic.put(hit);}
         }catch(Exception e){android.util.Log.w("NemoSemantic","Semantic search deferred: "+e.getClass().getSimpleName());}
         return graphFuse(query,lexical,semantic,limit,stage);
