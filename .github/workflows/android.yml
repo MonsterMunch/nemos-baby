@@ -85,6 +85,20 @@ jobs:
             if [ ! -s app/src/main/jniLibs/arm64-v8a/libdory.so ]; then bash scripts/build-engine.sh; fi
             if [ ! -s app/src/main/jniLibs/arm64-v8a/libnemo_asr.so ]; then bash scripts/build-tinyasr.sh; fi
           fi
+      - name: Strip release native engine and retain detached diagnostic symbols
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          if [ ! -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ]; then
+            sdkmanager "ndk;27.2.12479018"
+          fi
+          bash scripts/strip-release-native.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ORAK-native-symbols-${{ github.run_number }}
+          path: native-symbols/
+          retention-days: 30
+          if-no-files-found: error
       - name: Check Markdown parser regressions and assemble APK
         run: gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" testReleaseUnitTest assembleRelease assembleDebugAndroidTest
       - name: Sign release with persistent private key
@@ -109,6 +123,11 @@ jobs:
           unzip -Z1 app-release.apk | grep -E '(^assets/tinyasr/|^lib/arm64-v8a/)'
           unzip -l app-release.apk | grep 'lib/arm64-v8a/libdory.so'
           unzip -l app-release.apk | grep 'lib/arm64-v8a/libnemo_asr.so'
+          # Ensure signing/packaging did not substitute an unstripped executable.
+          unzip -p app-release.apk lib/arm64-v8a/libdory.so | sha256sum
+          test "$(unzip -p app-release.apk lib/arm64-v8a/libdory.so | sha256sum | cut -d' ' -f1)" = "$(sha256sum app/src/main/jniLibs/arm64-v8a/libdory.so | cut -d' ' -f1)"
+          if unzip -Z1 app-release.apk | grep -E '(libdory[.]so[.]debug|native-symbols/)' >/dev/null; then echo 'Detached symbols must not be in APK'; exit 1; fi
+          stat -c 'Signed release APK bytes: %s' app-release.apk
           if unzip -Z1 app-release.apk | grep -E '^assets/tinyasr/.*\.(pack|gz|tzf|onnx)$' >/dev/null; then echo 'Speech weights must not be in APK'; exit 1; fi
       - name: Record actual APK version
         run: |
@@ -133,6 +152,8 @@ jobs:
           "$tools/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$work/aligned.apk"
           "$tools/apksigner" sign --key "$work/key.pk8" --cert "$work/cert.der" --v4-signing-enabled false --out orak-mobile.apk "$work/aligned.apk"
           "$tools/apksigner" verify --print-certs orak-mobile.apk
+          test "$(unzip -p orak-mobile.apk lib/arm64-v8a/libdory.so | sha256sum | cut -d' ' -f1)" = "$(sha256sum app/src/main/jniLibs/arm64-v8a/libdory.so | cut -d' ' -f1)"
+          stat -c 'Signed mobile APK bytes: %s' orak-mobile.apk
           "$tools/aapt" dump badging orak-mobile.apk > "$work/mobile-badging.txt"
           grep -q "package: name='ie.orak.mobile' versionCode='$GITHUB_RUN_NUMBER'" "$work/mobile-badging.txt"
       - uses: actions/upload-artifact@v4

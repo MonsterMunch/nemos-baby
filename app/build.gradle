@@ -17,6 +17,8 @@ android {
     }
     // Reuse the original, synthetic two-speaker QA fixture; no recorded user audio.
     sourceSets { main { assets.srcDir 'src/androidTest/assets' } }
+    // libdory.so is a PIE executable, stripped explicitly in CI with detached symbols.
+    // Prevent AGP from re-stripping or altering the already verified executable.
     packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += ['**/libdory.so'] } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
