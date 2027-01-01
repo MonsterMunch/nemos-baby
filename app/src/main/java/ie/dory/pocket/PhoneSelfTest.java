@@ -199,6 +199,17 @@ final class PhoneSelfTest {
                     measured("scoped query "+(SystemClock.uptimeMillis()-started)+"ms");
                 }finally{vault.deleteOrigin(origin);}require(vault.count()==previous,"workload cleanup incomplete");
             });else blocked("RAG-009","Cross-scope retrieval under competing fixture load","full regression only");
+            check("DEF-004","Automatic report creation and receipt deduplication",()->reporterFixture(0));
+            check("DEF-005","Automatic report retries ambiguous submission",()->reporterFixture(1));
+            check("DEF-006","Automatic recurrence and recovery submission",()->reporterFixture(2));
+            check("DEF-007","Defect journal retains expanded suite failures",()->{
+                SharedPreferences isolated=context.getSharedPreferences("orak-qa-defect-volume",Context.MODE_PRIVATE);isolated.edit().clear().commit();
+                try{DefectJournal journal=new DefectJournal(isolated);StringBuilder report=new StringBuilder();
+                    for(int n=1;n<=160;n++)report.append(String.format(Locale.ROOT,"VOL-%03d Synthetic check: FAIL (fixture) · 1ms\n",n));
+                    journal.capture("volume","99","full",report.toString(),1);JSONArray rows=new DefectJournal(isolated).entries();require(rows.length()==160,"defect journal silently dropped distinct failures");
+                    for(int n=0;n<rows.length();n++)require(DefectJournal.pending(rows.getJSONObject(n)),"unreported failure lost pending status");
+                }finally{isolated.edit().clear().commit();}
+            });
             check("DEF-001","Defect journal failure capture and recurrence",()->{SharedPreferences isolated=context.getSharedPreferences("orak-qa-defects",Context.MODE_PRIVATE);isolated.edit().clear().commit();try{DefectJournal journal=new DefectJournal(isolated);String failure="QA-001 Synthetic check: FAIL (intentional fixture failure) · 12ms";journal.capture("one","99","smoke",failure,100);journal.capture("one","99","smoke",failure,100);journal.capture("two","100","full",failure,200);journal.capture("two","100","full","QA-002 Blocked: BLOCKED (model required) · 0ms",200);JSONArray rows=journal.entries();require(rows.length()==1&&rows.getJSONObject(0).getInt("count")==2,"failure deduplication or blocked handling");journal.capture("three","100","full","QA-001 Synthetic check: PASS · 1ms",300);JSONObject recovered=journal.entries().getJSONObject(0);require(recovered.optString("status").startsWith("PASS AFTER FAILURE")&&DefectJournal.pendingPass(recovered)&&recovered.optString("passVersion").equals("100"),"pass history or pending evidence missing");journal.reported("QA-001",1,"https://example.invalid/1",2);journal.reportedPass("QA-001","100",2);require(!DefectJournal.pending(journal.entries().getJSONObject(0)),"recovery receipt not deduplicated");journal.capture("four","101","smoke",failure,400);require(!DefectJournal.pendingPass(journal.entries().getJSONObject(0))&&DefectJournal.pending(journal.entries().getJSONObject(0)),"new failure treated as old recovery");}finally{isolated.edit().clear().commit();}});
         }catch(Exception e){record("ISO-002","Fixture setup","FAIL ("+e.getClass().getSimpleName()+")",SystemClock.elapsedRealtime(),e);}
         finally{
@@ -218,6 +229,62 @@ final class PhoneSelfTest {
         blocked("UPD-001","Signed APK replacement and restart","requires an actual update across versions");
         blocked("RES-001","Process death during live recording","requires Android lifecycle instrumentation");
         blocked("MIG-002","Cross-package installation and restore","requires both installed packages and explicit transfer");
+    }
+    /** In-memory fake: exercises production submission logic without credentials, sockets or public issues. */
+    private static final class ReportFixture implements DefectReporter.Transport {
+        JSONObject issue;final JSONArray comments=new JSONArray();int creates,requests;boolean loseCreateResponse;
+        @Override public String request(String url,String method,JSONObject payload)throws Exception{
+            requests++;
+            if(url.startsWith("https://api.github.com/search/issues?q=")&&method.equals("GET")){
+                JSONArray items=new JSONArray();if(issue!=null)items.put(issue);
+                return new JSONObject().put("items",items).put("incomplete_results",false).toString();
+            }
+            String base="https://api.github.com/repos/MonsterMunch/orak/issues";
+            if(url.equals(base)&&method.equals("POST")){
+                require(issue==null,"duplicate issue created");require(payload.getString("body").contains("ORAK-SELFTEST-QA-901"),"missing stable check marker");
+                require(!payload.toString().contains("PRIVATE_QA_MARKER"),"unstructured private marker transmitted");
+                issue=new JSONObject().put("number",42).put("body",payload.getString("body")).put("state","open");creates++;
+                if(loseCreateResponse){loseCreateResponse=false;throw new IOException("fixture ambiguous submission");}
+                return issue.toString();
+            }
+            if(url.equals(base+"/42")&&method.equals("GET"))return issue.toString();
+            if(url.startsWith(base+"/42/comments?")&&method.equals("GET"))return comments.toString();
+            if(url.equals(base+"/42/comments")&&method.equals("POST")){
+                require(!payload.toString().contains("PRIVATE_QA_MARKER"),"unstructured private marker transmitted");
+                comments.put(new JSONObject().put("body",payload.getString("body")));return "{}";
+            }
+            throw new Assertion("unexpected reporter request");
+        }
+    }
+    private void reporterFixture(int scenario)throws Exception{
+        SharedPreferences isolated=context.getSharedPreferences("orak-qa-report-transport",Context.MODE_PRIVATE);
+        require(isolated.edit().clear().commit(),"reporter fixture reset failed");
+        try{
+            DefectJournal journal=new DefectJournal(isolated);ReportFixture remote=new ReportFixture();
+            String fail="QA-901 Synthetic check: FAIL (fixture) · 12ms\nPRIVATE_QA_MARKER";
+            journal.capture("first","99","smoke",fail,100);
+            require(journal.entries().length()==1,"failure not captured");
+            if(scenario==1){
+                remote.loseCreateResponse=true;
+                try{DefectReporter.submitWithTransport(journal.entries().getJSONObject(0),journal,remote);throw new Assertion("ambiguous failure not propagated");}
+                catch(IOException expected){require(DefectJournal.pending(journal.entries().getJSONObject(0)),"failed request dropped pending receipt");}
+                journal=new DefectJournal(isolated);
+            }
+            DefectReporter.submitWithTransport(journal.entries().getJSONObject(0),journal,remote);
+            JSONObject reported=new DefectJournal(isolated).entries().getJSONObject(0);
+            require(remote.creates==1&&reported.optInt("issue")==42&&!DefectJournal.pending(reported),"submission or receipt missing");
+            int requests=remote.requests;DefectReporter.submitWithTransport(reported,journal,remote);
+            require(remote.requests==requests,"reported occurrence submitted again");
+            if(scenario==2){
+                journal.capture("second","100","full",fail,200);
+                DefectReporter.submitWithTransport(journal.entries().getJSONObject(0),journal,remote);
+                require(remote.creates==1&&remote.comments.length()==1&&remote.comments.getJSONObject(0).getString("body").contains("ORAK-OCCURRENCE-QA-901-2-second"),"recurrence receipt absent");
+                journal.capture("third","101","full","QA-901 Synthetic check: PASS · 2ms",300);
+                DefectReporter.submitWithTransport(journal.entries().getJSONObject(0),journal,remote);
+                require(remote.comments.length()==2&&remote.comments.getJSONObject(1).getString("body").contains("ORAK-PASS-QA-901-101-2"),"recovery receipt absent");
+                require(!DefectJournal.pending(new DefectJournal(isolated).entries().getJSONObject(0)),"recovery still pending");
+            }
+        }finally{isolated.edit().clear().commit();}
     }
     private static byte[] readBounded(InputStream input,int limit)throws Exception{
         try(InputStream in=input;ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] block=new byte[8192];int n;while((n=in.read(block))!=-1){if(out.size()+n>limit)throw new IOException("Fixture too large");out.write(block,0,n);}return out.toByteArray();}
