@@ -14,13 +14,13 @@ final class DefectJournal {
     DefectJournal(Context context){this(context.getSharedPreferences("orak-selftest-defects-v1",0));}
     DefectJournal(SharedPreferences prefs){this.prefs=prefs;}
     private JSONArray read(){try{return new JSONArray(prefs.getString("items","[]"));}catch(Exception e){return new JSONArray();}}
-    synchronized JSONArray entries(){return read();}
+    JSONArray entries(){synchronized(prefs){return read();}}
     private static String safe(String text,int max){String value=text==null?"":text.replaceAll("[^\\p{L}\\p{N} .,_/%+()·-]"," ").trim();return value.substring(0,Math.min(value.length(),max));}
     private static String reason(String value){return safe(value,160);}
     private static JSONObject find(JSONArray rows,String id){for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&row.optString("id").equals(id))return row;}return null;}
     private void save(JSONArray rows)throws Exception{if(!prefs.edit().putString("items",rows.toString()).commit())throw new java.io.IOException("Defect journal not saved");}
-    synchronized void capture(String run,String version,String profile,String report,long now)throws Exception{capture(run,version,profile,report,now,Collections.emptyMap());}
-    synchronized void capture(String run,String version,String profile,String report,long now,Map<String,JSONObject> evidence)throws Exception{
+    void capture(String run,String version,String profile,String report,long now)throws Exception{capture(run,version,profile,report,now,Collections.emptyMap());}
+    void capture(String run,String version,String profile,String report,long now,Map<String,JSONObject> evidence)throws Exception{synchronized(prefs){
         JSONArray rows=read();boolean changed=false;
         for(String line:report.split("\\R")){Matcher match=LINE.matcher(line);if(!match.matches())continue;String id=match.group(1),status=match.group(3);JSONObject row=find(rows,id);
             if(status.equals("FAIL")){
@@ -33,17 +33,17 @@ final class DefectJournal {
                 row.put("lastPassRun",run).put("lastPass",now).put("passVersion",safe(version,30)).put("passProfile",safe(profile,30)).put("passDurationMs",Long.parseLong(match.group(5))).put("passCount",row.optInt("count")).put("status","PASS AFTER FAILURE · review");changed=true;
             }
         }if(changed)save(rows);
-    }
-    synchronized void reported(String id,int issue,String url,int occurrence)throws Exception{
+    }}
+    void reported(String id,int issue,String url,int occurrence)throws Exception{synchronized(prefs){
         JSONArray rows=read();JSONObject row=find(rows,id);if(row==null)return;
         row.put("issue",issue).put("url",url).put("reportedCount",Math.max(row.optInt("reportedCount"),occurrence)).put("reportedAt",System.currentTimeMillis());save(rows);
-    }
+    }}
     static boolean pendingPass(JSONObject row){return row.optString("status").startsWith("PASS AFTER FAILURE")&&!row.optString("passVersion").isEmpty()&&row.optInt("passCount")==row.optInt("count")&&(!row.optString("passVersion").equals(row.optString("reportedPassVersion"))||row.optInt("passCount")!=row.optInt("reportedPassCount"));}
     static boolean pending(JSONObject row){return row.optInt("count")>row.optInt("reportedCount")||pendingPass(row);}
-    synchronized void reportedPass(String id,String version,int count)throws Exception{
+    void reportedPass(String id,String version,int count)throws Exception{synchronized(prefs){
         JSONArray rows=read();JSONObject row=find(rows,id);if(row==null)return;
         row.put("reportedPassVersion",version).put("reportedPassCount",count);save(rows);
-    }
+    }}
     static String passBody(JSONObject row){return "Isolated device self-test passed after a recorded failure. This is verification evidence, not automatic issue closure. No personal source data.\n\nCheck: "+row.optString("id")+" — "+row.optString("name")+"\nPassing version: "+row.optString("passVersion")+"\nProfile: "+row.optString("passProfile")+"\nDuration: "+row.optLong("passDurationMs")+" ms\nPrior failure version: "+row.optString("version")+"\nRecorded failure occurrences: "+row.optInt("passCount")+"\nObserved: PASS.";}
     static String title(JSONObject row){return "ORAK device regression "+row.optString("id")+" — "+row.optString("name");}
     static String body(JSONObject row){return "ORAK-SELFTEST-"+row.optString("id")+"\n\nIsolated device self-test failed. No personal sources, prompts, raw logs or transcripts included.\n\nCheck: "+row.optString("name")+" ("+row.optString("id")+")\nVersion: "+row.optString("version")+"\nProfile: "+row.optString("profile")+"\nDevice: "+row.optString("device")+" · Android API "+row.optInt("android")+"\nFailure: "+row.optString("reason")+"\nDuration: "+row.optLong("durationMs")+" ms\nOccurrences: "+row.optInt("count")+"\nCurrent status: "+row.optString("status")+"\nLast observed: "+new Date(row.optLong("last"))+"\nReproduction: run the same isolated check via Device self-tests.\nExpected: PASS. Observed: FAIL."+(row.optJSONObject("diagnostics")==null?"":"\n\n"+DefectDiagnostics.format(row.optJSONObject("diagnostics")));}

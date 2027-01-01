@@ -181,7 +181,7 @@ final class LocalDocuments {
     JSONArray related(String id)throws Exception{
         JSONObject doc=read(id);if(doc==null)return new JSONArray();JSONArray chunks=doc.getJSONArray("chunks");
         StringBuilder sample=new StringBuilder(doc.getString("name"));for(int i=0;i<Math.min(3,chunks.length());i++)sample.append(" ").append(chunks.getJSONObject(i).getString("text"));
-        JSONArray result=new JSONArray();try{JSONArray hits=search(sample.toString());Set<String> seen=new HashSet<>();for(int i=0;i<hits.length();i++){JSONObject hit=hits.getJSONObject(i);if(!id.equals(hit.optString("id"))&&seen.add(hit.optString("id")))result.put(hit);}}catch(IOException ignored){}return result;
+        JSONArray result=new JSONArray();try{JSONArray hits=search(sample.toString(),10,demoDocument(doc));Set<String> seen=new HashSet<>();for(int i=0;i<hits.length();i++){JSONObject hit=hits.getJSONObject(i);if(!id.equals(hit.optString("id"))&&seen.add(hit.optString("id")))result.put(hit);}}catch(IOException ignored){}return result;
     }
     void mergeReviewed(String first,String second)throws Exception{
         JSONObject a=read(first),b=read(second);if(a==null||b==null||first.equals(second))throw new IOException("Choose two available entries");
@@ -490,12 +490,13 @@ final class LocalDocuments {
         if(item==null)return;if(top.size()<64)top.add(item);else if(item.score>top.peek().score){top.poll();top.add(item);}
     }
     JSONArray search(String query)throws Exception{return search(query,3);}
-    JSONArray search(String query,int limit)throws Exception{
+    JSONArray search(String query,int limit)throws Exception{return search(query,limit,demoQuery(query));}
+    private JSONArray search(String query,int limit,boolean demo)throws Exception{
         Map<String,Integer> terms=tokens(query);if(terms.isEmpty())throw new IOException("Use a more specific document question");
         PriorityQueue<Match> top=new PriorityQueue<>(Comparator.comparingDouble(m->m.score));
         try(SQLiteDatabase db=database()){
             Mac mac=termMac();List<String> tags=new ArrayList<>();for(String term:new TreeSet<>(terms.keySet())){tags.add(hash(mac,term));if(tags.size()==48)break;}
-            String placeholders=String.join(",",Collections.nCopies(tags.size(),"?"));String scope=scopeTag(mac,demoQuery(query));tags.add(scope);String[] args=tags.toArray(new String[0]);
+            String placeholders=String.join(",",Collections.nCopies(tags.size(),"?"));String scope=scopeTag(mac,demo);tags.add(scope);String[] args=tags.toArray(new String[0]);
             long count=0;double avg=1;
             try(Cursor c=db.rawQuery("SELECT COUNT(*),COALESCE(AVG(c.len),1) FROM chunks c JOIN source_scopes s ON c.doc=s.doc WHERE s.tag=?",new String[]{scope})){if(c.moveToFirst()){count=c.getLong(0);avg=Math.max(1,c.getDouble(1));}}
             Map<String,Double> idf=new HashMap<>();
@@ -509,7 +510,7 @@ final class LocalDocuments {
         }
         ArrayList<Match> ranked=new ArrayList<>(top);ranked.sort((a,b)->Double.compare(b.score,a.score));JSONArray result=new JSONArray();Set<String> unique=new HashSet<>();
         String lastId=null;JSONObject doc=null;
-        for(Match m:ranked){if(!m.id.equals(lastId)){doc=read(m.id);lastId=m.id;}if(doc==null||demoDocument(doc)!=demoQuery(query))continue;JSONObject row=doc.getJSONArray("chunks").getJSONObject(m.part);String excerpt=row.getString("text");if(!unique.add(excerpt))continue;
+        for(Match m:ranked){if(!m.id.equals(lastId)){doc=read(m.id);lastId=m.id;}if(doc==null||demoDocument(doc)!=demo)continue;JSONObject row=doc.getJSONArray("chunks").getJSONObject(m.part);String excerpt=row.getString("text");if(!unique.add(excerpt))continue;
             JSONObject hit=new JSONObject().put("id",m.id).put("part",m.part).put("title",doc.getString("name")).put("location",row.getString("location")).put("excerpt",excerpt);if(WebRetrieval.safeLink(row.optString("url")))hit.put("url",row.getString("url"));result.put(hit);if(result.length()>=Math.max(1,Math.min(30,limit)))break;}
         if(result.length()==0)throw new IOException("No relevant text in your local library; try other search terms");return result;
     }

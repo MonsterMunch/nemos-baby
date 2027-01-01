@@ -60,7 +60,7 @@ public final class MainActivity extends Activity {
     private volatile HttpURLConnection active;
     private volatile okhttp3.Call activeCurationCall;
     private volatile boolean foregroundYield;
-    private void cancelCurationCall(){okhttp3.Call call=activeCurationCall;if(call!=null)call.cancel();}
+    private void cancelCurationCall(){CurationTransport.cancel(activeCurationCall);}
     private volatile boolean closed,ready,busy,generating,cancelRequested,firstText,receivedProgress;
     private long idleRecoveryAt;
     private int activeThreads=6;
@@ -93,7 +93,7 @@ public final class MainActivity extends Activity {
     private static final Object CHAT_DELETE_LOCK=new Object();private final ExecutorService chatDeletionWorker=Executors.newSingleThreadExecutor();private boolean chatDeletionRunning;private long nextChatDeletion;
     private boolean deviceSelfTestRunning,deviceSelfTestRequested,deviceSelfTestFull,selfTestRecoveryPending;
     private volatile boolean deviceSelfTestCancel;private volatile boolean selfTestForegroundYield;
-    private String liveSelfTestReport="";private LinearLayout selfTestRows;private TextView selfTestSummary;private Button selfTestDefectButton;
+    private final ArrayList<String> renderedSelfTestLines=new ArrayList<>();private LinearLayout renderedSelfTestList;private String liveSelfTestReport="";private LinearLayout selfTestRows;private TextView selfTestSummary;private Button selfTestDefectButton;
     private long nextMeetingSourceSync;
     private static final int PICK_CURATION_REPORT=310;private long diagnosticSyncAt;private boolean diagnosticSyncRunning;private String diagnosticLastReport="";
     private final ExecutorService imageWorker=Executors.newSingleThreadExecutor();private static final int PICK_CHAT_SCREENSHOT=303;
@@ -141,7 +141,7 @@ public final class MainActivity extends Activity {
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!demoWritePending&&SystemClock.elapsedRealtime()>=nextMeetingSourceSync&&MeetingSourceIndex.pending(MainActivity.this)){nextMeetingSourceSync=SystemClock.elapsedRealtime()+60000;syncMeetingSources(false);}
         if(foreground&&selfTestRecoveryPending&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!modelMaintenance){selfTestRecoveryPending=false;if(!ready&&installedModel(variant)){log("Self-test engine recovery requested");boot();}}
         if(foreground&&pendingOfflineTest&&ready&&!busy&&!libraryBusy)runOfflineSelfTest();
-        if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!deviceSelfTestRunning&&(deviceSelfTestRequested||idleForBackground()&&(autoFullDue()||(getPreferences(MODE_PRIVATE).getBoolean("auto_selftest",true)&&!getString(R.string.app_build_number).equals(getPreferences(MODE_PRIVATE).getString("selftest_attempted_version",getPreferences(MODE_PRIVATE).getString("selftest_version","")))))))runDeviceSelfTest();
+        if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!deviceSelfTestRunning&&(deviceSelfTestRequested||idleForBackground()&&(autoFullDue()||(SelfTestSchedule.smokeDue(getPreferences(MODE_PRIVATE),getString(R.string.app_build_number),ready)))))runDeviceSelfTest();
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&idleForBackground()&&SystemClock.elapsedRealtime()>=nextMeetingCuration){nextMeetingCuration=SystemClock.elapsedRealtime()+3000;curateNextMeeting();}
         if(foreground&&ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&idleForBackground()&&SystemClock.elapsedRealtime()>=nextChatCuration){nextChatCuration=SystemClock.elapsedRealtime()+15000;curateNextChat();}
         if(foreground&&ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&idleForBackground()&&SystemClock.elapsedRealtime()>=nextWebCuration){nextWebCuration=SystemClock.elapsedRealtime()+30000;curateNextWeb();}
@@ -457,7 +457,7 @@ public final class MainActivity extends Activity {
     }
     private DefectJournal defectJournal;
     private synchronized DefectJournal defects(){if(defectJournal==null)defectJournal=new DefectJournal(this);return defectJournal;}
-    private boolean autoFullDue(){SharedPreferences p=getPreferences(MODE_PRIVATE);android.os.BatteryManager battery=(android.os.BatteryManager)getSystemService(BATTERY_SERVICE);return p.getBoolean("auto_selftest",true)&&p.getBoolean("auto_full_selftest",true)&&ready&&battery!=null&&battery.isCharging()&&(input==null||input.length()==0)&&!getString(R.string.app_build_number).equals(p.getString("selftest_attempted_full_version",""));}
+    private boolean autoFullDue(){SharedPreferences p=getPreferences(MODE_PRIVATE);android.os.BatteryManager battery=(android.os.BatteryManager)getSystemService(BATTERY_SERVICE);return SelfTestSchedule.fullDue(p,getString(R.string.app_build_number),ready,battery!=null&&battery.isCharging(),input==null||input.length()==0);}
     private long nextDefectUpload;private boolean defectUploadRunning;
     private void maybeSubmitDefects(){
         if(defectUploadRunning||SystemClock.elapsedRealtime()<nextDefectUpload||!new DefectReporter(this).enabled())return;JSONArray entries=defects().entries();boolean pending=false;for(int i=0;i<entries.length();i++){JSONObject row=entries.optJSONObject(i);if(row!=null&&DefectJournal.pending(row)){pending=true;break;}}if(!pending){nextDefectUpload=SystemClock.elapsedRealtime()+5000;return;}nextDefectUpload=SystemClock.elapsedRealtime()+15*60*1000;defectUploadRunning=true;
@@ -466,9 +466,9 @@ public final class MainActivity extends Activity {
     private void runDeviceSelfTest(){
         final boolean full=(deviceSelfTestRequested&&deviceSelfTestFull)||(!deviceSelfTestRequested&&autoFullDue());
         deviceSelfTestRunning=true;deviceSelfTestRequested=false;deviceSelfTestFull=false;deviceSelfTestCancel=false;selfTestForegroundYield=false;liveSelfTestReport="";refreshSelfTestDashboard();libraryBusy=true;controls();state("Device self-tests · "+(full?"full regression":"smoke"),BrainView.THINK);
-        final String version=getString(R.string.app_build_number);final int model=variant;final SharedPreferences prefs=getPreferences(MODE_PRIVATE);final String runId=UUID.randomUUID().toString();if(full)prefs.edit().putString("selftest_attempted_full_version",version).commit();
+        final String version=getString(R.string.app_build_number);final int model=variant;final SharedPreferences prefs=getPreferences(MODE_PRIVATE);final String runId=UUID.randomUUID().toString();
         // Record intent before execution; an app crash must not trigger an endless startup test loop.
-        if(!prefs.edit().putString("selftest_attempted_version",version).putBoolean("selftest_interrupted",true).putString("selftest_mode",full?"Full regression":"Smoke").putString("selftest_partial","").commit()){
+        if(!SelfTestSchedule.begin(prefs,version,full)){
             deviceSelfTestRunning=false;libraryBusy=false;controls();state("Self-test checkpoint unavailable",BrainView.IDLE);return;
         }
         final PhoneSelfTest.Inference inference=ready&&engine!=null&&engine.isAlive()?(input,instruction,tokens,timeout)->runSelfTestInference(input,model,instruction,tokens,timeout):null;
@@ -478,7 +478,7 @@ public final class MainActivity extends Activity {
             catch(Exception failure){evidence.put("SYS-001",defectEvidence(failure));result=prefs.getString("selftest_partial","")+"SYS-001 Self-test runner: FAIL ("+failure.getClass().getSimpleName()+") · 0ms\n";}
             final String report=result;final boolean cancelled=deviceSelfTestCancel||closed;try{defects().capture(runId,version,full?"full":"smoke",report,System.currentTimeMillis(),evidence);}catch(Exception e){log("Defect journal capture failed");}
             String profile=full?"full":"smoke";String previous=prefs.getString("selftest_last_"+profile,"");SharedPreferences.Editor receipt=prefs.edit();if(!cancelled){receipt.putString("selftest_previous_"+profile,previous).putString("selftest_last_"+profile,report).putString("selftest_last_version_"+profile,version);}
-            if(cancelled&&selfTestForegroundYield&&!closed){receipt.putString(full?"selftest_attempted_full_version":"selftest_attempted_version","");}
+            if(cancelled&&selfTestForegroundYield&&!closed){SelfTestSchedule.allowRetryAfterYield(receipt,full);}
             receipt.putString("selftest_version",version).putString("selftest_report",report).putLong("selftest_time",System.currentTimeMillis()).putBoolean("selftest_interrupted",false).putBoolean("selftest_cancelled",cancelled).remove("selftest_partial").commit();
             runOnUiThread(()->{
                 deviceSelfTestRunning=false;libraryBusy=false;liveSelfTestReport=report;refreshSelfTestDashboard();diagnosticSyncAt=0;nextDefectUpload=0;maybeSubmitDefects();
@@ -495,20 +495,29 @@ public final class MainActivity extends Activity {
     private void refreshSelfTestDefectCounter(){
         if(selfTestDefectButton==null)return;JSONArray rows=defects().entries();int reported=0,pending=0;for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row==null)continue;if(row.optInt("issue")>0)reported++;if(DefectJournal.pending(row))pending++;}DefectReporter reporter=new DefectReporter(this);String mode=reporter.enabled()?"auto":reporter.configured()?"manual":"token required";selfTestDefectButton.setText("Captured "+rows.length()+" · GitHub "+reported+" · Pending "+pending+"\n"+mode);
     }
+    static void updateResultRows(LinearLayout list,List<String> old,List<String> next,java.util.function.Function<String,View> makeRow){
+        int prefix=0;while(prefix<old.size()&&prefix<next.size()&&old.get(prefix).equals(next.get(prefix)))prefix++;
+        while(list.getChildCount()>prefix)list.removeViewAt(list.getChildCount()-1);
+        for(int i=prefix;i<next.size();i++)list.addView(makeRow.apply(next.get(i)));
+        old.clear();old.addAll(next);
+    }
+    private View selfTestResultRow(String line){
+        int colon=line.indexOf(": ");String name=colon<0?line:line.substring(0,colon),result=colon<0?"":line.substring(colon+2);
+        int color=result.startsWith("PASS")?MEETING_DONE:result.startsWith("FAIL")?MEETING_DEFERRED:result.startsWith("BLOCKED")?MEETING_QUEUED:result.startsWith("RUNNING")?MEETING_RUNNING:MUTED;
+        LinearLayout row=new LinearLayout(this);row.setOrientation(1);row.setPadding(dp(12),dp(9),dp(12),dp(9));row.setBackground(shape(PANEL,12,EDGE));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,0,0,dp(6));row.setLayoutParams(lp);row.addView(text(name,14,TEXT));row.addView(text(result,13,color));return row;
+    }
     private void refreshSelfTestDashboard(){
         refreshSelfTestDefectCounter();if(selfTestRows==null||selfTestSummary==null)return;
         String report=currentSelfTestReport();int passed=0,failed=0,blocked=0;
-        selfTestRows.removeAllViews();
-        for(String line:report.split("\\R")){
-            if(line.trim().isEmpty())continue;int colon=line.indexOf(": ");String name=colon<0?line:line.substring(0,colon),result=colon<0?"":line.substring(colon+2);
-            int color=MUTED;if(result.startsWith("PASS")){passed++;color=MEETING_DONE;}else if(result.startsWith("FAIL")){failed++;color=MEETING_DEFERRED;}else if(result.startsWith("BLOCKED")){blocked++;color=MEETING_QUEUED;}else if(result.startsWith("RUNNING"))color=MEETING_RUNNING;
-            LinearLayout row=new LinearLayout(this);row.setOrientation(1);row.setPadding(dp(12),dp(9),dp(12),dp(9));row.setBackground(shape(PANEL,12,EDGE));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,0,0,dp(6));selfTestRows.addView(row,lp);row.addView(text(name,14,TEXT));row.addView(text(result,13,color));
-        }
+        if(renderedSelfTestList!=selfTestRows){renderedSelfTestList=selfTestRows;renderedSelfTestLines.clear();selfTestRows.removeAllViews();}
+        ArrayList<String> lines=new ArrayList<>();for(String line:report.split("\\R"))if(!line.trim().isEmpty())lines.add(line);
+        updateResultRows(selfTestRows,renderedSelfTestLines,lines,this::selfTestResultRow);
+        for(String line:lines){int colon=line.indexOf(": ");String result=colon<0?"":line.substring(colon+2);if(result.startsWith("PASS"))passed++;else if(result.startsWith("FAIL"))failed++;else if(result.startsWith("BLOCKED"))blocked++;}
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);String statusText=deviceSelfTestRunning?"Running · "+prefs.getString("selftest_mode","Smoke"):deviceSelfTestRequested?"Queued until idle · "+(deviceSelfTestFull?"Full regression":"Smoke"):prefs.getBoolean("selftest_interrupted",false)?"Interrupted · version "+prefs.getString("selftest_attempted_version","none"): (prefs.getBoolean("selftest_cancelled",false)?"Cancelled":"Last run")+" · "+prefs.getString("selftest_mode","Smoke")+" · version "+prefs.getString("selftest_version","none");
         String previous=prefs.getString("selftest_previous_"+("Full regression".equals(prefs.getString("selftest_mode","Smoke"))?"full":"smoke"),"");int previousFailures=0;for(String line:previous.split("\\R"))if(line.contains(": FAIL"))previousFailures++;
         selfTestSummary.setText(statusText+"\n"+passed+" passed  ·  "+failed+" failed  ·  "+blocked+" blocked"+(previous.isEmpty()?"":"\nPrevious same-profile run: "+previousFailures+" failed"));
         selfTestSummary.setTextColor(failed>0?MEETING_DEFERRED:deviceSelfTestRunning?MEETING_RUNNING:blocked>0?MEETING_QUEUED:passed>0?MEETING_DONE:MUTED);
-        if(report.isEmpty())selfTestRows.addView(text("No completed checks yet.",14,MUTED));
+        if(lines.isEmpty())selfTestRows.addView(text("No completed checks yet.",14,MUTED));
     }
 
     private void showDefectInbox(){
@@ -543,7 +552,7 @@ public final class MainActivity extends Activity {
         selfTestDefectButton=button("Captured defects",PANEL,MEETING_DEFERRED);body.addView(selfTestDefectButton,new LinearLayout.LayoutParams(-1,dp(56)));selfTestDefectButton.setOnClickListener(v->showDefectInbox());
         selfTestRows=new LinearLayout(this);selfTestRows.setOrientation(1);ScrollView scroll=new ScrollView(this);scroll.addView(selfTestRows);body.addView(scroll,new LinearLayout.LayoutParams(-1,dp(360)));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Device self-tests").setView(body).setNegativeButton("Close",null).setNeutralButton("Copy report",null).create();
-        dialog.setOnDismissListener(x->{selfTestRows=null;selfTestSummary=null;selfTestDefectButton=null;});dialog.show();
+        dialog.setOnDismissListener(x->{selfTestRows=null;selfTestSummary=null;selfTestDefectButton=null;renderedSelfTestList=null;renderedSelfTestLines.clear();});dialog.show();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(x->copyFeedback("ORAK device self-tests · version "+prefs.getString("selftest_version",getString(R.string.app_build_number))+"\n"+currentSelfTestReport()));
         refreshSelfTestDashboard();
     }
@@ -1688,15 +1697,20 @@ public final class MainActivity extends Activity {
         SharedPreferences.Editor edit=pendingChatDeletes().edit();if("all".equals(id))edit.clear();if(!edit.putBoolean(id,true).commit()){Toast.makeText(this,"Could not save deletion request",Toast.LENGTH_LONG).show();return;}
         nextChatDeletion=0;Toast.makeText(this,"Deletion requested · background work will yield",Toast.LENGTH_SHORT).show();if(drawer!=null){closeDrawer();showDrawer();}runPendingChatDeletion();
     }
+    static boolean deleteChatEvidence(ChatVault storage,LocalDocuments library,String id,SharedPreferences... queues)throws Exception{
+        boolean all="all".equals(id);
+        if(all)library.deleteAllChatEntries();else library.deleteOrigin("chat:"+id);
+        for(SharedPreferences queue:queues){SharedPreferences.Editor edit=queue.edit();if(all)edit.clear();else edit.remove(id);if(!edit.commit())throw new IOException("Could not remove chat curation state");}
+        return all?storage.deleteAll():storage.delete(id);
+    }
     private void runPendingChatDeletion(){
         if(chatDeletionRunning||busy||backupBusy||imageImporting||ocrRunning||demoCleanupRunning||!vaultReady||SystemClock.elapsedRealtime()<nextChatDeletion||(libraryBusy&&curatingChatId.isEmpty()))return;
         Map<String,?> pending=pendingChatDeletes().getAll();if(pending.isEmpty())return;final String id=pending.containsKey("all")?"all":pending.keySet().iterator().next();final boolean all="all".equals(id);
         chatDeletionRunning=true;libraryBusy=true;controls();
         if(!curatingChatId.isEmpty()&&(all||id.equals(curatingChatId))){cancelCurationCall();HttpURLConnection connection=active;if(connection!=null)new Thread(connection::disconnect,"cancel-deleted-chat-curation").start();}
         chatDeletionWorker.execute(()->{boolean success=false,clean=false;try{synchronized(CHAT_DELETE_LOCK){
-            LocalDocuments library=new LocalDocuments(this);if(all)library.deleteAllChatEntries();else library.deleteOrigin("chat:"+id);
-            for(String name:new String[]{"chat-curation","chat-curated","chat-curation-attempts","chat-held-backlog"}){SharedPreferences.Editor edit=getSharedPreferences(name,MODE_PRIVATE).edit();if(all)edit.clear();else edit.remove(id);if(!edit.commit())throw new IOException("Could not remove chat curation state");}
-            ChatVault storage=new ChatVault(this);clean=all?storage.deleteAll():storage.delete(id);success=true;
+            SharedPreferences[] queues={getSharedPreferences("chat-curation",MODE_PRIVATE),getSharedPreferences("chat-curated",MODE_PRIVATE),getSharedPreferences("chat-curation-attempts",MODE_PRIVATE),getSharedPreferences("chat-held-backlog",MODE_PRIVATE)};
+            clean=deleteChatEvidence(new ChatVault(this),new LocalDocuments(this),id,queues);success=true;
         }}catch(Exception e){log("Chat deletion pending · "+e.getClass().getSimpleName());}
         final boolean completed=success,fullyClean=clean;runOnUiThread(()->{
             if(closed)return;chatDeletionRunning=false;libraryBusy=!curatingChatId.isEmpty()||demoCleanupRunning;
@@ -2285,7 +2299,7 @@ public final class MainActivity extends Activity {
         if(dory(model))request.put("reasoning_budget_tokens",0).put("chat_template_kwargs",new JSONObject().put("enable_thinking",false));
         final long started=SystemClock.elapsedRealtime(),startedUptime=SystemClock.uptimeMillis();long first=-1,last=-1;int chunks=0;String phase="connect/request";int reasoningChars=0,events=0;long lastEvent=-1;java.util.concurrent.atomic.AtomicBoolean deadline=new java.util.concurrent.atomic.AtomicBoolean(false);java.util.concurrent.atomic.AtomicLong lastUseful=new java.util.concurrent.atomic.AtomicLong(0);java.util.concurrent.atomic.AtomicReference<String> timeoutReason=new java.util.concurrent.atomic.AtomicReference<>("");final boolean optionalPass=maxDuration<=45000L;final long hardLimit=(optionalPass||deviceSelfTestRunning)?maxDuration:InferencePolicy.TOTAL_MS;StringBuilder result=new StringBuilder();boolean ended=false;boolean reset=false;
         final long readTimeout=Math.min(95000L,maxDuration);
-        okhttp3.OkHttpClient client=new okhttp3.OkHttpClient.Builder().connectTimeout(5000,java.util.concurrent.TimeUnit.MILLISECONDS).readTimeout(readTimeout,java.util.concurrent.TimeUnit.MILLISECONDS).callTimeout(hardLimit,java.util.concurrent.TimeUnit.MILLISECONDS).retryOnConnectionFailure(false).build();
+        okhttp3.OkHttpClient client=CurationTransport.client(readTimeout,hardLimit);
         okhttp3.Request httpRequest=new okhttp3.Request.Builder().url("http://127.0.0.1:"+port+"/v1/chat/completions").header("Authorization","Bearer "+key).post(okhttp3.RequestBody.create(okhttp3.MediaType.parse("application/json; charset=utf-8"),request.toString())).build();
         okhttp3.Call call=client.newCall(httpRequest);activeCurationCall=call;if(foregroundYield||(deviceSelfTestRunning&&deviceSelfTestCancel))call.cancel();
         java.util.Timer watchdog=new java.util.Timer("nemo-curation-deadline",true);watchdog.scheduleAtFixedRate(new java.util.TimerTask(){public void run(){long now=SystemClock.elapsedRealtime(),lastProgress=lastUseful.get();String why=now-started>=hardLimit?"total ceiling":!optionalPass&&lastProgress==0&&now-started>=InferencePolicy.FIRST_PROGRESS_MS?"no useful first progress":!optionalPass&&lastProgress>0&&now-lastProgress>=InferencePolicy.IDLE_MS?"stalled token stream":"";if(!why.isEmpty()&&deadline.compareAndSet(false,true)){timeoutReason.set(why);log("Curation watchdog · "+why+" · elapsedMs="+(now-started)+" · session="+engineSession);call.cancel();}}},1000L,1000L);
@@ -2638,7 +2652,7 @@ public final class MainActivity extends Activity {
         stopSpeech();final int session=++speechSession;final String original=field.getText().toString();listening=true;activeVoiceEngine="TinyASR · on-device";button.setText("Stop");controls();
         tinyAsr=new TinyAsr(this,new TinyAsr.Listener(){
             public void status(String value){}
-            public void text(String value,boolean finished){runOnUiThread(()->{if(closed||session!=speechSession||dialogVoiceField!=field)return;if(!value.isEmpty()){field.setText(value);field.setSelection(field.length());}else if(finished)field.setText(original);if(finished){tinyAsr=null;listening=false;dialogVoiceField=null;dialogVoiceButton=null;button.setText("Speak");controls();}});}
+            public void text(String value,boolean finished){runOnUiThread(()->{if(closed||session!=speechSession||dialogVoiceField!=field)return;field.setText(DictationDraft.merge(original,value));field.setSelection(field.length());if(finished){tinyAsr=null;listening=false;dialogVoiceField=null;dialogVoiceButton=null;button.setText("Speak");controls();}});}
             public void error(String type){runOnUiThread(()->{if(!closed&&session==speechSession){cancelDictation();Toast.makeText(MainActivity.this,"Offline voice input failed · try again",Toast.LENGTH_LONG).show();}});}
             public void metrics(long first,long total,int chars){log("Dialog TinyASR · first="+first+"ms · total="+total+"ms · chars="+chars);}
         });tinyAsr.start();
@@ -2653,13 +2667,13 @@ public final class MainActivity extends Activity {
     private void startTinyAsr(){
         final int session=++speechSession;
         final String existing=input.getText().toString();
-        final String prefix=existing.isEmpty()?"":existing.endsWith(" ")?existing:existing+" ";
+
         activeVoiceEngine="TinyASR · on-device";listening=true;input.setEnabled(false);mic.change("stop","Finish dictation");controls();log("TinyASR start");
         tinyAsr=new TinyAsr(this,new TinyAsr.Listener(){
             public void status(String value){runOnUiThread(()->{if(!closed&&session==speechSession&&listening)if(!busy)state(value,BrainView.LISTEN);});}
             public void text(String value,boolean finished){runOnUiThread(()->{
                 if(closed||session!=speechSession||!listening)return;
-                input.setText(value.isEmpty()?existing:prefix+value);input.setSelection(input.length());
+                input.setText(DictationDraft.merge(existing,value));input.setSelection(input.length());
                 if(finished){tinyAsr=null;listening=false;input.setEnabled(true);mic.change("mic","Dictate offline");controls();if(!value.isEmpty()&&voiceDefectCommand(value,existing)){state(ready?"Ready · offline":"Start model",BrainView.IDLE);return;}saveChats();
                     state(value.isEmpty()?"No speech detected · tap mic to retry":"Transcription ready · press Send",BrainView.IDLE);
                     if(!value.isEmpty()&&foreground&&ready&&!busy&&!libraryBusy&&getPreferences(MODE_PRIVATE).getBoolean("auto_send_voice",false))ask();}
@@ -2680,10 +2694,10 @@ public final class MainActivity extends Activity {
         speech.setRecognitionListener(new RecognitionListener(){
             public void onReadyForSpeech(Bundle p){if(session!=speechSession||!listening)return;state("Listening…",BrainView.LISTEN);}
             public void onBeginningOfSpeech(){}public void onRmsChanged(float v){brain.amplitude(v);heroBrain.amplitude(v);}public void onBufferReceived(byte[] b){}
-            public void onEndOfSpeech(){state("Transcribing locally…",BrainView.THINK);}
-            public void onError(int e){if(session!=speechSession||!listening)return;listening=false;mic.change("mic","Dictate offline");controls();log("Offline speech error="+e+" · session="+session);if(e==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE||e==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)downloadVoice();else if(e==SpeechRecognizer.ERROR_SERVER_DISCONNECTED){if(speech!=null){speech.destroy();speech=null;}state("Offline speech disconnected · tap mic to reconnect",BrainView.ERROR);}else state("Offline speech error "+e+" · tap mic to retry",BrainView.ERROR);}
-            public void onResults(Bundle b){if(session!=speechSession||!listening)return;listening=false;mic.change("mic","Dictate offline");controls();log("Offline speech result · session="+session);ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null&&!a.isEmpty()){if(voiceDefectCommand(a.get(0),existing)){state(ready?"Ready · offline":"Start model",BrainView.IDLE);return;}input.setText(a.get(0));if(ready&&!busy&&!libraryBusy&&getPreferences(MODE_PRIVATE).getBoolean("auto_send_voice",false)){ask();return;}}state(ready?"Ready · press Send":"Start model to chat",BrainView.IDLE);}
-            public void onPartialResults(Bundle b){if(session!=speechSession||!listening)return;ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null&&!a.isEmpty())input.setText(a.get(0));}public void onEvent(int a,Bundle b){}
+            public void onEndOfSpeech(){if(session==speechSession&&listening)state("Transcribing locally…",BrainView.THINK);}
+            public void onError(int e){if(session!=speechSession||!listening)return;input.setText(existing);input.setSelection(input.length());listening=false;mic.change("mic","Dictate offline");controls();log("Offline speech error="+e+" · session="+session);if(e==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE||e==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)downloadVoice();else if(e==SpeechRecognizer.ERROR_SERVER_DISCONNECTED){if(speech!=null){speech.destroy();speech=null;}state("Offline speech disconnected · tap mic to reconnect",BrainView.ERROR);}else state("Offline speech error "+e+" · tap mic to retry",BrainView.ERROR);}
+            public void onResults(Bundle b){if(session!=speechSession||!listening)return;input.setText(existing);listening=false;mic.change("mic","Dictate offline");controls();log("Offline speech result · session="+session);ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null&&!a.isEmpty()){if(voiceDefectCommand(a.get(0),existing)){state(ready?"Ready · offline":"Start model",BrainView.IDLE);return;}input.setText(DictationDraft.merge(existing,a.get(0)));input.setSelection(input.length());saveChats();if(ready&&!busy&&!libraryBusy&&getPreferences(MODE_PRIVATE).getBoolean("auto_send_voice",false)){ask();return;}}state(ready?"Ready · press Send":"Start model to chat",BrainView.IDLE);}
+            public void onPartialResults(Bundle b){if(session!=speechSession||!listening)return;ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null&&!a.isEmpty()){input.setText(DictationDraft.merge(existing,a.get(0)));input.setSelection(input.length());}}public void onEvent(int a,Bundle b){}
         });speech.startListening(speechIntent());}catch(Exception e){listening=false;mic.change("mic","Dictate offline");controls();log("Offline speech setup failed: "+e.getClass().getSimpleName());state("Offline speech unavailable · tap mic to retry",BrainView.ERROR);}
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED){if(r==10)dictate();else if(r==11)startMeeting();else if(r==12&&dialogVoiceField!=null&&dialogVoiceButton!=null&&dialogVoiceField.isAttachedToWindow())dictateInto(dialogVoiceField,dialogVoiceButton);}}

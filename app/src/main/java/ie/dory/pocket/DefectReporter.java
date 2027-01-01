@@ -77,14 +77,18 @@ final class DefectReporter {
     }
     /** A user-reviewed report, separate from source-free automatic self-test diagnostics. */
     int submitUserDefect(String requestId,String title,String description,String version,JSONObject diagnostics)throws Exception{
+        String credential=token();
+        return submitUserWithTransport(requestId,title,description,version,diagnostics,(url,method,payload)->request(url,method,payload,credential));
+    }
+    static int submitUserWithTransport(String requestId,String title,String description,String version,JSONObject diagnostics,Transport transport)throws Exception{
         if(!requestId.matches("[0-9a-fA-F-]{36}")||title.trim().isEmpty()||title.length()>120||description.trim().isEmpty()||description.length()>3000)throw new IOException("Invalid report");
-        String credential=token(),marker="ORAK-USER-DEFECT-"+requestId;
+        String marker="ORAK-USER-DEFECT-"+requestId;
         String query=URLEncoder.encode("repo:MonsterMunch/orak is:issue in:body "+marker,"UTF-8");
-        JSONObject existing=new JSONObject(request("https://api.github.com/search/issues?q="+query,"GET",null,credential));
+        JSONObject existing=new JSONObject(transport.request("https://api.github.com/search/issues?q="+query,"GET",null));
         if(existing.optBoolean("incomplete_results"))throw new IOException("Incomplete duplicate search");
         JSONArray items=existing.getJSONArray("items");for(int i=0;i<items.length();i++){JSONObject issue=items.getJSONObject(i);if(issue.optString("body").contains(marker))return issue.getInt("number");}
         String body=marker+"\n\nUser-reviewed in-app defect report\nApp version: "+version+"\n\n"+description+(diagnostics==null?"":"\n\n"+DefectDiagnostics.format(diagnostics));
-        JSONObject issue=new JSONObject(request(REPO+"/issues","POST",new JSONObject().put("title",title).put("body",body),credential));return issue.getInt("number");
+        JSONObject issue=new JSONObject(transport.request(REPO+"/issues","POST",new JSONObject().put("title",title).put("body",body)));return issue.getInt("number");
     }
     void submitPending(DefectJournal journal)throws Exception{if(!enabled())return;JSONArray rows=journal.entries();int count=0;for(int i=0;i<rows.length()&&count<5;i++){JSONObject row=rows.getJSONObject(i);if(DefectJournal.pending(row)){submit(row,journal);count++;}}}
 }

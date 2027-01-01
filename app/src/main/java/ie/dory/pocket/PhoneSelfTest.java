@@ -511,8 +511,187 @@ final class PhoneSelfTest {
             }finally{engine.stop();engine.shutdown();if(file!=null)file.delete();}
         });else blocked("TTS-003","Actual offline engine synthesis","full regression only");
     }
+    private void transportCancellationCheck(){
+        check("LLM-004","Cancel an in-flight local inference transport and release worker",()->{
+            java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+            okhttp3.OkHttpClient client=CurationTransport.client(10000,15000);
+            try(java.net.ServerSocket server=new java.net.ServerSocket(0,1,java.net.InetAddress.getByName("127.0.0.1"))){
+                server.setSoTimeout(5000);
+                java.util.concurrent.CountDownLatch received=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);
+                java.util.concurrent.Future<?> peer=pool.submit(()->{try(java.net.Socket socket=server.accept()){socket.setSoTimeout(5000);if(socket.getInputStream().read()!=-1){received.countDown();release.await(10,java.util.concurrent.TimeUnit.SECONDS);}}return null;});
+                okhttp3.Call call=client.newCall(new okhttp3.Request.Builder().url("http://127.0.0.1:"+server.getLocalPort()+"/fixture").build());
+                java.util.concurrent.Future<Boolean> waiting=pool.submit(()->{try(okhttp3.Response response=call.execute()){return false;}catch(IOException expected){return call.isCanceled();}});
+                try{require(received.await(5,java.util.concurrent.TimeUnit.SECONDS),"loopback request not in flight");long start=SystemClock.elapsedRealtime();CurationTransport.cancel(call);
+                    require(waiting.get(2,java.util.concurrent.TimeUnit.SECONDS),"cancelled request did not unblock");measured("cancel-to-worker-return "+(SystemClock.elapsedRealtime()-start)+"ms");
+                }finally{CurationTransport.cancel(call);release.countDown();}
+                peer.get(3,java.util.concurrent.TimeUnit.SECONDS);
+            }finally{pool.shutdownNow();client.connectionPool().evictAll();client.dispatcher().executorService().shutdown();}
+        });
+    }
+    private void responsivenessCheck(LocalDocuments vault,boolean reset){
+        if(full)check("UI-011","Native composer rendering during real isolated encrypted indexing",()->{
+            needs(reset,"fixture reset failed");MainActivity activity=qaActivity();String origin="tutorial:qa-responsiveness";
+            java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newSingleThreadExecutor();
+            java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1),interaction=new java.util.concurrent.CountDownLatch(1);
+            try{
+                java.util.concurrent.Future<?> index=pool.submit(()->{try{vault.importKnowledgeEntry(origin,"0","QA latency","Synthetic Xorvandel evidence.","",true);started.countDown();
+                    if(!interaction.await(5,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("UI workload never started");
+                    for(int i=1;i<=10&&!Thread.currentThread().isInterrupted();i++)vault.importKnowledgeEntry(origin,String.valueOf(i),"QA latency","Synthetic Xorvandel entity "+i+" evidence.","",true);
+                    return null;
+                }finally{started.countDown();}});
+                require(started.await(5,java.util.concurrent.TimeUnit.SECONDS),"index workload not ready");
+                android.widget.EditText fixture=onMain(()->new android.widget.EditText(activity));interaction.countDown();long largest=0;int over100=0;
+                for(int n=0;n<8;n++){final int part=n;long t=SystemClock.uptimeMillis();
+                    require(onMain(()->{fixture.append(" "+part);fixture.measure(android.view.View.MeasureSpec.makeMeasureSpec(480,android.view.View.MeasureSpec.EXACTLY),android.view.View.MeasureSpec.makeMeasureSpec(0,android.view.View.MeasureSpec.UNSPECIFIED));fixture.layout(0,0,480,fixture.getMeasuredHeight());return fixture.getText().toString().endsWith(" "+part);}),"native composer update lost");
+                    long elapsed=SystemClock.uptimeMillis()-t;largest=Math.max(largest,elapsed);if(elapsed>100)over100++;Thread.sleep(20);
+                }
+                index.get(20,java.util.concurrent.TimeUnit.SECONDS);measured("input-to-layout max "+largest+"ms, >100ms "+over100+"/8");
+                require(largest<=500&&over100<3,"native composer rendering exceeded budget under isolated index workload");
+            }finally{interaction.countDown();pool.shutdownNow();pool.awaitTermination(30,java.util.concurrent.TimeUnit.SECONDS);vault.deleteOrigin(origin);}
+        });else blocked("UI-011","Native composer contention","full regression only");
+    }
+    private void scheduleChecks(){
+        SharedPreferences isolated=context.getSharedPreferences("orak-qa-selftest-schedule",Context.MODE_PRIVATE);
+        check("ISO-004","Durable automatic profile scheduling and readiness",()->{
+            require(isolated.edit().clear().commit(),"schedule reset failed");
+            try{
+                require(!SelfTestSchedule.smokeDue(isolated,"99",false)&&SelfTestSchedule.smokeDue(isolated,"99",true),"smoke consumed before model ready");
+                require(!SelfTestSchedule.fullDue(isolated,"99",true,false,true)&&!SelfTestSchedule.fullDue(isolated,"99",true,true,false),"full run ignored charging or draft");
+                require(SelfTestSchedule.begin(isolated,"99",false),"smoke checkpoint failed");
+                SharedPreferences reopened=context.getSharedPreferences("orak-qa-selftest-schedule",Context.MODE_PRIVATE);
+                require(!SelfTestSchedule.smokeDue(reopened,"99",true)&&SelfTestSchedule.fullDue(reopened,"99",true,true,true),"smoke receipt suppressed full");
+                require(SelfTestSchedule.begin(reopened,"99",true)&&!SelfTestSchedule.fullDue(reopened,"99",true,true,true)&&SelfTestSchedule.smokeDue(reopened,"100",true),"profile version checkpoint incorrect");
+            }finally{isolated.edit().clear().commit();}
+        });
+        check("ISO-005","Foreground yield preserves full and smoke retry eligibility",()->{
+            require(isolated.edit().clear().commit(),"schedule reset failed");
+            try{require(SelfTestSchedule.begin(isolated,"99",true),"full intent not saved");
+                SharedPreferences.Editor e=isolated.edit();SelfTestSchedule.allowRetryAfterYield(e,true);require(e.commit(),"yield receipt commit failed");
+                require(SelfTestSchedule.smokeDue(isolated,"99",true)&&SelfTestSchedule.fullDue(isolated,"99",true,true,true),"cancelled full exhausted retry");
+                isolated.edit().putBoolean("auto_selftest",false).commit();
+                require(!SelfTestSchedule.smokeDue(isolated,"99",true)&&!SelfTestSchedule.fullDue(isolated,"99",true,true,true),"disabled automatic suite still due");
+            }finally{isolated.edit().clear().commit();}
+        });
+        check("ASR-006","Offline dictation preserves draft across partial and final callbacks",()->{
+            require(DictationDraft.merge("Existing draft","first").equals("Existing draft first"),"draft overwritten");
+            require(DictationDraft.merge("Existing draft","first second").equals("Existing draft first second"),"partial suffix duplicated");
+            require(DictationDraft.merge("Existing draft\n","final").equals("Existing draft\nfinal")&&DictationDraft.merge("Existing draft"," ").equals("Existing draft"),"whitespace or empty speech lost draft");
+        });
+        check("UI-010","Dashboard progress retains completed result prefix",()->{
+            MainActivity activity=qaActivity();require(onMain(()->{
+                android.widget.LinearLayout list=new android.widget.LinearLayout(activity);List<String> old=new ArrayList<>();
+                java.util.function.Function<String,android.view.View> factory=line->{android.widget.TextView row=new android.widget.TextView(activity);row.setText(line);return row;};
+                MainActivity.updateResultRows(list,old,Arrays.asList("one: PASS","two: PASS","three: RUNNING"),factory);
+                android.view.View first=list.getChildAt(0),second=list.getChildAt(1),third=list.getChildAt(2);
+                MainActivity.updateResultRows(list,old,Arrays.asList("one: PASS","two: PASS","three: PASS","four: RUNNING"),factory);
+                boolean reused=list.getChildCount()==4&&list.getChildAt(0)==first&&list.getChildAt(1)==second&&list.getChildAt(2)!=third;
+                MainActivity.updateResultRows(list,old,Collections.emptyList(),factory);return reused&&list.getChildCount()==0&&old.isEmpty();
+            }),"dashboard rebuilt completed views or retained obsolete results");
+        });
+    }
+    private void extraVaultChecks(ChatVault cv,LocalDocuments vault,boolean reset){
+        check("CHAT-005","Interrupted encrypted reply and draft remain distinct after reopen",()->{
+            needs(reset,"fixture reset failed");String id=UUID.randomUUID().toString();
+            try{JSONObject record=chatFixture(id).put("draft","Unsent synthetic draft");cv.save(record,true);
+                ChatVault fresh=ChatVault.isolatedAcceptance(context,false);JSONObject saved=fresh.read(id);JSONArray turns=saved.getJSONArray("messages");
+                require(saved.getString("draft").equals("Unsent synthetic draft")&&turns.getJSONObject(1).optBoolean("complete")&&!turns.getJSONObject(3).optBoolean("complete"),"pending response or unsent draft lost");
+                turns.getJSONObject(3).put("content","Completed synthetic retry").put("complete",true);fresh.save(saved,true);
+                require(ChatVault.isolatedAcceptance(context,false).read(id).getJSONArray("messages").getJSONObject(3).optBoolean("complete"),"retry completion not preserved");
+            }finally{cv.delete(id);}
+        });
+        check("CHAT-006","Production chat deletion removes derived evidence and receipts",()->{
+            needs(reset,"fixture reset failed");String id=UUID.randomUUID().toString(),keep=UUID.randomUUID().toString();
+            SharedPreferences tasks=context.getSharedPreferences("orak-qa-chat-delete-receipts",Context.MODE_PRIVATE);require(tasks.edit().clear().commit(),"delete fixture reset failed");
+            try{cv.save(chatFixture(id),true);cv.save(chatFixture(keep),false);
+                vault.importKnowledgeEntry("chat:"+id,"turn 0","Synthetic chat","Unique Xorvandel evidence.","");
+                vault.importKnowledgeEntry("chat:"+keep,"turn 0","Other synthetic chat","Unique Bolmora evidence.","");
+                require(tasks.edit().putLong(id,0).putLong(keep,0).commit(),"queue fixture failed");
+                require(MainActivity.deleteChatEvidence(cv,vault,id,tasks),"deletion cleanup incomplete");
+                require(ChatVault.isolatedAcceptance(context,false).read(id)==null&&!tasks.contains(id)&&!vault.hasKnowledgeEntry("chat:"+id,"turn 0"),"deleted evidence or queue survived");
+                require(cv.read(keep)!=null&&tasks.contains(keep)&&vault.hasKnowledgeEntry("chat:"+keep,"turn 0"),"unrelated chat deleted");
+            }finally{cv.delete(id);cv.delete(keep);vault.deleteOrigin("chat:"+id);vault.deleteOrigin("chat:"+keep);tasks.edit().clear().commit();}
+        });
+    }
+    private void explorationChecks(LocalDocuments vault,boolean reset){
+        check("ENC-001","Encyclopedia category pagination and exact source detail",()->{
+            needs(reset,"fixture reset failed");String a="tutorial:qa-explore-a",b="tutorial:qa-explore-b";
+            try{int before=vault.browseCategory("Imported documents",0,100).length();
+                vault.importKnowledgeEntry(a,"one","QA exploration A","Zorvalin copper orchard evidence.","",true);
+                vault.importKnowledgeEntry(b,"one","QA exploration B","Zorvalin copper orchard second evidence.","",true);
+                JSONArray page=vault.browseCategory("Imported documents",0,100);require(page.length()==before+2,"category omitted source");
+                Set<String> seen=new HashSet<>();for(int n=0;n<page.length();n++){JSONObject item=vault.browseCategory("Imported documents",n,1).getJSONObject(0);require(seen.add(item.getString("id"))&&vault.detail(item.getString("id"))!=null,"pagination duplicate or inaccessible source");}
+            }finally{vault.deleteOrigin(a);vault.deleteOrigin(b);}
+        });
+        check("ENC-002","Related source exploration keeps explicit source scope",()->{
+            needs(reset,"fixture reset failed");String a="chat:qa-explore-real-a",b="chat:qa-explore-real-b",d="tutorial:qa-explore-demo";
+            try{vault.importKnowledgeEntry(a,"one","QA real source A","Zorvalin fictional label copper orchard.","");
+                vault.importKnowledgeEntry(b,"one","QA real source B","Zorvalin copper orchard second evidence.","");
+                vault.importKnowledgeEntry(d,"one","QA hypothetical source","Zorvalin fictional copper orchard.","",true);
+                String id=UUID.nameUUIDFromBytes(("nemo-knowledge:"+a+":one").getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+                JSONArray related=vault.related(id);require(related.length()>0,"no related real source");
+                boolean found=false;for(int n=0;n<related.length();n++){JSONObject hit=related.getJSONObject(n),doc=vault.detail(hit.getString("id"));require(!doc.optBoolean("demo")&&!id.equals(hit.getString("id")),"related evidence crossed scope or linked to itself");found|=b.equals(doc.optString("origin"));}
+                require(found,"expected shared evidence absent");
+            }finally{vault.deleteOrigin(a);vault.deleteOrigin(b);vault.deleteOrigin(d);}
+        });
+        check("GAP-003","Dismissal survives reopen and source deletion removes gap",()->{
+            needs(reset,"fixture reset failed");String origin="tutorial:qa-gap-delete";
+            try{vault.importKnowledgeEntry(origin,"one","QA uncertainty","Open question: how does the unique Qorvandel sensor work? Its mechanism is not confirmed.","",true);vault.scanKnowledgeGaps(50);
+                JSONArray rows=vault.knowledgeGaps(true,false);String sig="";
+                for(int i=0;i<rows.length();i++){JSONObject r=rows.getJSONObject(i);if(r.optString("quote").contains("Qorvandel")){sig=r.getString("id");break;}}
+                require(!sig.isEmpty(),"source gap missing");vault.reviewGap(sig,2);
+                LocalDocuments reopened=LocalDocuments.isolatedAcceptance(context);require(reopened.knowledgeGaps(true,true).toString().contains(sig)&&!reopened.knowledgeGaps(true,false).toString().contains(sig),"dismissed gap reopened");
+                vault.deleteOrigin(origin);require(!reopened.knowledgeGaps(true,true).toString().contains(sig),"deleted source retained gap");
+            }finally{vault.deleteOrigin(origin);}
+        });
+    }
+    private void manualDefectChecks(){
+        check("DEF-008","Invalid manual report cannot reach transport",()->{
+            final int[] calls={0};DefectReporter.Transport noNetwork=(u,m,p)->{calls[0]++;throw new IOException("unexpected request");};
+            try{DefectReporter.submitUserWithTransport(UUID.randomUUID().toString()," ","Synthetic description","99",null,noNetwork);throw new Assertion("blank title accepted");}catch(IOException expected){}
+            try{DefectReporter.submitUserWithTransport(UUID.randomUUID().toString(),"Valid title","","99",null,noNetwork);throw new Assertion("blank body accepted");}catch(IOException expected){}
+            require(calls[0]==0,"invalid reviewed draft reached transport");
+        });
+        check("DEF-009","Reviewed manual report retry and optional diagnostics",()->{
+            final String id=UUID.randomUUID().toString();final JSONObject[] issue={null};final int[] posts={0};
+            DefectReporter.Transport remote=(url,method,payload)->{
+                if(method.equals("GET"))return new JSONObject().put("items",issue[0]==null?new JSONArray():new JSONArray().put(issue[0])).toString();
+                posts[0]++;String body=payload.getString("body");
+                require(body.contains("Explicit synthetic reviewed report")&&body.contains(id)&&!body.contains("Source-free diagnostics"),"reviewed payload or diagnostic opt-out incorrect");
+                issue[0]=new JSONObject().put("number",73).put("body",body);return issue[0].toString();
+            };
+            require(DefectReporter.submitUserWithTransport(id,"Synthetic report","Explicit synthetic reviewed report","99",null,remote)==73,"report receipt missing");
+            require(DefectReporter.submitUserWithTransport(id,"Synthetic report","Explicit synthetic reviewed report","99",null,remote)==73&&posts[0]==1,"retry duplicated reviewed report");
+        });
+        check("DEF-010","Automatic outbound payload filters persisted diagnostic fields",()->{
+            SharedPreferences p=context.getSharedPreferences("orak-qa-transport-private",Context.MODE_PRIVATE);require(p.edit().clear().commit(),"privacy fixture reset failed");
+            try{DefectJournal journal=new DefectJournal(p);JSONObject d=new JSONObject().put("schema",1).put("events",new JSONArray().put(new JSONObject().put("ageMs",10).put("event","Engine health ready")).put(new JSONObject().put("ageMs",0).put("event","PRIVATE_QA_MARKER github_pat_123")));
+                journal.capture("fixture","99","smoke","QA-901 Synthetic check: FAIL (fixture) · 12ms",100,Collections.singletonMap("QA-901",d));
+                ReportFixture remote=new ReportFixture();DefectReporter.submitWithTransport(new DefectJournal(p).entries().getJSONObject(0),journal,remote);
+                require(remote.issue.getString("body").contains("Engine health ready")&&!remote.issue.getString("body").contains("github_pat"),"outbound diagnostic filter failed");
+            }finally{p.edit().clear().commit();}
+        });
+        check("DEF-012","Concurrent reopened journals preserve failures and receipts",()->{
+            SharedPreferences p=context.getSharedPreferences("orak-qa-concurrent-journal",Context.MODE_PRIVATE);require(p.edit().clear().commit(),"journal reset failed");
+            java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+            try{
+                DefectJournal one=new DefectJournal(p),two=new DefectJournal(p);one.capture("seed","99","smoke","QA-901 Synthetic check: FAIL (fixture) · 1ms",1);
+                java.util.concurrent.Future<?> first=pool.submit(()->{one.reported("QA-901",42,"https://example.invalid/42",1);return null;});
+                java.util.concurrent.Future<?> second=pool.submit(()->{two.capture("next","99","smoke","QA-902 Synthetic check: FAIL (fixture) · 1ms",2);return null;});
+                first.get(5,java.util.concurrent.TimeUnit.SECONDS);second.get(5,java.util.concurrent.TimeUnit.SECONDS);
+                JSONArray rows=new DefectJournal(p).entries();require(rows.length()==2&&rows.getJSONObject(0).optInt("issue")==42&&DefectJournal.pending(rows.getJSONObject(1)),"concurrent journal update lost failure or receipt");
+            }finally{pool.shutdownNow();p.edit().clear().commit();}
+        });
+        check("DEF-011","Manual approved payload filters optional diagnostic attachment",()->{
+            JSONObject d=new JSONObject().put("schema",1).put("events",new JSONArray().put(new JSONObject().put("ageMs",1).put("event","PRIVATE_QA_MARKER")).put(new JSONObject().put("ageMs",1).put("event","Engine health ready")));
+            DefectReporter.Transport remote=(url,method,payload)->{
+                if(method.equals("GET"))return "{\"items\":[]}";
+                String body=payload.getString("body");require(body.contains("Engine health ready")&&!body.contains("PRIVATE_QA_MARKER"),"optional diagnostic leaked private fixture");return "{\"number\":83}";
+            };
+            require(DefectReporter.submitUserWithTransport(UUID.randomUUID().toString(),"Synthetic report","Reviewed text only","99",d,remote)==83,"manual receipt missing");
+        });
+    }
     private void exercise(Context context,Inference inference){
-        policies(context);extraPolicies();exportChecks();updateChecks();viewChecks();speechPlaybackChecks();
+        policies(context);extraPolicies();scheduleChecks();transportCancellationCheck();manualDefectChecks();exportChecks();updateChecks();viewChecks();speechPlaybackChecks();
         if(full){backup();vectorCrypto(context);}
         else blocked("BAK-001","Encrypted backup and adverse cases","full regression only");
         LocalDocuments lib=null;ChatVault chat=null,meetings=null;SharedPreferences queue=context.getSharedPreferences("orak-qa-meeting-source",Context.MODE_PRIVATE);
@@ -538,6 +717,7 @@ final class PhoneSelfTest {
                     require(mv.read(m)!=null,"chat deletion removed meeting");
                 }finally{cv.deleteAll();mv.delete(m);}
             });
+            extraVaultChecks(cv,vault,reset);
             boolean sources=check("MTG-001","Saved meeting to production source queue",()->{needs(reset,"fixture reset failed");mv.save(launchNote,false);MeetingSourceIndex.enqueue(queue,launch);require(MeetingSourceIndex.pending(queue),"queue missing saved meeting");require(MeetingSourceIndex.reconcile(queue,mv,vault,false)==1,"wrong first import count");require(vault.meetingSourceStatus(launch,DemoMeeting.TRANSCRIPT)==1,"raw transcript not searchable");require(!MeetingSourceIndex.pending(queue),"source receipt not committed");});
             check("MTG-002","Restart with no new meeting work",()->{needs(sources,"source import failed");LocalDocuments reopened=LocalDocuments.isolatedAcceptance(context);ChatVault reopenedMeetings=ChatVault.isolatedAcceptance(context,true);require(!MeetingSourceIndex.pending(queue)&&MeetingSourceIndex.reconcile(queue,reopenedMeetings,reopened,false)==0&&reopened.count()==1,"restart regenerated completed work");});
             boolean allSources=check("MTG-003","New meetings and duplicate reconciliation",()->{needs(sources,"first source import failed");mv.save(meeting(supplier,"DEMO Project Lantern supplier review",DemoMeeting.SUPPLIER_REVIEW),false);mv.save(meeting(pilot,"DEMO Project Lantern pilot review",DemoMeeting.PILOT_REVIEW),false);MeetingSourceIndex.enqueue(queue,supplier);MeetingSourceIndex.enqueue(queue,pilot);require(MeetingSourceIndex.reconcile(queue,mv,vault,false)==2&&vault.count()==3,"new meeting sources missing");require(MeetingSourceIndex.reconcile(queue,mv,vault,true)==0&&vault.count()==3,"duplicate sources created");});
@@ -550,6 +730,12 @@ final class PhoneSelfTest {
             check("RAG-006","Temporal source evidence",()->{needs(graph,"graph fixture unavailable");JSONArray claims=vault.claimTimeline("demo Project Lantern");require(claims.length()>0,"no temporal evidence");for(int i=0;i<claims.length();i++)require(vault.detail(claims.getJSONObject(i).getString("id"))!=null,"claim missing source");});
             check("RAG-007","Cross-source review and undo",()->{needs(graph,"graph fixture unavailable");long[] p=pair(vault);long a=p[0],b=p[1];vault.compareEntityMentions(a,b);String before=canonical(vault,a),other=canonical(vault,b);require(!before.isEmpty()&&!other.isEmpty()&&!before.equals(other),"ambiguous names silently merged");vault.answerEntityQuestion(a,b,1);try{require(canonical(vault,a).equals(canonical(vault,b)),"confirmed merge failed");}finally{vault.answerEntityQuestion(a,b,0);}require(before.equals(canonical(vault,a))&&other.equals(canonical(vault,b)),"undo failed");});
             if(full){
+                check("RAG-010","Explicit distinct-identity decision persists without merge",()->{
+                    needs(graph,"graph fixture unavailable");long[] p=pair(vault);long a=p[0],b=p[1];vault.compareEntityMentions(a,b);
+                    try{vault.answerEntityQuestion(a,b,2);LocalDocuments reopened=LocalDocuments.isolatedAcceptance(context);
+                        require(reopened.compareEntityMentions(a,b).optInt("answer")==2&&!canonical(reopened,a).equals(canonical(reopened,b)),"distinct identities merged or decision lost");
+                    }finally{vault.answerEntityQuestion(a,b,0);}
+                });
                 check("RAG-008","Alias survives index reopening",()->{needs(graph,"graph fixture unavailable");long row=pair(vault)[0];vault.correctEntityAlias(row,"QA Maeve");try{require("QA Maeve".equals(node(LocalDocuments.isolatedAcceptance(context),row).optString("alias")),"alias not persisted");}finally{vault.correctEntityAlias(row,"");}});
                 check("MIG-001","Logical migration preserves documents and decisions",()->{needs(graph,"graph fixture unavailable");long[] p=pair(vault);vault.compareEntityMentions(p[0],p[1]);vault.answerEntityQuestion(p[0],p[1],1);vault.correctEntityAlias(p[0],"QA Maeve");JSONArray docs=vault.exportIndex();JSONObject decisions=vault.exportMigrationGraph();vault.clear();vault.restoreMigrationDocuments(docs);vault.restoreMigrationGraph(decisions);require(vault.count()==3,"transfer lost documents");long[] restored=pair(vault);require(canonical(vault,restored[0]).equals(canonical(vault,restored[1])),"transfer lost reviewed identity");JSONArray nodes=vault.graphNodes("",-1,0,true);boolean alias=false;for(int i=0;i<nodes.length();i++)alias|="QA Maeve".equals(nodes.getJSONObject(i).optString("alias"));require(alias,"transfer lost alias");});
             }else{blocked("RAG-008","Alias persistence","full regression only");blocked("MIG-001","Logical migration","full regression only");}
@@ -600,6 +786,7 @@ final class PhoneSelfTest {
             check("CUR-003","Incremental completed turns and demo exclusion",()->{needs(reset,"fixture reset failed");chatCurationFixture(cv,vault,2);});
             check("MTG-008","Targeted legacy demo cleanup preserves unrelated meetings",()->{needs(reset,"fixture reset failed");legacyCleanupFixture(mv,vault,queue,0);});
             check("MTG-009","Legacy cleanup remains effective after reopening",()->{needs(reset,"fixture reset failed");legacyCleanupFixture(mv,vault,queue,1);});
+            explorationChecks(vault,reset);responsivenessCheck(vault,reset);
             check("DEF-004","Automatic report creation and receipt deduplication",()->reporterFixture(0));
             check("DEF-005","Automatic report retries ambiguous submission",()->reporterFixture(1));
             check("DEF-006","Automatic recurrence and recovery submission",()->reporterFixture(2));
@@ -623,6 +810,14 @@ final class PhoneSelfTest {
             check("LLM-003","Temporal update in second meeting",()->{needs(inference!=null,"loaded model required");String answer=inference.run(DemoMeeting.PILOT_REVIEW,"What is the revised opening day of February? Reply only with the day number.",16,60000);require(answer.trim().matches("17[.\\s]*"),"expected revised day 17");});
             check("SEM-001","Local MiniLM vector dimension and repeatability",()->{needs(SemanticEncoder.ready(context),"downloaded verified MiniLM required");try(SemanticEncoder encoder=new SemanticEncoder(context)){float[] x=encoder.encode("Project Lantern coffee kiosk"),y=encoder.encode("Project Lantern coffee kiosk");require(x.length==SemanticEncoder.DIM&&y.length==x.length,"unexpected vector shape");double norm=0,dot=0;for(int i=0;i<x.length;i++){require(Float.isFinite(x[i])&&Float.isFinite(y[i]),"nonfinite vector");norm+=(double)x[i]*x[i];dot+=(double)x[i]*y[i];}require(Math.abs(norm-1)<0.01&&dot>0.99,"embedding normalization/repeatability failed");}});
             check("SEM-004","Encrypted semantic index and hybrid retrieval",()->{needs(SemanticEncoder.ready(context),"downloaded verified MiniLM required");LocalDocuments semantic=LocalDocuments.isolatedSemanticAcceptance(context);try{semantic.clear();semantic.importKnowledgeEntry("chat:qa-semantic","turn 0","QA semantic source","The community coffee kiosk serves espresso and cappuccino.","");require(semantic.indexSemanticBatch(3)==1&&semantic.semanticCounts()[0]==1,"vector index missing");JSONArray hits=LocalDocuments.isolatedSemanticAcceptance(context).searchHybrid("coffee kiosk",5);sourceHits(semantic,hits);boolean similarity=false;for(int i=0;i<hits.length();i++)similarity|=hits.getJSONObject(i).has("similarity");require(similarity,"semantic contribution missing");}finally{semantic.clear();}});
+            check("SEM-005","Semantic vector deletion and index reopen preserve unrelated source",()->{
+                needs(SemanticEncoder.ready(context),"downloaded verified MiniLM required");LocalDocuments semantic=LocalDocuments.isolatedSemanticAcceptance(context);
+                try{semantic.clear();semantic.importKnowledgeEntry("chat:qa-vector-a","one","Synthetic A","Zorvalin copper orchard.","");semantic.importKnowledgeEntry("chat:qa-vector-b","one","Synthetic B","Bolmora espresso kiosk.","");
+                    require(semantic.indexSemanticBatch(4)==2&&semantic.semanticCounts()[0]==2,"initial vectors absent");semantic.deleteOrigin("chat:qa-vector-a");
+                    LocalDocuments reopened=LocalDocuments.isolatedSemanticAcceptance(context);require(reopened.semanticCounts()[0]==1&&reopened.indexSemanticBatch(4)==0,"deleted vector resurrected or unrelated vector lost");
+                    JSONArray hits=reopened.searchHybrid("espresso kiosk",5);sourceHits(reopened,hits);for(int i=0;i<hits.length();i++)require("chat:qa-vector-b".equals(reopened.detail(hits.getJSONObject(i).getString("id")).optString("origin")),"orphaned vector source");
+                }finally{semantic.clear();}
+            });
         }else{blocked("LLM-002","Long meeting inference","full regression only");blocked("LLM-003","Temporal inference","full regression only");blocked("SEM-001","Embedding engine","full regression only");}
         if(full)speech(context);else blocked("ASR-002","Synthetic native speech pipeline","full regression only");
         blocked("ASR-001","Live microphone transcription","requires explicit microphone interaction");
