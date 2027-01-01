@@ -6,6 +6,7 @@ on:
     branches: [main]
 permissions:
   actions: read
+  issues: read
   contents: write
 jobs:
   publish:
@@ -23,11 +24,17 @@ jobs:
           github-token: ${{ github.token }}
           path: release
       - name: Independently verify engineering gate and signed APK hashes
+        id: gate
         env:
+          GH_TOKEN: ${{ github.token }}
           REV: ${{ github.event.workflow_run.head_sha }}
           RUN: ${{ github.event.workflow_run.run_number }}
-        run: python3 scripts/engineering-release-gate.py verify --directory release --commit "$REV" --run "$RUN"
+        run: |
+          set -euo pipefail
+          python3 scripts/engineering-release-gate.py verify --directory release --commit "$REV" --run "$RUN"
+          python3 -c 'import json; print("publish="+str(json.load(open("release/engineering-evidence.json"))["release_ready"]).lower())' >> "$GITHUB_OUTPUT"
       - name: Publish APK
+        if: steps.gate.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -35,6 +42,7 @@ jobs:
           RUN: ${{ github.event.workflow_run.run_number }}
         run: |
           set -euo pipefail
+          test "$(gh api "repos/$REPO/branches/main" --jq .commit.sha)" = "$REV"
           test -f release/app-release.apk
           VERSION="$(sed -n '1p' release/release-version.txt)"
           CODE="$(sed -n '2p' release/release-version.txt)"

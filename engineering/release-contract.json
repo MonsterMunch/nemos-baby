@@ -1,56 +1,34 @@
 {
   "schema": 1,
-  "previous_release": "android-build-100",
+  "previous_release": "android-build-101",
   "issues": [
     {
-      "number": 140,
-      "summary": "Tutorial questions now carry explicit demo scope through original-source retrieval; the actual coffee supplier fixture must appear in the three-result production answer budget.",
+      "number": 148,
+      "summary": "Maintenance builds no longer automatically publish APKs. CI reconciles every open GitHub issue against the batch backlog, rejects release eligibility when implementation remains open, and seals quantitative traceability and publication status.",
       "checks": [
-        "TUT-009",
-        "RAG-004"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/LocalDocuments.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
-      ]
-    },
-    {
-      "number": 142,
-      "summary": "Selected source scope cannot be overridden by words in a question. Keyword, semantic, graph and gap persistence use the same explicit scope; vector candidates are rechecked against the actual source.",
-      "checks": [
-        "RAG-004",
-        "RAG-001",
-        "RAG-009"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/LocalDocuments.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
-      ]
-    },
-    {
-      "number": 133,
-      "summary": "Retry keeps the original document or web retrieval mode and visibly labels the source mode, instead of silently retrying with a different evidence path.",
-      "checks": [
+        "UI-010",
         "LLM-004",
         "RAG-004"
       ],
       "paths": [
-        "app/src/main/java/ie/dory/pocket/MainActivity.java"
+        "engineering/release-contract.json",
+        "scripts/engineering-release-gate.py",
+        "scripts/check-onboard-traceability.py",
+        ".github/workflows/release.yml"
       ]
     },
     {
-      "number": 148,
-      "summary": "CI seals fresh issue-linked release notes with the signed artifact evidence; the publisher independently rejects missing, stale or modified notes. Scope fault detection is now mandatory.",
+      "number": 136,
+      "summary": "Opening a chat schedules ordered encrypted selection persistence rather than writing on the UI thread. Switching from a clean, durably saved chat skips redundant encryption; failed dirty saves prevent unsafe navigation.",
       "checks": [
-        "RAG-004",
-        "UI-010"
+        "CHAT-009",
+        "CHAT-007",
+        "UI-011"
       ],
       "paths": [
-        "engineering/release-contract.json",
-        "scripts/engineering-release-gate.py",
-        ".github/workflows/release.yml"
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/ChatCheckpointWriter.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
       ]
     }
   ],
@@ -59,15 +37,15 @@
       "checks": [
         "UI-010"
       ],
-      "evidence": "Traceability gate checks exact bidirectional executable IDs, minimum three per requirement and baseline 42 requirements."
+      "evidence": "Preserve all original requirement IDs and seal exact requirement, check, profile and link counts in every engineering build receipt."
     },
     "defects": {
       "checks": [
-        "TUT-009",
+        "UI-010",
         "RAG-004",
         "LLM-004"
       ],
-      "evidence": "Explicit real or demo selection across all production retrieval stages and source-mode retry, with actual coffee supplier fixture."
+      "evidence": "Preflight enumerates all open GitHub issues and requires explicit disposition and evidence for each; no implementation-open backlog may publish."
     },
     "adversarial": {
       "checks": [
@@ -86,19 +64,19 @@
     },
     "resilience": {
       "checks": [
-        "LLM-004",
-        "RAG-004",
-        "RAG-009"
+        "CHAT-009",
+        "CHAT-007",
+        "CHAT-008"
       ],
-      "evidence": "Retry preserves the original source mode and source selection survives recreation via saved chat metadata."
+      "evidence": "Pending and failed writes cannot be credited as successful; ordered async selection preserves prior encrypted records and blocks switching after failed dirty save."
     },
     "performance": {
       "checks": [
-        "UI-003",
-        "UI-011",
-        "TUT-009"
+        "CHAT-009",
+        "CHAT-007",
+        "UI-011"
       ],
-      "evidence": "Test real production three-result cap rather than allowing fifteen matches; performance still requires actual phone latency evidence."
+      "evidence": "No redundant vault write for an unchanged positively acknowledged chat; selection commit queued off main. Dirty transitions retain durability barrier. Startup and full rendering latency still unresolved."
     },
     "privacy": {
       "checks": [
@@ -121,7 +99,7 @@
         "UPD-004",
         "DEV-001"
       ],
-      "evidence": "CI signs and binds exact artifacts and generated current-batch notes to the same contract and commit; publisher verifies both."
+      "evidence": "Compile and seal maintenance artifacts on main; separate publisher is gated by explicit eligibility and no unresolved implementation dispositions. Current batch withheld."
     },
     "device_acceptance": {
       "checks": [
@@ -131,5 +109,93 @@
       ],
       "evidence": "Require actual phone smoke and full regression plus source-specific native model answer; no developer-run app tests."
     }
-  }
+  },
+  "release_ready": false,
+  "backlog": [
+    {
+      "number": 133,
+      "state": "IMPLEMENTATION_OPEN",
+      "evidence": "Real native arithmetic timeout root cause remains unproven; loopback transport fault fixture shipped."
+    },
+    {
+      "number": 134,
+      "state": "DEVICE_PENDING",
+      "evidence": "Allowlisted diagnostic evidence and persistent reporting implemented; verify actual phone failure receipt."
+    },
+    {
+      "number": 135,
+      "state": "DEVICE_PENDING",
+      "evidence": "Explicit update refresh, signer checks and stale queued update handling implemented; signed real upgrade acceptance outstanding."
+    },
+    {
+      "number": 136,
+      "state": "IMPLEMENTATION_OPEN",
+      "evidence": "Main-thread chat restore, explicit save, render and navigation paths remain to eliminate or measure."
+    },
+    {
+      "number": 137,
+      "state": "IMPLEMENTATION_OPEN",
+      "evidence": "More real interaction and native inference acceptance depth needed beyond mapped test IDs."
+    },
+    {
+      "number": 138,
+      "state": "DEVICE_PENDING",
+      "evidence": "Exact legacy demo classification and targeted cleanup implemented; phone confirmation pending."
+    },
+    {
+      "number": 139,
+      "state": "DEVICE_PENDING",
+      "evidence": "Both swipe directions, confirmation and secure delete path implemented; actual touch and deletion evidence pending."
+    },
+    {
+      "number": 140,
+      "state": "DEVICE_PENDING",
+      "evidence": "Explicit tutorial scope and coffee supplier original source test now use production top-three retrieval."
+    },
+    {
+      "number": 141,
+      "state": "IMPLEMENTATION_OPEN",
+      "evidence": "All requirements mapped; unattended actual hardware acceptance and meaningful regression execution remain outstanding."
+    },
+    {
+      "number": 142,
+      "state": "DEVICE_PENDING",
+      "evidence": "Original-source ranking, explicit scope and adversarial competing AI record test implemented; real phone model answer pending."
+    },
+    {
+      "number": 143,
+      "state": "DEVICE_PENDING",
+      "evidence": "Signed APK reduced to 26 MB, stripped symbols separate; actual device native startup still required."
+    },
+    {
+      "number": 144,
+      "state": "DEVICE_PENDING",
+      "evidence": "Persistent fair dispatch, closed-issue reopening and ambiguous-response dedup implemented; device reporting receipt pending."
+    },
+    {
+      "number": 145,
+      "state": "DEVICE_PENDING",
+      "evidence": "Bounded interrupted profile recovery implemented; actual lifecycle receipt pending."
+    },
+    {
+      "number": 146,
+      "state": "IMPLEMENTATION_OPEN",
+      "evidence": "31 controlled scenario fixtures implemented; strengthen high-risk production-path detection and verify actual phone outcomes."
+    },
+    {
+      "number": 147,
+      "state": "DEVICE_PENDING",
+      "evidence": "Missing-key and unreadable ciphertext isolation and strict backup rejection implemented; actual device fixtures pending."
+    },
+    {
+      "number": 148,
+      "state": "DEVICE_PENDING",
+      "evidence": "Fresh contract, traceability, signed evidence and publication eligibility are enforced; verify staging workflow and runtime receipts."
+    },
+    {
+      "number": 149,
+      "state": "DEVICE_PENDING",
+      "evidence": "Abnormal and token-limited inference no longer treated as complete; actual stream and knowledge tests pending."
+    }
+  ]
 }

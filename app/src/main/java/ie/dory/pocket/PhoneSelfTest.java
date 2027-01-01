@@ -1070,17 +1070,24 @@ final class PhoneSelfTest {
             }finally{gate.countDown();writer.await();writer.close();cv.delete(id);}
         });
         check("CHAT-009","Ordered required request and completion commits",()->{
-            needs(reset,"fixture reset failed");String id=UUID.randomUUID().toString();ChatCheckpointWriter writer=new ChatCheckpointWriter();
+            needs(reset,"fixture reset failed");String id=UUID.randomUUID().toString(),secondId=UUID.randomUUID().toString();ChatCheckpointWriter writer=new ChatCheckpointWriter();
             java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),gate=new java.util.concurrent.CountDownLatch(1);java.util.concurrent.atomic.AtomicBoolean durable=new java.util.concurrent.atomic.AtomicBoolean();
             try{JSONObject request=chatFixture(id);String first=request.toString();
                 java.util.concurrent.Future<Exception> started=writer.submitRequired(cv,first,()->{entered.countDown();try{return gate.await(5,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();return false;}},e->{});
                 require(entered.await(5,java.util.concurrent.TimeUnit.SECONDS),"request commit not queued");
                 request.getJSONArray("messages").getJSONObject(3).put("complete",true).put("content","Synthetic completed reply");
                 java.util.concurrent.Future<Exception> completed=writer.submitRequired(cv,request.toString(),()->true,e->{try{durable.set(e==null&&cv.read(id).getJSONArray("messages").getJSONObject(3).optBoolean("complete"));}catch(Exception ignored){}});
-                require(!completed.isDone(),"completion overtook pending request");gate.countDown();
+                require(!completed.isDone()&&!writer.successful(),"completion overtook pending request or uncommitted state credited as durable");gate.countDown();
                 require(started.get(5,java.util.concurrent.TimeUnit.SECONDS)==null&&completed.get(5,java.util.concurrent.TimeUnit.SECONDS)==null&&durable.get(),"required commit ordering or post-save receipt failed");
                 require(ChatVault.isolatedAcceptance(context,false).read(id).getJSONArray("messages").getJSONObject(3).getString("content").equals("Synthetic completed reply"),"latest durable reply lost");
-            }finally{gate.countDown();writer.await();writer.close();cv.delete(id);}
+                require(writer.successful(),"successful encrypted commit not acknowledged");
+                java.util.concurrent.Future<Exception> selected=writer.submitRequired(cv,chatFixture(secondId).put("draft","Second selected chat").toString(),()->true,e->{});
+                require(selected.get(5,java.util.concurrent.TimeUnit.SECONDS)==null&&writer.successful(),"selection commit failed");
+                ChatVault reopened=ChatVault.isolatedAcceptance(context,false);
+                require(secondId.equals(reopened.active())&&reopened.read(id)!=null&&reopened.read(secondId).getString("draft").equals("Second selected chat"),"async selection lost prior chat or selected identity");
+                java.util.concurrent.Future<Exception> rejected=writer.submitRequired(cv,chatFixture(id).toString(),()->false,e->{});
+                require(rejected.get(5,java.util.concurrent.TimeUnit.SECONDS)!=null&&!writer.successful()&&secondId.equals(reopened.active()),"rejected commit incorrectly credited or replaced active chat");
+            }finally{gate.countDown();writer.await();writer.close();cv.delete(id);cv.delete(secondId);}
         });
         check("CHAT-008","Pending deletion suppresses delayed background chat checkpoint",()->{
             needs(reset,"fixture reset failed");String id=UUID.randomUUID().toString();ChatCheckpointWriter writer=new ChatCheckpointWriter();

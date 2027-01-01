@@ -12,6 +12,12 @@ final class ChatCheckpointWriter {
     private Future<?> pending;
     static boolean deletionPending(SharedPreferences prefs,String id){return prefs.contains("all")||prefs.contains(id);}
     synchronized boolean available(){return pending==null||pending.isDone();}
+    /** Nonblocking, positive acknowledgement of the latest queued save. */
+    synchronized boolean successful(){
+        if(pending==null)return true;
+        if(!pending.isDone())return false;
+        try{return pending.get()==null;}catch(Exception e){return false;}
+    }
     synchronized boolean submit(ChatVault vault,String snapshot,BooleanSupplier allowed,Consumer<Exception> done){
         if(!available())return false;
         submitRequired(vault,snapshot,allowed,done);return true;

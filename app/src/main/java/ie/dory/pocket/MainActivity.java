@@ -1004,7 +1004,7 @@ public final class MainActivity extends Activity {
     }
     private void askLocalKnowledge(String q,boolean demo){
         if(q.trim().isEmpty())return;lastLibraryQuery=q;demoLibraryScope=demo;
-        queueKnowledgeAction(()->{newChat();put(currentChat,"demoKnowledge",demo);saveRequiredChatAsync(null);docsNext=true;webNext=false;controls();startRequest(q,null);});
+        queueKnowledgeAction(()->{if(!newChat())return;put(currentChat,"demoKnowledge",demo);saveRequiredChatAsync(null);docsNext=true;webNext=false;controls();startRequest(q,null);});
     }
     private String libraryPrefill(){return !lastLibraryQuery.isEmpty()?lastLibraryQuery.replaceFirst("(?i)^demo\\s+",""):!suggestedKnowledgeTerm.isEmpty()?"What do I know about "+suggestedKnowledgeTerm+"?":"";}
     private AlertDialog navigationLoading(String title){return new AlertDialog.Builder(this).setTitle(title).setMessage("Loading locally…").setNegativeButton("Cancel",null).show();}
@@ -1275,7 +1275,7 @@ public final class MainActivity extends Activity {
     }
     private void openKnowledgeSource(String origin){
         if(origin.startsWith("chat:")&&(busy||libraryBusy)){Toast.makeText(this,"Finish current operation before switching chats",Toast.LENGTH_SHORT).show();return;}String id=origin.substring(origin.indexOf(':')+1);
-        if(origin.startsWith("chat:")){for(int j=0;j<chats.length();j++){JSONObject chat=chats.optJSONObject(j);if(chat!=null&&id.equals(chat.optString("id"))){saveChats();closeDrawer();openChat(chat);Toast.makeText(this,"Original chat opened · close knowledge dialog to view",Toast.LENGTH_SHORT).show();return;}}}else try{JSONObject meeting=new ChatVault(this,true).read(id);if(meeting!=null){showMeetingNote(meeting);return;}}catch(Exception ignored){}
+        if(origin.startsWith("chat:")){for(int j=0;j<chats.length();j++){JSONObject chat=chats.optJSONObject(j);if(chat!=null&&id.equals(chat.optString("id"))){if(!saveBeforeChatSwitch())return;closeDrawer();openChat(chat);Toast.makeText(this,"Original chat opened · close knowledge dialog to view",Toast.LENGTH_SHORT).show();return;}}}else try{JSONObject meeting=new ChatVault(this,true).read(id);if(meeting!=null){showMeetingNote(meeting);return;}}catch(Exception ignored){}
         Toast.makeText(this,"Original source no longer available",Toast.LENGTH_LONG).show();
     }
     private void showRelatedKnowledge(String id,JSONArray links){
@@ -1753,7 +1753,7 @@ public final class MainActivity extends Activity {
         catch(Exception e){chatDirty=true;warnChatSave(e);}
     }
     private void loadChats(){
-        vaultReady=false;unreadableChats=0;
+        currentChat=null;vaultReady=false;unreadableChats=0;
         try{if(vault==null)vault=new ChatVault(this);ChatVault.ReadableRecords restored=vault.loadReadable();chats=restored.records;unreadableChats=restored.unreadable;
             if(restored.unreadable>0){log("Unreadable encrypted chat records · "+restored.unreadable);Toast.makeText(this,restored.unreadable+" encrypted chat(s) unreadable. Existing files preserved; backup requires recovery.",Toast.LENGTH_LONG).show();if(chats.length()==0){newChat();return;}}
             vaultReady=true;String selected=vault.active();JSONObject latest=null;for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c==null||chatDeletePending(c.optString("id")))continue;if(c.optString("id").equals(selected)){openChat(c);return;}if(latest==null||c.optLong("updated")>latest.optLong("updated"))latest=c;}if(latest!=null){openChat(latest);return;}}
@@ -1821,8 +1821,14 @@ public final class MainActivity extends Activity {
             }else{nextChatDeletion=SystemClock.elapsedRealtime()+60000;Toast.makeText(this,"Deletion pending · storage cleanup will retry",Toast.LENGTH_LONG).show();}controls();
         });});
     }
-    private void newChat(){
-        if(currentChat!=null)saveChats();JSONObject c=new JSONObject();put(c,"id",UUID.randomUUID().toString());put(c,"title","New chat");put(c,"messages",new JSONArray());put(c,"updated",System.currentTimeMillis());chats.put(c);openChat(c);
+    private boolean saveBeforeChatSwitch(){
+        if(currentChat==null||!vaultReady||chatDeletePending(currentChat.optString("id")))return true;
+        // Do not rewrite an unchanged encrypted record merely to navigate.
+        if(!chatDirty&&!saveWarning&&chatCheckpoints.successful()&&currentChat.optString("draft","").equals(input.getText().toString()))return true;
+        saveChats();return !saveWarning;
+    }
+    private boolean newChat(){
+        if(!saveBeforeChatSwitch())return false;JSONObject c=new JSONObject();put(c,"id",UUID.randomUUID().toString());put(c,"title","New chat");put(c,"messages",new JSONArray());put(c,"updated",System.currentTimeMillis());chats.put(c);openChat(c);return true;
     }
     private void openChat(JSONObject c){
         if(listening)cancelDictation();webNext=false;docsNext=false;
@@ -1832,7 +1838,7 @@ public final class MainActivity extends Activity {
             Bubble b=renderBubble(user,content,r.optString("time",now()));b.record=r;if(user)showBubbleScreenshot(b,r.optString("screenshot",""));else displaySavedSources(b);b.meta.setText(r.optString("meta",b.meta.getText().toString()));String reasoning=r.optString("reasoning","");if(!reasoning.isEmpty()){b.thought.setVisibility(View.VISIBLE);renderMarkdown(b.thought,"**Model reasoning**\n\n"+reasoning);}
             if(user){previous=content;lastAssistant=null;}else{lastAssistant=b;if(previous!=null&&r.optBoolean("complete"))try{history.add(message("user",previous));history.add(message("assistant",content));}catch(JSONException ignored){}previous=null;}
         }if(previous!=null){lastAssistant=bubble(false,"[Interrupted before response started]");put(lastAssistant.record,"pending",false);put(lastAssistant.record,"complete",false);log("Recovered saved question without response");}
-        offerRetry(lastAssistant);saveChats();controls();
+        offerRetry(lastAssistant);saveRequiredChatAsync(null);controls();
     }
     private void closeDrawer(){if(drawer!=null){shell.removeView(drawer);drawer=null;}}
     private void showDrawer(){
@@ -1846,7 +1852,7 @@ public final class MainActivity extends Activity {
         LinearLayout libraryShortcuts=new LinearLayout(this);left.addView(libraryShortcuts,new LinearLayout.LayoutParams(-1,dp(44)));Button encyclopedia=button("Encyclopaedia",EDGE,ACCENT);libraryShortcuts.addView(encyclopedia,new LinearLayout.LayoutParams(0,-1,1));encyclopedia.setOnClickListener(v->{closeDrawer();showDocumentLibrary();});Button meetings=button("Meetings",EDGE,ACCENT);LinearLayout.LayoutParams meetingParams=new LinearLayout.LayoutParams(0,-1,1);meetingParams.leftMargin=dp(6);libraryShortcuts.addView(meetings,meetingParams);meetings.setOnClickListener(v->{closeDrawer();showSavedMeetings();});
         if(unreadableChats>0)left.addView(text(unreadableChats+" encrypted chat(s) unreadable · files preserved",13,MEETING_DEFERRED));
         ScrollView list=new ScrollView(this);list.setFillViewport(true);list.setVerticalScrollBarEnabled(true);left.addView(list,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=new LinearLayout(this);items.setOrientation(1);list.addView(items);ArrayList<JSONObject> ordered=new ArrayList<>();for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c!=null&&!chatDeletePending(c.optString("id"))&&(c==currentChat||c.optBoolean("titleEdited")||c.optJSONArray("messages")!=null&&c.optJSONArray("messages").length()>0||!c.optString("draft","").isEmpty()||!c.optString("draftScreenshot","").isEmpty()))ordered.add(c);}ordered.sort((a,b)->Long.compare(b.optLong("updated"),a.optLong("updated")));
-        for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);LinearLayout entry=new LinearLayout(this);entry.setGravity(Gravity.CENTER_VERTICAL);entry.addView(row,new LinearLayout.LayoutParams(0,dp(66),1));Button options=button("⋮",PANEL,TEXT);options.setTextSize(24);options.setContentDescription("Chat options");entry.addView(options,new LinearLayout.LayoutParams(dp(44),dp(48)));options.setOnClickListener(v->{PopupMenu menu=new PopupMenu(this,options);menu.getMenu().add("Rename");menu.getMenu().add("Delete");menu.setOnMenuItemClickListener(item->{if("Rename".contentEquals(item.getTitle()))renameChat(c,row,date);else deleteChat(c);return true;});menu.show();});row.setOnLongClickListener(v->{renameChat(c,row,date);return true;});items.addView(entry,p);row.setOnClickListener(v->{if(!busy&&!libraryBusy){saveChats();closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
+        for(JSONObject c:ordered){String date=new SimpleDateFormat("dd MMM · HH:mm",Locale.getDefault()).format(new Date(c.optLong("updated")));Button row=button(c.optString("title")+"\n"+date,c==currentChat?EDGE:PANEL,TEXT);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(3);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(66));p.topMargin=dp(4);LinearLayout entry=new LinearLayout(this);entry.setGravity(Gravity.CENTER_VERTICAL);entry.addView(row,new LinearLayout.LayoutParams(0,dp(66),1));Button options=button("⋮",PANEL,TEXT);options.setTextSize(24);options.setContentDescription("Chat options");entry.addView(options,new LinearLayout.LayoutParams(dp(44),dp(48)));options.setOnClickListener(v->{PopupMenu menu=new PopupMenu(this,options);menu.getMenu().add("Rename");menu.getMenu().add("Delete");menu.setOnMenuItemClickListener(item->{if("Rename".contentEquals(item.getTitle()))renameChat(c,row,date);else deleteChat(c);return true;});menu.show();});row.setOnLongClickListener(v->{renameChat(c,row,date);return true;});items.addView(entry,p);row.setOnClickListener(v->{if(!busy&&!libraryBusy){if(!saveBeforeChatSwitch())return;closeDrawer();openChat(c);}else Toast.makeText(this,"Stop or wait for Dory first",Toast.LENGTH_SHORT).show();});}
     }
     private ActivityManager.MemoryInfo phoneMemory(){
         ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(m);return m;
@@ -2648,7 +2654,7 @@ public final class MainActivity extends Activity {
             String prompt=DEMO_PROMPTS[which];boolean followup=which==3||which==7;
             AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(DEMO_NAMES[which]).setMessage(prompt);
             dialog.setNegativeButton("Cancel",null).setPositiveButton(followup?"Run in this chat":"Run in new chat",(a,b)->{
-                if(busy)return;if(!followup)newChat();input.setText(prompt);if(ready)ask();else{Toast.makeText(this,"Demo ready. Start the selected model, then press Send.",Toast.LENGTH_LONG).show();if(!busy)boot();}
+                if(busy)return;if(!followup&&!newChat())return;input.setText(prompt);if(ready)ask();else{Toast.makeText(this,"Demo ready. Start the selected model, then press Send.",Toast.LENGTH_LONG).show();if(!busy)boot();}
             });
             if(!followup&&!STYLE_BENCHMARK.equals(prompt))dialog.setNeutralButton("Use this chat",(a,b)->{if(busy)return;input.setText(prompt);if(ready)ask();else boot();});dialog.show();
         }).setNegativeButton("Close",null).show();

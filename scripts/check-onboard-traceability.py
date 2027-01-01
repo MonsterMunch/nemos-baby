@@ -2,6 +2,8 @@
 """Release metadata gate, not a substitute for running Android checks on the phone."""
 from pathlib import Path
 import re
+import json
+import sys
 from collections import Counter
 
 root = Path(__file__).resolve().parents[1]
@@ -24,11 +26,13 @@ for label,pairs in [('executable checks',checks),('dashboard catalogue',catalog)
     dup=[i for i,n in Counter(i for i,_ in pairs).items() if n!=1]
     if dup: errors.append(f'{label}: duplicate IDs {dup}')
 if dict(checks)!=dict(catalog): errors.append('Dashboard catalogue and executable IDs/names differ')
-if len(req_doc)<42 or req_doc!=req_code: errors.append('Requirement matrix and on-device mapping differ or baseline requirements missing')
+if not {f"REQ-{i:03}" for i in range(1,43)}<=set(req_doc) or req_doc!=req_code: errors.append('Requirement matrix and on-device mapping differ or baseline requirements missing')
 if full_doc!=full_code: errors.append('Full-only profiles differ')
 if set(reverse)!=set(dict(checks)): errors.append('Reverse catalogue and executable IDs differ')
 for i, linked in reverse.items():
     if linked != {r for r, ids in req_doc.items() if i in ids}: errors.append(f'{i}: forward and reverse mappings disagree')
 if set().union(*req_doc.values()) != set(dict(checks)): errors.append('Unmapped or non-executable check')
 if errors: raise SystemExit('\n'.join(errors))
-print(f'Traceability consistent: {len(req_doc)} requirements, {len(checks)} checks, {len(full_code)} full-only, {sum(map(len,req_doc.values()))} links. Device execution NOT verified.')
+if '--json' in sys.argv:
+    print(json.dumps({'requirements':len(req_doc),'checks':len(checks),'full_only':len(full_code),'smoke_eligible':len(checks)-len(full_code),'links':sum(map(len,req_doc.values())),'minimum_checks_per_requirement':min(map(len,req_doc.values()))},sort_keys=True))
+else: print(f'Traceability consistent: {len(req_doc)} requirements, {len(checks)} checks, {len(full_code)} full-only, {sum(map(len,req_doc.values()))} links. Device execution NOT verified.')

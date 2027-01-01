@@ -38,6 +38,19 @@ def catalogue():
 def contract(check_git=True, check_issues=False):
     data=json.loads(CONTRACT.read_text());ids,counts=catalogue()
     must(data.get('schema')==1,'unknown contract schema')
+    must(type(data.get('release_ready')) is bool,'explicit publication decision required')
+    backlog=data.get('backlog',[])
+    backlog_ids=[row.get('number') for row in backlog]
+    must(backlog and all(type(n)==int and n>0 for n in backlog_ids) and len(backlog_ids)==len(set(backlog_ids)),'invalid backlog inventory')
+    for row in backlog:
+        must(row.get('state') in ('IMPLEMENTATION_OPEN','DEVICE_PENDING') and isinstance(row.get('evidence'),str) and len(row['evidence'].strip())>=30,'missing backlog disposition evidence')
+    if data['release_ready']:
+        must(all(row['state']=='DEVICE_PENDING' for row in backlog),'implementation backlog remains; publication forbidden')
+    if check_issues:
+        repo=os.environ['GITHUB_REPOSITORY']
+        pages=json.loads(subprocess.check_output(['gh','api','--paginate','--slurp',f'repos/{repo}/issues?state=open&per_page=100'],text=True))
+        actual={row['number'] for page in pages for row in page if 'pull_request' not in row}
+        must(set(backlog_ids)==actual,'backlog inventory out of date: reconcile all open GitHub issues before building')
     must(set(data.get('review',{}))==REVIEW,'engineering review dimensions missing')
     for key,row in data['review'].items():
         must(isinstance(row.get('evidence'),str) and len(row['evidence'].strip())>=25 and row.get('checks') and set(row['checks'])<=ids,'invalid review evidence: '+key)
@@ -65,19 +78,23 @@ def contract(check_git=True, check_issues=False):
         must(paths<=set(changed),'issue claims unchanged paths: '+', '.join(sorted(paths-set(changed))))
     return data,counts,changed
 
+def traceability():
+    return json.loads(subprocess.check_output(['python3',str(ROOT/'scripts/check-onboard-traceability.py'),'--json'],text=True))
+
 def release_notes(data,commit,run):
     lines=[f'# ORAK version {run}', '', f'Main commit: `{commit}`', '', '## Changes in this release', '']
     lines += [f"- #{item['number']}: {item['summary']}" for item in data['issues']]
-    lines += ['', '## Verification', '', 'Signed release artifacts and engineering CI checks verified. Physical-device smoke and full regression remain pending; issues are not closed by publication alone.', '', 'Engineering evidence: attached JSON binds the signed APKs and these release notes to their main commit.', '']
+    lines += ['', '## Publication decision', '', ('Eligible for publication; physical device acceptance pending.' if data['release_ready'] else 'Maintenance build only. Publication withheld while implementation issues remain.'), '', '## Verification', '', 'Signed release artifacts and engineering CI checks verified. Physical-device smoke and full regression remain pending; issues are not closed by publication alone.', '', 'Engineering evidence: attached JSON binds the signed APKs and these release notes to their main commit.', '']
     return '\n'.join(lines)
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('mode',choices=['preflight','seal','verify']);parser.add_argument('--directory',default='.');parser.add_argument('--commit',default=os.getenv('GITHUB_SHA'));parser.add_argument('--run',default=os.getenv('GITHUB_RUN_NUMBER'));args=parser.parse_args()
     directory=Path(args.directory);evidence=directory/'engineering-evidence.json'
     if args.mode=='verify':
-        must(evidence.is_file(),'missing engineering evidence');record=json.loads(evidence.read_text());data,counts,_=contract(False)
+        must(evidence.is_file(),'missing engineering evidence');record=json.loads(evidence.read_text());data,counts,_=contract(False,check_issues=True)
         must(record.get('schema')==1 and record.get('commit')==args.commit and str(record.get('run'))==str(args.run),'evidence not bound to this build')
         must(record.get('contract_sha256')==digest(CONTRACT) and record.get('fault_counts')==counts and record.get('device_verification')=='PENDING_PHYSICAL_DEVICE','evidence contract or device status mismatch')
+        must(record.get('release_ready')==data['release_ready'] and record.get('backlog')==data['backlog'] and record.get('traceability')==traceability(),'publication decision, backlog or traceability mismatch')
         must(record.get('issues')==[i['number'] for i in data['issues']] and record.get('review_dimensions')==sorted(REVIEW),'evidence issue/review mismatch')
         notes=directory/'release-notes.md';must(notes.is_file() and notes.read_text()==release_notes(data,args.commit,args.run) and record.get('release_notes_sha256')==digest(notes),'release notes are stale or changed')
         must(record.get('ci_status')=='PASSED' and set(record.get('apks',{}))==set(APK_NAMES),'required CI/APK evidence missing')
@@ -94,7 +111,7 @@ def main():
         path=directory/name;must(path.is_file() and 0<path.stat().st_size<=MAX_BYTES,'APK missing or oversize: '+name)
         apks[name]={'bytes':path.stat().st_size,'sha256':digest(path)}
     notes=directory/'release-notes.md';notes.write_text(release_notes(data,args.commit,args.run))
-    record={'release_notes_sha256':digest(notes),'schema':1,'commit':args.commit,'run':int(args.run),'previous_release':data['previous_release'],'contract_sha256':digest(CONTRACT),'issues':[i['number'] for i in data['issues']],'review_dimensions':sorted(REVIEW),'changed_files':changed,'fault_counts':counts,'ci_status':'PASSED','device_verification':'PENDING_PHYSICAL_DEVICE','apks':apks}
+    record={'release_ready':data['release_ready'],'backlog':data['backlog'],'traceability':traceability(),'release_notes_sha256':digest(notes),'schema':1,'commit':args.commit,'run':int(args.run),'previous_release':data['previous_release'],'contract_sha256':digest(CONTRACT),'issues':[i['number'] for i in data['issues']],'review_dimensions':sorted(REVIEW),'changed_files':changed,'fault_counts':counts,'ci_status':'PASSED','device_verification':'PENDING_PHYSICAL_DEVICE','apks':apks}
     evidence.write_text(json.dumps(record,indent=2,sort_keys=True)+'\n');print('Sealed engineering evidence: '+str(evidence))
 
 if __name__=='__main__':main()
