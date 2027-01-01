@@ -144,8 +144,122 @@ final class PhoneSelfTest {
         check("DEV-001","Android native engine payload",()->{File lib=new File(context.getApplicationInfo().nativeLibraryDir,"libdory.so");require(lib.isFile()&&lib.length()>0,"native inference payload missing");});
         check("DEV-002","TinyASR native library loading",()->require(TinyAsr.available(),"native speech library unavailable"));
     }
+    private JSONObject chatFixture(String id)throws Exception{
+        return new JSONObject().put("id",id).put("title","QA curriculum").put("messages",new JSONArray()
+            .put(new JSONObject().put("role","user").put("content","Quillstone orchard supplies synthetic apples."))
+            .put(new JSONObject().put("role","assistant").put("content","Fixture answer.").put("complete",true))
+            .put(new JSONObject().put("role","user").put("content","Second synthetic turn."))
+            .put(new JSONObject().put("role","assistant").put("content","Pending answer.").put("complete",false)));
+    }
+    private void chatCurationFixture(ChatVault cv,LocalDocuments vault,int scenario)throws Exception{
+        String id=UUID.randomUUID().toString(),origin="chat:"+id;Object lock=new Object();
+        SharedPreferences cursor=context.getSharedPreferences("orak-qa-chat-curation",Context.MODE_PRIVATE);
+        require(cursor.edit().clear().commit(),"chat checkpoint reset failed");
+        try{
+            JSONObject chat=chatFixture(id);cv.save(chat,false);int prior=vault.count();
+            if(scenario==0){
+                require(ChatCuration.process(cv.read(id),vault,cursor,lock,()->true,source->{
+                    require(source.contains("User statement/question (unverified): Quillstone orchard")&&source.contains("AI response (unverified): Fixture answer."),"chat provenance lost");
+                    return "Synthetic note about Quillstone orchard.";
+                }),"completed turn did not finish");
+                require(cursor.getInt(id,0)==2&&vault.count()==prior+2,"completed turn not checkpointed");
+                JSONArray hits=vault.search("Quillstone orchard",10);sourceHits(vault,hits);
+                require(vault.hasKnowledgeEntry(origin,"turn 1")&&vault.hasKnowledgeEntry(origin,"AI notes 1")&&!vault.hasKnowledgeEntry(origin,"turn 3"),"pending answer indexed or completed evidence missing");
+            }else if(scenario==1){
+                try{ChatCuration.process(cv.read(id),vault,cursor,lock,()->true,source->{throw new IOException("fixture model interrupted");});throw new Assertion("interruption did not propagate");}
+                catch(IOException expected){require(cursor.getInt(id,0)==0&&vault.count()==prior+1,"interrupted turn advanced cursor or lost raw source");}
+                LocalDocuments reopened=LocalDocuments.isolatedAcceptance(context);
+                require(ChatCuration.process(ChatVault.isolatedAcceptance(context,false).read(id),reopened,cursor,lock,()->true,source->"Recovered synthetic notes."),"retry failed");
+                require(cursor.getInt(id,0)==2&&reopened.count()==prior+2,"retry duplicated or lost evidence");
+                require(ChatCuration.process(cv.read(id),reopened,cursor,lock,()->true,source->{throw new Assertion("completed turn reran");}),"already completed turn not idle");
+            }else{
+                chat.getJSONArray("messages").getJSONObject(3).put("complete",true);
+                cv.save(chat,false);
+                require(!ChatCuration.process(cv.read(id),vault,cursor,lock,()->true,source->"First notes."),"second complete turn lost");
+                require(ChatCuration.process(cv.read(id),vault,cursor,lock,()->true,source->"Second notes."),"second complete turn not finished");
+                require(cursor.getInt(id,0)==4&&vault.count()==prior+4,"incremental turn counts wrong");
+                JSONObject demo=chatFixture(UUID.randomUUID().toString()).put("demoKnowledge",true);
+                require(ChatCuration.process(demo,vault,cursor,lock,()->true,source->{throw new Assertion("demo entered personal curation");})&&vault.count()==prior+4,"demo changed personal vault");
+            }
+        }finally{vault.deleteOrigin(origin);cv.delete(id);cursor.edit().clear().commit();}
+    }
+    private void meetingCheckpointFixture(ChatVault mv,int scenario)throws Exception{
+        String id=UUID.randomUUID().toString(),source="The team agreed that Maeve will send the budget by Friday. Omar will review the budget.";
+        JSONObject note=meeting(id,"Meeting",source).put("curated",false);
+        try{
+            mv.save(note,false);
+            if(scenario==0){
+                String result=MainActivity.saveMeetingSection(mv,note,source,0,source.length(),2800,"Fallback title",true,"Title: Budget review\nSynthetic summary.");
+                JSONObject saved=ChatVault.isolatedAcceptance(context,true).read(id);
+                require(result.equals("Budget review")&&saved.optBoolean("titleGenerated")&&saved.optString("title").equals(result),"generated title not saved");
+                require(saved.optInt("summaryOffset")==source.length()&&saved.optString("summary").contains("Synthetic summary.")&&!saved.optBoolean("curated"),"section receipt or completion state invalid");
+                JSONObject span=saved.getJSONArray("summaryEvidence").getJSONObject(0);
+                require(span.getInt("start")==0&&span.getInt("end")==source.length(),"checkpoint provenance missing");
+            }else if(scenario==1){
+                try{MainActivity.saveMeetingSection(mv,note,source,1,source.length(),2800,"Fallback title",false,"Invalid overlapping checkpoint.");throw new Assertion("invalid checkpoint accepted");}catch(IOException expected){}
+                JSONObject saved=mv.read(id);
+                require(saved.optInt("summaryOffset",0)==0&&saved.optString("summary").isEmpty(),"invalid checkpoint persisted");
+                try{MainActivity.saveMeetingSection(mv,saved,source,0,source.length(),2800,"Fallback title",false," ");throw new Assertion("empty AI notes accepted");}catch(IOException expected){}
+                require(mv.read(id).optString("summary").isEmpty(),"empty notes persisted");
+            }else{
+                int split=source.indexOf("Omar");
+                note.put("title","Manually named").put("titleEdited",true);
+                MainActivity.saveMeetingSection(mv,note,source,0,split,2800,"Manually named",false,"First synthetic notes.");
+                JSONObject reopened=ChatVault.isolatedAcceptance(context,true).read(id);
+                MainActivity.saveMeetingSection(mv,reopened,source,split,source.length(),2800,"Manually named",false,"Second synthetic notes.");
+                JSONObject saved=mv.read(id);JSONArray evidence=saved.getJSONArray("summaryEvidence");
+                require(saved.optString("title").equals("Manually named")&&saved.optBoolean("titleEdited"),"manual title overwritten");
+                require(saved.optInt("summarySections")==2&&saved.optInt("summaryOffset")==source.length()&&evidence.length()==2&&evidence.getJSONObject(1).getInt("start")==split,"checkpoint did not resume");
+                JSONArray tasks=saved.getJSONArray("tasks");require(tasks.length()==2,"source action candidates missing");
+                for(int i=0;i<tasks.length();i++){JSONObject task=tasks.getJSONObject(i);require(source.substring(task.getInt("spanStart"),task.getInt("spanEnd")).equals(task.getString("quote")),"action evidence not verbatim");}
+            }
+        }finally{mv.delete(id);}
+    }
+    private void exportChecks(){
+        check("EXP-001","Pending meeting exports only original transcript",()->{
+            JSONObject note=new JSONObject().put("transcript","Synthetic transcript café").put("summary","Partial private note").put("curated",false);
+            String content=MeetingExport.content(note,"QA meeting","Fixture date",false);
+            require(content.contains("Raw transcript (AI notes not complete)")&&content.contains("Synthetic transcript café")&&!content.contains("Partial private note"),"pending notes presented as complete");
+        });
+        check("EXP-002","Completed notes, action evidence and UTF-8 export",()->{
+            JSONObject note=new JSONObject().put("transcript","Review the café budget.").put("summary","Budget review.").put("curated",true).put("tasks",new JSONArray().put(new JSONObject().put("text","Review budget").put("quote","Review the café budget.").put("done",true)));
+            String detail=MeetingExport.content(note,"QA meeting","Fixture date",false);
+            require(detail.contains("AI-generated notes (not verbatim)")&&detail.contains("Budget review.")&&detail.contains("- [x] Review budget")&&detail.contains("Evidence: Review the café budget."),"completed export omitted notes or actions");
+            for(String type:new String[]{"text/plain","text/markdown"}){ByteArrayOutputStream output=new ByteArrayOutputStream();MeetingExport.write(output,type,detail);require(detail.equals(output.toString("UTF-8")),"UTF-8 export changed source");}
+        });
+        check("EXP-003","Real Android multipage PDF export",()->{
+            File f=File.createTempFile("orak-qa-export-",".pdf",context.getCacheDir());
+            try{
+                StringBuilder content=new StringBuilder();
+                for(int i=0;i<200;i++)content.append("Synthetic meeting evidence, line ").append(i).append(" · café.\n");
+                try(FileOutputStream out=new FileOutputStream(f)){MeetingExport.write(out,"application/pdf",content.toString());}
+                require(f.length()>0,"empty PDF");
+                try(android.graphics.pdf.PdfRenderer pdf=new android.graphics.pdf.PdfRenderer(android.os.ParcelFileDescriptor.open(f,android.os.ParcelFileDescriptor.MODE_READ_ONLY))){
+                    require(pdf.getPageCount()>1,"long export truncated to one page");
+                    try(android.graphics.pdf.PdfRenderer.Page page=pdf.openPage(pdf.getPageCount()-1)){require(page.getWidth()>0&&page.getHeight()>0,"last page unreadable");}
+                }
+            }finally{f.delete();}
+        });
+    }
+    private void legacyCleanupFixture(ChatVault mv,LocalDocuments vault,SharedPreferences queue,int scenario)throws Exception{
+        String legacy=UUID.randomUUID().toString(),personal=UUID.randomUUID().toString(),current=UUID.randomUUID().toString();
+        try{
+            JSONObject old=meeting(legacy,"Old fixture",DemoMeeting.TRANSCRIPT);
+            JSONObject real=meeting(personal,"Personal synthetic fixture",DemoMeeting.TRANSCRIPT).put("demo",false);
+            JSONObject recent=meeting(current,"Current fictional fixture",GuidedDemo.MEETINGS[0]);
+            for(JSONObject row:new JSONObject[]{old,real,recent}){mv.save(row,false);MeetingSourceIndex.enqueue(queue,row.getString("id"));MeetingSourceIndex.index(vault,row);}
+            int expected=0;JSONArray before=mv.load();for(int i=0;i<before.length();i++)if(MainActivity.isKnownDemo(before.getJSONObject(i)))expected++;
+            int removed=MainActivity.removeLegacyDemoMeetings(mv,vault,queue);
+            require(removed==expected&&expected>=1&&mv.read(legacy)==null&&!queue.contains(legacy)&&vault.meetingSourceStatus(legacy,DemoMeeting.TRANSCRIPT)==0,"legacy cleanup incomplete");
+            require(mv.read(personal)!=null&&mv.read(current)!=null&&queue.contains(personal)&&queue.contains(current),"cleanup removed unrelated meeting");
+            if(scenario==1){ChatVault reopened=ChatVault.isolatedAcceptance(context,true);LocalDocuments index=LocalDocuments.isolatedAcceptance(context);
+                require(MainActivity.removeLegacyDemoMeetings(reopened,index,queue)==0&&reopened.read(legacy)==null,"cleanup resurrected legacy record or was not idempotent");
+                require(index.meetingSourceStatus(personal,DemoMeeting.TRANSCRIPT)>0&&index.meetingSourceStatus(current,GuidedDemo.MEETINGS[0])>0,"unrelated evidence lost after reopen");
+            }
+        }finally{for(String id:new String[]{legacy,personal,current})MainActivity.deleteMeetingEvidence(mv,vault,id,queue);}
+    }
     private void exercise(Context context,Inference inference){
-        policies(context);extraPolicies();
+        policies(context);extraPolicies();exportChecks();
         if(full){backup();vectorCrypto(context);}
         else blocked("BAK-001","Encrypted backup and adverse cases","full regression only");
         LocalDocuments lib=null;ChatVault chat=null,meetings=null;SharedPreferences queue=context.getSharedPreferences("orak-qa-meeting-source",Context.MODE_PRIVATE);
@@ -157,6 +271,20 @@ final class PhoneSelfTest {
             final JSONObject launchNote=meeting(launch,"DEMO Project Lantern launch",DemoMeeting.TRANSCRIPT);
             boolean chatSaved=check("CHAT-001","Encrypted conversation save and reopen",()->{needs(reset,"fixture reset failed");JSONObject original=new JSONObject().put("id",c).put("title","QA conversation").put("messages",new JSONArray().put(new JSONObject().put("role","user").put("content","Fixture private marker").put("complete",true)));cv.save(original,true);ChatVault reopen=ChatVault.isolatedAcceptance(context,false);require(reopen.read(c).toString().equals(original.toString())&&reopen.active().equals(c),"conversation did not reopen exactly");});
             check("CHAT-002","Delete conversation and prevent resurrection",()->{needs(chatSaved,"conversation save failed");require(cv.delete(c)&&cv.read(c)==null&&cv.active().isEmpty(),"conversation deletion did not clear state");require(ChatVault.isolatedAcceptance(context,false).load().length()==0,"deleted conversation reopened");});
+            check("CHAT-003","Independent chat identity and active selection survive reopen",()->{
+                needs(reset,"fixture reset failed");String a=UUID.randomUUID().toString(),b=UUID.randomUUID().toString();
+                try{JSONObject first=chatFixture(a).put("draft","First draft"),second=chatFixture(b).put("draft","Second draft");cv.save(first,true);cv.save(second,true);
+                    ChatVault reopened=ChatVault.isolatedAcceptance(context,false);require(reopened.active().equals(b)&&reopened.read(a).getString("draft").equals("First draft")&&reopened.read(b).getString("draft").equals("Second draft"),"chat identity or active selection lost");
+                    first.put("title","Renamed fixture").put("titleEdited",true);reopened.save(first,false);require(reopened.active().equals(b)&&reopened.read(a).getString("title").equals("Renamed fixture"),"rename changed active selection or failed to persist");
+                }finally{cv.delete(a);cv.delete(b);}
+            });
+            check("CHAT-004","Bulk encrypted chat deletion preserves saved meetings",()->{
+                needs(reset,"fixture reset failed");String a=UUID.randomUUID().toString(),b=UUID.randomUUID().toString(),m=UUID.randomUUID().toString();
+                try{cv.save(chatFixture(a),true);cv.save(chatFixture(b),true);mv.save(meeting(m,"QA meeting","Synthetic transcript"),false);
+                    require(cv.deleteAll()&&ChatVault.isolatedAcceptance(context,false).load().length()==0&&cv.active().isEmpty(),"bulk deletion did not clear chats");
+                    require(mv.read(m)!=null,"chat deletion removed meeting");
+                }finally{cv.deleteAll();mv.delete(m);}
+            });
             boolean sources=check("MTG-001","Saved meeting to production source queue",()->{needs(reset,"fixture reset failed");mv.save(launchNote,false);MeetingSourceIndex.enqueue(queue,launch);require(MeetingSourceIndex.pending(queue),"queue missing saved meeting");require(MeetingSourceIndex.reconcile(queue,mv,vault,false)==1,"wrong first import count");require(vault.meetingSourceStatus(launch,DemoMeeting.TRANSCRIPT)==1,"raw transcript not searchable");require(!MeetingSourceIndex.pending(queue),"source receipt not committed");});
             check("MTG-002","Restart with no new meeting work",()->{needs(sources,"source import failed");LocalDocuments reopened=LocalDocuments.isolatedAcceptance(context);ChatVault reopenedMeetings=ChatVault.isolatedAcceptance(context,true);require(!MeetingSourceIndex.pending(queue)&&MeetingSourceIndex.reconcile(queue,reopenedMeetings,reopened,false)==0&&reopened.count()==1,"restart regenerated completed work");});
             boolean allSources=check("MTG-003","New meetings and duplicate reconciliation",()->{needs(sources,"first source import failed");mv.save(meeting(supplier,"DEMO Project Lantern supplier review",DemoMeeting.SUPPLIER_REVIEW),false);mv.save(meeting(pilot,"DEMO Project Lantern pilot review",DemoMeeting.PILOT_REVIEW),false);MeetingSourceIndex.enqueue(queue,supplier);MeetingSourceIndex.enqueue(queue,pilot);require(MeetingSourceIndex.reconcile(queue,mv,vault,false)==2&&vault.count()==3,"new meeting sources missing");require(MeetingSourceIndex.reconcile(queue,mv,vault,true)==0&&vault.count()==3,"duplicate sources created");});
@@ -199,6 +327,14 @@ final class PhoneSelfTest {
                     measured("scoped query "+(SystemClock.uptimeMillis()-started)+"ms");
                 }finally{vault.deleteOrigin(origin);}require(vault.count()==previous,"workload cleanup incomplete");
             });else blocked("RAG-009","Cross-scope retrieval under competing fixture load","full regression only");
+            check("NOTE-001","Meeting notes checkpoint and generated title persist",()->{needs(reset,"fixture reset failed");meetingCheckpointFixture(mv,0);});
+            check("NOTE-002","Invalid or empty meeting notes cannot advance receipt",()->{needs(reset,"fixture reset failed");meetingCheckpointFixture(mv,1);});
+            check("NOTE-003","Meeting notes resume from stored offset, preserve manual title",()->{needs(reset,"fixture reset failed");meetingCheckpointFixture(mv,2);});
+            check("CUR-001","Completed encrypted chat to searchable source and notes",()->{needs(reset,"fixture reset failed");chatCurationFixture(cv,vault,0);});
+            check("CUR-002","Chat curation interruption and idempotent reopen",()->{needs(reset,"fixture reset failed");chatCurationFixture(cv,vault,1);});
+            check("CUR-003","Incremental completed turns and demo exclusion",()->{needs(reset,"fixture reset failed");chatCurationFixture(cv,vault,2);});
+            check("MTG-008","Targeted legacy demo cleanup preserves unrelated meetings",()->{needs(reset,"fixture reset failed");legacyCleanupFixture(mv,vault,queue,0);});
+            check("MTG-009","Legacy cleanup remains effective after reopening",()->{needs(reset,"fixture reset failed");legacyCleanupFixture(mv,vault,queue,1);});
             check("DEF-004","Automatic report creation and receipt deduplication",()->reporterFixture(0));
             check("DEF-005","Automatic report retries ambiguous submission",()->reporterFixture(1));
             check("DEF-006","Automatic recurrence and recovery submission",()->reporterFixture(2));
