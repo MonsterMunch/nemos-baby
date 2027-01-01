@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "previous_release": "android-build-98",
+  "issues": [
+    {"number": 147, "checks": ["CHAT-010", "CHAT-002", "CHAT-004"], "paths": ["app/src/main/java/ie/dory/pocket/ChatVault.java", "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java", "app/src/main/java/ie/dory/pocket/MainActivity.java"]},
+    {"number": 146, "checks": ["CHAT-010", "BAK-003", "RAG-001", "UPD-004", "DEF-010", "DEF-005", "DEF-006", "ISO-004", "UI-010"], "paths": ["app/src/main/java/ie/dory/pocket/PhoneSelfTest.java", "app/src/main/java/ie/dory/pocket/MainActivity.java"]},
+    {"number": 148, "checks": ["UI-010"], "paths": ["scripts/engineering-release-gate.py", ".github/workflows/android.yml", ".github/workflows/release.yml", "engineering/release-contract.json"]}
+  ],
+  "review": {
+    "requirements": {"checks": ["UI-010"], "evidence": "Traceability gate checks exact bidirectional executable IDs, minimum three per requirement and baseline 42 requirements."},
+    "defects": {"checks": ["CHAT-010", "DEF-006"], "evidence": "Actual issue links, changed-file coverage and root-cause acceptance criteria checked before packaging."},
+    "adversarial": {"checks": ["CHAT-010", "BAK-003", "DEF-005", "DEF-006"], "evidence": "Structured fault counts for corruption, missing key, archive mutations and ambiguous network outcomes; fail on missing count."},
+    "ai_quality": {"checks": ["RAG-001", "LLM-003"], "evidence": "Original-source and actual price decision fixtures; actual phone result pending."},
+    "resilience": {"checks": ["CHAT-010", "ISO-004", "ISO-005"], "evidence": "Strict read rejects missing key, healthy records remain available; bounded process recovery."},
+    "performance": {"checks": ["UI-003", "UI-011"], "evidence": "Existing real main-looper and contention budgets; latest phone latency not measured by CI."},
+    "privacy": {"checks": ["DEF-010", "DEF-011", "CHAT-010"], "evidence": "Synthetic fixtures only; no private content in release evidence; ciphertext preserved."},
+    "usability": {"checks": ["UI-010", "UI-001"], "evidence": "Device dashboard separates ordinary results, controlled faults and unmeasured results; guided navigation pending."},
+    "release": {"checks": ["UPD-003", "UPD-004", "DEV-001"], "evidence": "CI signs both APKs, verifies native payload and 32 MB budget; publisher verifies exact artifact hashes."},
+    "device_acceptance": {"checks": ["CHAT-010", "RAG-001", "ISO-004"], "evidence": "Signed release is installable; only actual phone receipts can confirm device acceptance."}
+  }
+}

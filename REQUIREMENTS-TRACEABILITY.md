@@ -272,3 +272,6 @@ These are controlled faults fed through production components, not claims of sou
 | Lifecycle recovery | ISO-004/005 | Simulated process ownership change, bounded cap, charging, stop, version rollover and foreground yield in real persisted scheduling logic | Pending |
 
 The next tranche requires observed physical-device mutation/fault results, native inference interruption, storage failure and stale-write replay. Do not treat a finite seeded-fault matrix or positive test count as complete mutation coverage.
+
+### Controlled fault receipt gate
+Phone checks RAG-001 (2), CHAT-010 (2 vault types), BAK-003 (5), UPD-004 (2), DEF-010 (1), DEF-005 (1), DEF-006 (5), ISO-004 (4) must emit their exact expected `FAULTS` detection receipt to pass. The dashboard separates detected, expected and unmeasured controlled faults; smoke excludes the five archive cases. Missing key ciphertext is a strict-load failure, and save cannot overwrite it. CHAT-010 now exercises this on both actual isolated encrypted vaults. The 22-scenario count is a bounded fault matrix, not a universal mutation score. Device results remain pending.

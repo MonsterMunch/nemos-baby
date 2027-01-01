@@ -52,9 +52,11 @@ final class ChatVault {
             .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
         return generator.generateKey();
     }
+    private boolean committedCiphertext(String id)throws IOException {File base=new File(dir,validId(id)+".enc");return base.exists()||new File(dir,id+".enc.bak").exists();}
     void save(JSONObject chat,boolean active)throws Exception {
         String id=validId(chat.getString("id"));Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE,key(id,true));cipher.updateAAD(id.getBytes(StandardCharsets.UTF_8));
+        SecretKey existing=key(id,false);if(existing==null&&committedCiphertext(id))throw new IOException("Encrypted record key unavailable; ciphertext preserved");
+        cipher.init(Cipher.ENCRYPT_MODE,existing==null?key(id,true):existing);cipher.updateAAD(id.getBytes(StandardCharsets.UTF_8));
         byte[] iv=cipher.getIV(), plain=chat.toString().getBytes(StandardCharsets.UTF_8), encrypted;
         try{encrypted=cipher.doFinal(plain);}finally{Arrays.fill(plain,(byte)0);}
         AtomicFile target=file(id);FileOutputStream out=null;
@@ -63,7 +65,7 @@ final class ChatVault {
         if(active&&!id.equals(active())&&!prefs.edit().putString("active",id).commit())throw new IOException("Could not save active chat");
     }
     JSONObject read(String id)throws Exception {
-        SecretKey secret=key(id,false);if(secret==null)return null; // Deleted key: never recreate it for restore.
+        SecretKey secret=key(id,false);if(secret==null){if(committedCiphertext(id))throw new IOException("Encrypted record key unavailable; ciphertext preserved");return null;}
         byte[] all=file(id).readFully();if(all.length<29||(all[0]&255)!=12)throw new IOException("Invalid encrypted chat");
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE,secret,new GCMParameterSpec(128,Arrays.copyOfRange(all,1,13)));
@@ -132,14 +134,14 @@ final class ChatVault {
         keys.deleteEntry(alias);
         if(keys.containsAlias(alias))throw new IOException("Vault key deletion not verified");
         file(id).delete(); // Key first; any stranded ciphertext is unreadable to the app.
-        cleanLegacy(false);return !legacyCopiesRemain();
+        return !committedCiphertext(id)&&cleanLegacy(false)&&!legacyCopiesRemain();
     }
     boolean deleteAll()throws Exception {
         // Commit the migration barrier first so old data cannot be restored after an interruption.
         if(!prefs.edit().putBoolean("migrated",true).remove("active").commit())throw new IOException("Could not commit deletion barrier");
         ArrayList<String> aliases=Collections.list(keys.aliases());
-        for(String alias:aliases)if(alias.startsWith(PREFIX))keys.deleteEntry(alias);
-        File[] paths=dir.listFiles();if(paths!=null)for(File path:paths){String n=path.getName();if(n.endsWith(".enc")||n.endsWith(".enc.bak")||n.endsWith(".enc.new"))path.delete();}
-        return cleanLegacy(true)&&!legacyCopiesRemain();
+        for(String alias:aliases)if(alias.startsWith(PREFIX)){keys.deleteEntry(alias);if(keys.containsAlias(alias))throw new IOException("Vault key deletion not verified");}
+        boolean removed=true;File[] paths=dir.listFiles();if(paths==null)removed=false;else for(File path:paths){String n=path.getName();if(n.endsWith(".enc")||n.endsWith(".enc.bak")||n.endsWith(".enc.new"))removed=(path.delete()||!path.exists())&&removed;}
+        return cleanLegacy(true)&&!legacyCopiesRemain()&&removed;
     }
 }

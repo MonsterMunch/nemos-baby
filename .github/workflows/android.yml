@@ -2,19 +2,26 @@ name: ORAK Android
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'scripts/**', '*.gradle', 'gradle.properties', '.github/workflows/android.yml']
+    paths: ['app/**', 'scripts/**', 'engineering/**', '*.gradle', 'gradle.properties', 'REQUIREMENTS-TRACEABILITY.md', '.github/workflows/android.yml', '.github/workflows/release.yml']
   workflow_dispatch:
 concurrency:
   group: nemo-android-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
+  issues: read
 jobs:
   build:
     if: github.ref == 'refs/heads/main' && (github.repository == 'MonsterMunch/nemos-baby' || github.repository == 'MonsterMunch/orak')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Enforce engineering release contract before build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/engineering-release-gate.py preflight
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -161,6 +168,8 @@ jobs:
           test "$(stat -c %s orak-mobile.apk)" -le 32000000 || { echo 'Mobile APK exceeds 32 MB budget'; exit 1; }
           "$tools/aapt" dump badging orak-mobile.apk > "$work/mobile-badging.txt"
           grep -q "package: name='ie.orak.mobile' versionCode='$GITHUB_RUN_NUMBER'" "$work/mobile-badging.txt"
+      - name: Seal engineering evidence for exact signed artifacts
+        run: python3 scripts/engineering-release-gate.py seal
       - uses: actions/upload-artifact@v4
         with:
           name: ORAK-Android
@@ -169,5 +178,6 @@ jobs:
             orak-mobile.apk
             release-version.txt
             release-notes.md
+            engineering-evidence.json
           retention-days: 3
           if-no-files-found: error

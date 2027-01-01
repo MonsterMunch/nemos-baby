@@ -12,12 +12,21 @@ jobs:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: ORAK-Android
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
           path: release
+      - name: Independently verify engineering gate and signed APK hashes
+        env:
+          REV: ${{ github.event.workflow_run.head_sha }}
+          RUN: ${{ github.event.workflow_run.run_number }}
+        run: python3 scripts/engineering-release-gate.py verify --directory release --commit "$REV" --run "$RUN"
       - name: Publish APK
         env:
           GH_TOKEN: ${{ github.token }}
@@ -36,7 +45,9 @@ jobs:
           cp release/app-release.apk "release/$LEGACY"
           cp release/app-release.apk "release/$APK"
           cp release/orak-mobile.apk "release/$MOBILE"
+          cp release/engineering-evidence.json "release/engineering-evidence-v$RUN.json"
+          printf '\n\nEngineering evidence: attached JSON binds the signed APKs to their main commit. Physical-device acceptance remains pending until actual phone receipts.\n' >> release/release-notes.md
           gh release create "android-build-$RUN" --repo "$REPO" --target "$REV" --latest \
             --title "ORAK · Version $RUN" \
             --notes-file release/release-notes.md \
-            "release/$APK" "release/$LEGACY" "release/$MOBILE"
+            "release/$APK" "release/$LEGACY" "release/$MOBILE" "release/engineering-evidence-v$RUN.json"

@@ -209,6 +209,15 @@ final class PhoneSelfTest {
         requirements.put("REQ-042","UI-007 UI-008 UI-009 UI-001".split(" "));
         REQUIREMENT_CHECKS=Collections.unmodifiableMap(requirements);
     }
+    // Expected controlled fault scenarios, separate from ordinary check counts.
+    private static final Map<String,Integer> FAULT_COUNTS;
+    static {
+        Map<String,Integer> faults=new LinkedHashMap<>();
+        faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("BAK-003",5);faults.put("UPD-004",2);
+        faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",5);faults.put("ISO-004",4);
+        FAULT_COUNTS=Collections.unmodifiableMap(faults);
+    }
+    private static boolean validFaultMetric(String metric,int expected){return metric.startsWith("FAULTS "+expected+"/"+expected+": ");}
     static final class Totals {
         final int pass,fail,noRun,blocked,harnessFailures,excluded,running,pending;
         Totals(int pass,int fail,int blocked,int harnessFailures,int excluded,int running,int pending){this.pass=pass;this.fail=fail;this.noRun=blocked+excluded+running+pending;this.blocked=blocked;this.harnessFailures=harnessFailures;this.excluded=excluded;this.running=running;this.pending=pending;}
@@ -217,13 +226,17 @@ final class PhoneSelfTest {
     }
     static final class Dashboard {
         final List<String> rows=new ArrayList<>(),passes=new ArrayList<>(),failures=new ArrayList<>(),noRuns=new ArrayList<>(),requirements=new ArrayList<>();
-        final Totals totals;final int requirementsPassed;
+        final Totals totals;final int requirementsPassed;final int faultsDetected,faultsExpected,faultsUnmeasured;
         Dashboard(String report,boolean full,boolean active,boolean stopped){
             Map<String,String> latest=new LinkedHashMap<>();
             for(String line:report.split("\\R")){
                 int space=line.indexOf(' '),colon=line.indexOf(": ");if(space<=0||colon<=space)continue;
                 String id=line.substring(0,space);if(CHECK_IDS.contains(id)||id.matches("SYS-\\d+|ISO-00[23]|SEM-003"))latest.put(id,line.substring(colon+2));
             }
+            int detected=0,expected=0,unmeasured=0;for(Map.Entry<String,Integer> fault:FAULT_COUNTS.entrySet()){
+                if(!full&&FULL_ONLY.contains(fault.getKey()))continue;int count=fault.getValue();expected+=count;String receipt=latest.get(fault.getKey());
+                if(receipt!=null&&receipt.startsWith("PASS (")&&validFaultMetric(receipt.substring(6),count))detected+=count;else unmeasured+=count;
+            }faultsDetected=detected;faultsExpected=expected;faultsUnmeasured=unmeasured;
             int blocked=0,excluded=0,running=0,pending=0,harness=0;Set<String> passedIds=new HashSet<>(),failedIds=new HashSet<>();
             for(Map.Entry<String,String> entry:CHECK_NAMES.entrySet()){
                 String id=entry.getKey(),value=latest.remove(id);
@@ -244,6 +257,7 @@ final class PhoneSelfTest {
                 requirements.add(requirement.getKey()+" mapped checks: "+(failed>0?"FAIL":outstanding.isEmpty()?"PASS":"NORUN")+" · "+passed+"/"+requirement.getValue().length+" passed"+(outstanding.isEmpty()?"":" · outstanding "+String.join(", ",outstanding)));
             }requirementsPassed=verified;
         }
+        String faultLabel(){return "Controlled faults: "+faultsDetected+"/"+faultsExpected+" detected · "+faultsUnmeasured+" unmeasured";}
         List<String> filtered(int filter){return filter==1?passes:filter==2?failures:filter==3?noRuns:filter==4?requirements:rows;}
     }
     static Totals totals(String report){return new Dashboard(report,true,true,false).totals;}
@@ -267,7 +281,7 @@ final class PhoneSelfTest {
         long start=SystemClock.elapsedRealtime();
         if(cancelled.getAsBoolean()){record(id,name,"BLOCKED (cancelled)",start);return false;}
         MainActivity.appLog(context.getFilesDir(),"Self-test "+id+" RUNNING");publish(report.toString()+id+" "+name+": RUNNING\n");
-        try{metric="";check.run();if(cancelled.getAsBoolean()){record(id,name,"BLOCKED (cancelled)",start);return false;}record(id,name,metric.isEmpty()?"PASS":"PASS ("+metric+")",start);return true;}
+        try{metric="";check.run();if(cancelled.getAsBoolean()){record(id,name,"BLOCKED (cancelled)",start);return false;}Integer faults=FAULT_COUNTS.get(id);if(faults!=null)require(validFaultMetric(metric,faults),"missing or incomplete controlled fault receipt");record(id,name,metric.isEmpty()?"PASS":"PASS ("+metric+")",start);return true;}
         catch(Blocked e){record(id,name,"BLOCKED ("+e.getMessage()+")",start);}
         catch(Assertion e){record(id,name,"FAIL ("+e.getMessage()+")",start,e);}
         catch(InferenceUnavailable e){record(id,name,"BLOCKED (engine unavailable after previous check)",start);}
@@ -366,7 +380,7 @@ final class PhoneSelfTest {
             require(UpdateEvidence.matches(installed.packageName,version,signer,installed.packageName,version+1,signer,version+1),"compatible signed update rejected");
             require(!UpdateEvidence.matches(installed.packageName,version,signer,"invalid.qa.package",version+1,signer,version+1),"wrong package accepted");
             android.content.pm.Signature[] wrong={new android.content.pm.Signature(new byte[]{1,2,3,4})};
-            require(!UpdateEvidence.matches(installed.packageName,version,signer,installed.packageName,version+1,wrong,version+1),"wrong signer accepted");measured("2/2 mutated package or signature rejected by installer preflight");
+            require(!UpdateEvidence.matches(installed.packageName,version,signer,installed.packageName,version+1,wrong,version+1),"wrong signer accepted");measured("FAULTS 2/2: mutated package or signature rejected by installer preflight");
         });
         check("UPD-005","Reinstall, downgrade and mismatched queued APK rejected",()->{
             android.content.pm.PackageInfo installed=UpdateEvidence.installed(context);long v=installed.getLongVersionCode();
@@ -895,7 +909,7 @@ final class PhoneSelfTest {
                 require(SelfTestSchedule.smokeDue(reopened,"100",true)&&!SelfTestSchedule.fullDue(reopened,"100",true,true,true),"abandoned smoke bypassed by full");
                 require(SelfTestSchedule.requestStop(reopened)&&!SelfTestSchedule.smokeDue(reopened,"100",true)&&!SelfTestSchedule.fullDue(reopened,"100",true,true,true),"stop intent lost after simulated process death");
                 require(reopened.edit().putBoolean("selftest_interrupted",false).putBoolean("selftest_cancelled",true).commit()&&!SelfTestSchedule.smokeDue(reopened,"100",true)&&!SelfTestSchedule.fullDue(reopened,"100",true,true,true),"explicitly stopped smoke automatically retried");
-                measured("4 injected interruption/stop scenarios detected; retry cap "+SelfTestSchedule.MAX_INTERRUPTION_RETRIES);
+                measured("FAULTS 4/4: injected interruption/stop scenarios detected; retry cap "+SelfTestSchedule.MAX_INTERRUPTION_RETRIES);
             }finally{isolated.edit().clear().commit();}
         });
         check("ISO-005","Foreground yield preserves full and smoke retry eligibility",()->{
@@ -929,6 +943,8 @@ final class PhoneSelfTest {
             require(reversal.totals.pass==0&&reversal.totals.fail==1&&reversal.requirementsPassed==0&&reversal.requirements.size()==REQUIREMENT_CHECKS.size(),"stale pass, unknown check or requirement falsely credited");
             StringBuilder allPass=new StringBuilder();for(String id:CHECK_IDS)allPass.append(id).append(" Synthetic receipt: PASS\n");
             require(dashboard(allPass.toString(),true,false,false).requirementsPassed==REQUIREMENT_CHECKS.size(),"complete mapped test evidence not credited");
+            Dashboard faults=dashboard("RAG-001 Source: PASS (FAULTS 2/2: synthetic) · 1ms\nCHAT-010 Vault: PASS (FAULTS 1/2: incomplete) · 1ms\nBAK-003 Archive: FAIL (fixture) · 1ms\n",true,false,false);
+            require(faults.faultsDetected==2&&faults.faultsExpected==22&&faults.faultsUnmeasured==20,"incomplete or failed fault case credited as detected");
             Dashboard stopped=dashboard("POL-004 Fourth: RUNNING\nPOL-005 Fifth: BLOCKED (cancelled)\n",true,false,true);
             require(stopped.totals.running==0&&stopped.totals.blocked==0&&stopped.totals.pending==CHECK_IDS.size()&&stopped.noRuns.stream().allMatch(row->row.contains("run stopped")),"stopped run still advertises active or blocked test");
             MainActivity activity=qaActivity();require(onMain(()->{
@@ -960,6 +976,16 @@ final class PhoneSelfTest {
             try(FileOutputStream out=new FileOutputStream(first)){out.write(originalA);out.getFD().sync();}
             try(FileOutputStream out=new FileOutputStream(second)){out.write(originalB);out.getFD().sync();}
             require(reopened.load().length()==2&&reopened.loadReadable().unreadable==0&&reopened.read(a)!=null&&reopened.read(b)!=null,"original encrypted fixture not recovered or key lost");
+            // A committed ciphertext without its key must not be silently omitted from a backup or overwritten by saving.
+            String orphan=UUID.randomUUID().toString();File stranded=new File(dir,orphan+".enc");
+            try{
+                try(FileOutputStream out=new FileOutputStream(stranded)){out.write(originalA);out.getFD().sync();}
+                ChatVault.ReadableRecords missingKey=reopened.loadReadable();require(missingKey.records.length()==2&&missingKey.unreadable==1,"keyless ciphertext silently omitted");
+                try{reopened.load();throw new Assertion("strict load omitted keyless ciphertext");}catch(IOException expected){}
+                try{reopened.save(meetings?meeting(orphan,"QA orphan","Synthetic transcript"):chatFixture(orphan),false);throw new Assertion("save overwrote keyless ciphertext");}catch(IOException expected){}
+                require(Arrays.equals(originalA,readBounded(new FileInputStream(stranded),1024*1024)),"keyless ciphertext changed");
+            }finally{require(reopened.delete(orphan),"synthetic orphan cleanup failed");}
+
         }finally{vault.delete(a);vault.delete(b);}
     }
     private void extraVaultChecks(ChatVault cv,LocalDocuments vault,boolean reset){
@@ -1075,7 +1101,7 @@ final class PhoneSelfTest {
             try{DefectJournal journal=new DefectJournal(p);JSONObject d=new JSONObject().put("schema",1).put("events",new JSONArray().put(new JSONObject().put("ageMs",10).put("event","Engine health ready")).put(new JSONObject().put("ageMs",0).put("event","PRIVATE_QA_MARKER github_pat_123")));
                 journal.capture("fixture","99","smoke","QA-901 Synthetic check: FAIL (fixture) · 12ms",100,Collections.singletonMap("QA-901",d));
                 ReportFixture remote=new ReportFixture();DefectReporter.submitWithTransport(new DefectJournal(p).entries().getJSONObject(0),journal,remote);
-                require(remote.issue.getString("body").contains("Engine health ready")&&!remote.issue.getString("body").contains("github_pat"),"outbound diagnostic filter failed");measured("1/1 injected credential-like diagnostic excluded from outbound payload");
+                require(remote.issue.getString("body").contains("Engine health ready")&&!remote.issue.getString("body").contains("github_pat"),"outbound diagnostic filter failed");measured("FAULTS 1/1: injected credential-like diagnostic excluded from outbound payload");
             }finally{p.edit().clear().commit();}
         });
         check("DEF-012","Concurrent reopened journals preserve failures and receipts",()->{
@@ -1126,7 +1152,7 @@ final class PhoneSelfTest {
                     require(mv.read(m)!=null,"chat deletion removed meeting");
                 }finally{cv.deleteAll();mv.delete(m);}
             });
-            check("CHAT-010","Encrypted chat and meeting corruption isolation and strict restore",()->{needs(reset,"fixture reset failed");vaultCorruptionFixture(false);vaultCorruptionFixture(true);measured("2/2 vault types isolated damaged record and rejected incomplete strict reads; restored original bytes");});
+            check("CHAT-010","Encrypted chat and meeting corruption isolation and strict restore",()->{needs(reset,"fixture reset failed");vaultCorruptionFixture(false);vaultCorruptionFixture(true);measured("FAULTS 2/2: both vaults rejected corruption and missing keys; recovered original bytes");});
             extraVaultChecks(cv,vault,reset);
             boolean sources=check("MTG-001","Saved meeting to production source queue",()->{needs(reset,"fixture reset failed");mv.save(launchNote,false);MeetingSourceIndex.enqueue(queue,launch);require(MeetingSourceIndex.pending(queue),"queue missing saved meeting");require(MeetingSourceIndex.reconcile(queue,mv,vault,false)==1,"wrong first import count");require(vault.meetingSourceStatus(launch,DemoMeeting.TRANSCRIPT)==1,"raw transcript not searchable");require(!MeetingSourceIndex.pending(queue),"source receipt not committed");});
             check("MTG-002","Restart with no new meeting work",()->{needs(sources,"source import failed");LocalDocuments reopened=LocalDocuments.isolatedAcceptance(context);ChatVault reopenedMeetings=ChatVault.isolatedAcceptance(context,true);require(!MeetingSourceIndex.pending(queue)&&MeetingSourceIndex.reconcile(queue,reopenedMeetings,reopened,false)==0&&reopened.count()==1,"restart regenerated completed work");});
@@ -1143,7 +1169,7 @@ final class PhoneSelfTest {
                     require(query.contains("Zervon coffee board")&&!query.contains("False private price"),"follow-up retrieved model hallucination instead of user context");
                     JSONArray primary=LocalDocuments.isolatedAcceptance(context).searchAnswerEvidence(query,3,phase->{});
                     sourceHits(vault,primary);require(primary.length()==1&&primary.getJSONObject(0).getString("excerpt").contains("privately agreed 18 euros"),"wrong earlier answer displaced original meeting");
-                    require(LocalDocuments.citationMetadata(primary).getJSONObject(0).getString("id").equals(primary.getJSONObject(0).getString("id")),"original citation id absent");measured("2/2 conflicting derived sources excluded; original citation retained");
+                    require(LocalDocuments.citationMetadata(primary).getJSONObject(0).getString("id").equals(primary.getJSONObject(0).getString("id")),"original citation id absent");measured("FAULTS 2/2: conflicting derived sources excluded; original citation retained");
                 }finally{vault.deleteOrigin(original);vault.deleteOrigin(generated);}
             });
             boolean graph=check("RAG-002","Entity and graph index saved meetings",()->{needs(allSources,"meeting fixtures unavailable");require(vault.indexEntityBatch(10)==3,"not every meeting entity-indexed");require(vault.entityCounts()[2]>0,"no source entities");require(vault.indexGraphBatch(10)==3,"not every meeting graph-indexed");require(vault.meetingSourceStatus(launch,DemoMeeting.TRANSCRIPT)==2&&vault.meetingSourceStatus(supplier,DemoMeeting.SUPPLIER_REVIEW)==2&&vault.meetingSourceStatus(pilot,DemoMeeting.PILOT_REVIEW)==2,"meeting graph receipt missing");});
@@ -1346,6 +1372,7 @@ final class PhoneSelfTest {
             require(remote.creates==1&&reported.optInt("issue")==42&&!DefectJournal.pending(reported)&&remote.comments.length()==0,"submission duplicated first occurrence or receipt missing");
             int requests=remote.requests;DefectReporter.submitWithTransport(reported,journal,remote);
             require(remote.requests==requests,"reported occurrence submitted again");
+            if(scenario==1)measured("FAULTS 1/1: ambiguous creation recovered without duplicate");
             if(scenario==2){
                 remote.issue.put("state","closed");remote.loseReopenResponse=true;remote.loseCommentResponse=true;
                 journal.capture("second","100","full",fail,200);
@@ -1373,7 +1400,7 @@ final class PhoneSelfTest {
                 };
                 try{DefectReporter.submitPendingWithTransport(journal,queue);throw new Assertion("partial queue failure not surfaced");}catch(IOException expected){JSONArray outstanding=journal.entries();require(DefectJournal.pending(outstanding.getJSONObject(0))&&!DefectJournal.pending(outstanding.getJSONObject(1))&&independentCreates[0]==1,"first failed report starved independent report");}
                 require("QA-902".equals(new DefectJournal(isolated).dispatchCursor()),"dispatch fairness checkpoint not durable");
-                measured("5 fault scenarios: reopen response, comment response, closed recovery, wrong identity, independent queue");
+                measured("FAULTS 5/5: reopen response, comment response, closed recovery, wrong identity, independent queue");
             }
         }finally{isolated.edit().clear().commit();}
     }
@@ -1417,7 +1444,7 @@ final class PhoneSelfTest {
             check("BAK-003","Tampered archive rejected",()->{needs(saved,"archive creation failed");int detected=0;
                 for(int offset:new int[]{8,24,bytes[0].length-1}){byte[] corrupt=bytes[0].clone();corrupt[offset]^=1;try{PortableBackup.read(new ByteArrayInputStream(corrupt),password);}catch(javax.crypto.AEADBadTagException expected){detected++;}}
                 byte[] magic=bytes[0].clone();magic[0]^=1;for(byte[] corrupt:new byte[][]{magic,Arrays.copyOf(bytes[0],35)})try{PortableBackup.read(new ByteArrayInputStream(corrupt),password);}catch(IOException expected){detected++;}
-                require(detected==5,"archive fault detection "+detected+"/5; corrupted archive accepted");measured("5/5 mutated salt, nonce, tag, magic and truncated archive rejected");
+                require(detected==5,"archive fault detection "+detected+"/5; corrupted archive accepted");measured("FAULTS 5/5: mutated salt, nonce, tag, magic and truncated archive rejected");
             });
         }finally{Arrays.fill(password,'\0');Arrays.fill(wrong,'\0');}
     }
