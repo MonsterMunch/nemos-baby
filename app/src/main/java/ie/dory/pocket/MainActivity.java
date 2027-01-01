@@ -612,13 +612,43 @@ public final class MainActivity extends Activity {
         try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)));}catch(Exception e){Toast.makeText(this,"Could not open browser",Toast.LENGTH_SHORT).show();}
     }
     private void showFeedback(){
-        new AlertDialog.Builder(this).setTitle("Your feedback").setItems(new String[]{"Report a bug","Suggest a feature","Known issues","Private feedback · no account needed"},(d,w)->{
-            if(w==0)showBugReport();else if(w==1)showFeatureReport();else if(w==2)openFeedbackUrl("https://github.com/MonsterMunch/orak/issues");else openFeedbackUrl(FEEDBACK_FORM);
+        new AlertDialog.Builder(this).setTitle("Your feedback").setItems(new String[]{"Report a bug","Suggest a feature","Known issues","Private feedback · no account needed","Dictate or submit a defect directly"},(d,w)->{
+            if(w==0)showBugReport();else if(w==1)showFeatureReport();else if(w==2)openFeedbackUrl("https://github.com/MonsterMunch/orak/issues");else if(w==4)showVoiceDefect("");else openFeedbackUrl(FEEDBACK_FORM);
         }).setNegativeButton("Close",null).show();
     }
     private void copyFeedback(String value){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("ORAK feedback",value));}
     private void shareFeedback(String value,android.net.Uri image){
         Intent i=new Intent(Intent.ACTION_SEND);i.setType(image==null?"text/plain":"image/*");i.putExtra(Intent.EXTRA_TEXT,value);if(image!=null){i.putExtra(Intent.EXTRA_STREAM,image);i.setClipData(ClipData.newUri(getContentResolver(),"Screenshot",image));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);}startActivity(Intent.createChooser(i,"Share feedback"));
+    }
+    // Explicit local command only: never route ordinary conversation or meeting transcripts to GitHub.
+    private boolean voiceDefectCommand(String speech,String previousDraft){
+        if(!foreground||speech==null)return false;
+        java.util.regex.Matcher command=java.util.regex.Pattern.compile("(?i)^\\s*(?:(?:hey\\s+)?(?:orak|orac|orack|oracle)[\\s,.:!?-]+)?(?:you\\s+have\\s+(?:a\\s+)?(?:defect|bug)|(?:please\\s+)?(?:report|raise|file|create)\\s+(?:a\\s+)?(?:defect|bug)(?:\\s+report)?)(?=$|[\\s,.:!?-])[\\s,.:!?-]*").matcher(speech);
+        if(!command.find())return false;
+        String details=speech.substring(command.end()).trim();input.setText(previousDraft);input.setSelection(input.length());saveChats();showVoiceDefect(details);return true;
+    }
+    private void showVoiceDefect(String dictated){
+        final String requestId=UUID.randomUUID().toString();
+        LinearLayout layout=tutorialBody();ScrollView scroll=new ScrollView(this);scroll.addView(layout);
+        layout.addView(text("Review before sending. Your description and app version will be posted to the public ORAK GitHub repository. No chat history, recordings or raw logs are attached.",14,MUTED));
+        EditText title=new EditText(this);title.setSingleLine(true);title.setHint("Short defect title");title.setFilters(new InputFilter[]{new InputFilter.LengthFilter(120)});layout.addView(title);
+        String summary=dictated.replaceAll("\\s+"," ").trim();title.setText(summary.substring(0,Math.min(100,summary.length())));
+        EditText description=new EditText(this);description.setHint("What happened? What did you expect?");description.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);description.setMinLines(4);description.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3000)});description.setText(dictated);layout.addView(description);
+        Button speak=button("Dictate description",PANEL,ACCENT);layout.addView(speak,new LinearLayout.LayoutParams(-1,dp(44)));speak.setOnClickListener(v->dictateInto(description,speak));
+        description.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){public void onViewAttachedToWindow(View v){}public void onViewDetachedFromWindow(View v){if(dialogVoiceField==description)cancelDictation();}});
+        TextView status=text(new DefectReporter(this).configured()?"Ready to submit using your stored GitHub credential.":"GitHub credential not configured. Copy this draft or set up reporting in Device self-tests.",13,MUTED);layout.addView(status);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Report ORAK defect").setView(scroll).setNegativeButton("Cancel",null).setNeutralButton("Copy draft",null).setPositiveButton("Submit to GitHub",null).create();
+        dialog.show();Button submit=dialog.getButton(AlertDialog.BUTTON_POSITIVE),cancel=dialog.getButton(AlertDialog.BUTTON_NEGATIVE),copy=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        copy.setOnClickListener(v->copyFeedback(title.getText().toString().trim()+"\n\n"+description.getText().toString().trim()));
+        submit.setOnClickListener(v->{
+            if(listening){status.setText("Finish dictating before submitting.");return;}
+            String heading=title.getText().toString().trim(),body=description.getText().toString().trim();
+            if(heading.isEmpty()){title.setError("Enter a short title");return;}if(body.isEmpty()){description.setError("Describe the defect");return;}
+            DefectReporter reporter=new DefectReporter(this);if(!reporter.configured()){status.setText("Configure GitHub reporting in Device self-tests first. You can copy this draft.");return;}
+            submit.setEnabled(false);cancel.setEnabled(false);title.setEnabled(false);description.setEnabled(false);speak.setEnabled(false);dialog.setCancelable(false);status.setText("Submitting to GitHub…");
+            final String version=getString(R.string.app_build_number);
+            knowledgeReader.execute(()->{try{int number=reporter.submitUserDefect(requestId,heading,body,version);runOnUiThread(()->{if(closed||!dialog.isShowing())return;status.setText("Submitted successfully · GitHub #"+number);dialog.setCancelable(true);cancel.setEnabled(true);cancel.setText("Close");copy.setText("Copy issue link");copy.setOnClickListener(w->copyFeedback("https://github.com/MonsterMunch/orak/issues/"+number));submit.setText("Open issue #"+number);submit.setEnabled(true);submit.setOnClickListener(w->openFeedbackUrl("https://github.com/MonsterMunch/orak/issues/"+number));});}catch(Exception e){runOnUiThread(()->{if(closed||!dialog.isShowing())return;status.setText("Submission not confirmed · draft retained. Check connectivity or credential and retry.");dialog.setCancelable(true);cancel.setEnabled(true);submit.setEnabled(true);title.setEnabled(true);description.setEnabled(true);speak.setEnabled(true);});}});
+        });
     }
     private void showFeatureReport(){showReport(false);}
     private void showBugReport(){showReport(true);}
@@ -1455,6 +1485,7 @@ public final class MainActivity extends Activity {
         if(listening)return;
         if(imageImporting){Toast.makeText(this,"Wait for the screenshot to load",Toast.LENGTH_SHORT).show();return;}
         String q=input.getText().toString().trim();
+        if(voiceDefectCommand(q,""))return;
         if(currentChat!=null&&!currentChat.optString("draftScreenshot","").isEmpty()&&!currentChat.optBoolean("screenshotTextInserted")){
             AlertDialog.Builder d=new AlertDialog.Builder(this).setTitle("Screenshot attached").setMessage("Dory receives text, not image pixels. Extract the screenshot text before sending, or send only your typed text and keep the screenshot as a local reference.").setNegativeButton("Cancel",null).setPositiveButton("Extract text",(a,b)->extractScreenshotText());
             if(!q.isEmpty())d.setNeutralButton("Send text only",(a,b)->startRequest(input.getText().toString().trim(),null));d.show();return;
@@ -2572,7 +2603,7 @@ public final class MainActivity extends Activity {
             public void text(String value,boolean finished){runOnUiThread(()->{
                 if(closed||session!=speechSession||!listening)return;
                 input.setText(value.isEmpty()?existing:prefix+value);input.setSelection(input.length());
-                if(finished){tinyAsr=null;listening=false;input.setEnabled(true);mic.change("mic","Dictate offline");controls();saveChats();
+                if(finished){tinyAsr=null;listening=false;input.setEnabled(true);mic.change("mic","Dictate offline");controls();if(!value.isEmpty()&&voiceDefectCommand(value,existing)){state(ready?"Ready · offline":"Start model",BrainView.IDLE);return;}saveChats();
                     state(value.isEmpty()?"No speech detected · tap mic to retry":"Transcription ready · press Send",BrainView.IDLE);
                     if(!value.isEmpty()&&foreground&&ready&&!busy&&!libraryBusy&&getPreferences(MODE_PRIVATE).getBoolean("auto_send_voice",false))ask();}
             });}
@@ -2588,13 +2619,13 @@ public final class MainActivity extends Activity {
         if(getPreferences(MODE_PRIVATE).getBoolean("tinyasr",true)&&TinyAsr.available()){if(requireVoicePacks())startTinyAsr();return;}
         if(voiceDownloading){Toast.makeText(this,"Android voice pack downloading; select TinyASR in Voice settings",Toast.LENGTH_LONG).show();return;}
         if(!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){state("Offline speech recognition unavailable. Type instead.",BrainView.ERROR);return;}
-        if(speech!=null)speech.destroy();final int session=++speechSession;activeVoiceEngine="Android speech · offline";listening=true;mic.change("stop","Finish dictation");controls();log("Offline speech start · session="+session);try{speech=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+        if(speech!=null)speech.destroy();final String existing=input.getText().toString();final int session=++speechSession;activeVoiceEngine="Android speech · offline";listening=true;mic.change("stop","Finish dictation");controls();log("Offline speech start · session="+session);try{speech=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
         speech.setRecognitionListener(new RecognitionListener(){
             public void onReadyForSpeech(Bundle p){if(session!=speechSession||!listening)return;state("Listening…",BrainView.LISTEN);}
             public void onBeginningOfSpeech(){}public void onRmsChanged(float v){brain.amplitude(v);heroBrain.amplitude(v);}public void onBufferReceived(byte[] b){}
             public void onEndOfSpeech(){state("Transcribing locally…",BrainView.THINK);}
             public void onError(int e){if(session!=speechSession||!listening)return;listening=false;mic.change("mic","Dictate offline");controls();log("Offline speech error="+e+" · session="+session);if(e==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE||e==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)downloadVoice();else if(e==SpeechRecognizer.ERROR_SERVER_DISCONNECTED){if(speech!=null){speech.destroy();speech=null;}state("Offline speech disconnected · tap mic to reconnect",BrainView.ERROR);}else state("Offline speech error "+e+" · tap mic to retry",BrainView.ERROR);}
-            public void onResults(Bundle b){if(session!=speechSession||!listening)return;listening=false;mic.change("mic","Dictate offline");controls();log("Offline speech result · session="+session);ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null&&!a.isEmpty()){input.setText(a.get(0));if(ready&&!busy&&!libraryBusy&&getPreferences(MODE_PRIVATE).getBoolean("auto_send_voice",false)){ask();return;}}state(ready?"Ready · press Send":"Start model to chat",BrainView.IDLE);}
+            public void onResults(Bundle b){if(session!=speechSession||!listening)return;listening=false;mic.change("mic","Dictate offline");controls();log("Offline speech result · session="+session);ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null&&!a.isEmpty()){if(voiceDefectCommand(a.get(0),existing)){state(ready?"Ready · offline":"Start model",BrainView.IDLE);return;}input.setText(a.get(0));if(ready&&!busy&&!libraryBusy&&getPreferences(MODE_PRIVATE).getBoolean("auto_send_voice",false)){ask();return;}}state(ready?"Ready · press Send":"Start model to chat",BrainView.IDLE);}
             public void onPartialResults(Bundle b){if(session!=speechSession||!listening)return;ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(a!=null&&!a.isEmpty())input.setText(a.get(0));}public void onEvent(int a,Bundle b){}
         });speech.startListening(speechIntent());}catch(Exception e){listening=false;mic.change("mic","Dictate offline");controls();log("Offline speech setup failed: "+e.getClass().getSimpleName());state("Offline speech unavailable · tap mic to retry",BrainView.ERROR);}
     }
