@@ -36,7 +36,7 @@ jobs:
           cp release/app-release.apk "release/$LEGACY"
           cp release/app-release.apk "release/$APK"
           cp release/orak-mobile.apk "release/$MOBILE"
-          gh release create "android-build-$RUN" --repo "$REPO" --target "$REV" --prerelease \
+          gh release create "android-build-$RUN" --repo "$REPO" --target "$REV" --latest \
             --title "ORAK · Version $RUN" \
             --notes-file release/release-notes.md \
             "release/$APK" "release/$LEGACY" "release/$MOBILE"

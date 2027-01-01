@@ -146,6 +146,39 @@ final class PhoneSelfTest {
             require(reporter.enabled()==receipt.getBoolean("enabled",false),"reporting opt-in state changed after upgrade");
         });
     }
+    private void processDeathCheck(LocalDocuments vault,boolean reset){
+        if(full)check("RES-001","Real isolated process death after synthetic recording checkpoint",()->{
+            needs(reset,"fixture reset failed");String id=UUID.randomUUID().toString();
+            java.util.concurrent.CountDownLatch connected=new java.util.concurrent.CountDownLatch(1),dead=new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicReference<android.os.IBinder> remote=new java.util.concurrent.atomic.AtomicReference<>();
+            android.content.ServiceConnection connection=new android.content.ServiceConnection(){
+                public void onServiceConnected(android.content.ComponentName name,android.os.IBinder binder){remote.set(binder);connected.countDown();}
+                public void onServiceDisconnected(android.content.ComponentName name){dead.countDown();}
+                public void onNullBinding(android.content.ComponentName name){connected.countDown();}
+                public void onBindingDied(android.content.ComponentName name){dead.countDown();connected.countDown();}
+            };
+            boolean bound=false;ChatVault probe=null;
+            try{
+                bound=context.bindService(new android.content.Intent(context,CheckpointAcceptanceService.class).putExtra("probe",id),connection,Context.BIND_AUTO_CREATE);
+                require(bound&&connected.await(10,java.util.concurrent.TimeUnit.SECONDS)&&remote.get()!=null,"secondary acceptance process not connected");
+                android.os.IBinder binder=remote.get();binder.linkToDeath(dead::countDown,0);
+                android.os.Parcel parcel=android.os.Parcel.obtain();try{require(binder.transact(CheckpointAcceptanceService.RUN,parcel,null,android.os.IBinder.FLAG_ONEWAY),"checkpoint process request rejected");}finally{parcel.recycle();}
+                require(dead.await(15,java.util.concurrent.TimeUnit.SECONDS),"secondary process did not terminate");
+                probe=ChatVault.processAcceptance(context,id);JSONObject checkpoint=probe.read(id);
+                require(checkpoint!=null&&!checkpoint.optBoolean("complete")&&CheckpointAcceptanceService.FIXTURE.equals(checkpoint.optString("transcript")),"durable partial transcript lost after process death");
+                SharedPreferences source=CheckpointAcceptanceService.source(context,id),curation=CheckpointAcceptanceService.curation(context,id);
+                require(source.contains(id)&&curation.contains(id),"queue intent lost after process death");
+                MeetingSourceIndex.reconcile(source,probe,vault,false);
+                require(vault.meetingSourceStatus(id,CheckpointAcceptanceService.FIXTURE)>0,"interrupted checkpoint not searchable");
+            }finally{
+                if(bound)context.unbindService(connection);
+                if(probe!=null)probe.deleteAll();
+                vault.deleteOrigin("meeting:"+id);
+                context.deleteSharedPreferences("orak-process-source-"+id);context.deleteSharedPreferences("orak-process-curation-"+id);context.deleteSharedPreferences("orak-process-"+id+"-meeting-vault");
+                File root=new File(context.getFilesDir(),"acceptance-process/process-"+id);new File(root,"meeting-vault").delete();root.delete();
+            }
+        });else blocked("RES-001","Secondary process checkpoint death","full regression only");
+    }
     private void recordingCheckpointFixture(ChatVault mv,LocalDocuments vault,SharedPreferences source,int scenario)throws Exception{
         String id=UUID.randomUUID().toString();long created=System.currentTimeMillis();
         SharedPreferences tasks=context.getSharedPreferences("orak-qa-recording-curation",Context.MODE_PRIVATE);
@@ -611,6 +644,19 @@ final class PhoneSelfTest {
                 cv.save(source,true);require(ChatVault.isolatedAcceptance(context,false).read(id).getString("draft").equals("New synthetic draft"),"explicit save lost to background checkpoint");
             }finally{gate.countDown();writer.await();writer.close();cv.delete(id);}
         });
+        check("CHAT-009","Ordered required request and completion commits",()->{
+            needs(reset,"fixture reset failed");String id=UUID.randomUUID().toString();ChatCheckpointWriter writer=new ChatCheckpointWriter();
+            java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),gate=new java.util.concurrent.CountDownLatch(1);java.util.concurrent.atomic.AtomicBoolean durable=new java.util.concurrent.atomic.AtomicBoolean();
+            try{JSONObject request=chatFixture(id);String first=request.toString();
+                java.util.concurrent.Future<Exception> started=writer.submitRequired(cv,first,()->{entered.countDown();try{return gate.await(5,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();return false;}},e->{});
+                require(entered.await(5,java.util.concurrent.TimeUnit.SECONDS),"request commit not queued");
+                request.getJSONArray("messages").getJSONObject(3).put("complete",true).put("content","Synthetic completed reply");
+                java.util.concurrent.Future<Exception> completed=writer.submitRequired(cv,request.toString(),()->true,e->{try{durable.set(e==null&&cv.read(id).getJSONArray("messages").getJSONObject(3).optBoolean("complete"));}catch(Exception ignored){}});
+                require(!completed.isDone(),"completion overtook pending request");gate.countDown();
+                require(started.get(5,java.util.concurrent.TimeUnit.SECONDS)==null&&completed.get(5,java.util.concurrent.TimeUnit.SECONDS)==null&&durable.get(),"required commit ordering or post-save receipt failed");
+                require(ChatVault.isolatedAcceptance(context,false).read(id).getJSONArray("messages").getJSONObject(3).getString("content").equals("Synthetic completed reply"),"latest durable reply lost");
+            }finally{gate.countDown();writer.await();writer.close();cv.delete(id);}
+        });
         check("CHAT-008","Pending deletion suppresses delayed background chat checkpoint",()->{
             needs(reset,"fixture reset failed");String id=UUID.randomUUID().toString();ChatCheckpointWriter writer=new ChatCheckpointWriter();
             SharedPreferences pending=context.getSharedPreferences("orak-qa-checkpoint-delete",Context.MODE_PRIVATE);require(pending.edit().clear().commit(),"deletion fixture reset failed");
@@ -721,6 +767,7 @@ final class PhoneSelfTest {
             lib=LocalDocuments.isolatedAcceptance(context);chat=ChatVault.isolatedAcceptance(context,false);meetings=ChatVault.isolatedAcceptance(context,true);
             final LocalDocuments vault=lib;final ChatVault cv=chat,mv=meetings;
             boolean reset=check("ISO-001","Reset isolated fixture stores",()->{vault.clear();require(cv.deleteAll()&&mv.deleteAll()&&queue.edit().clear().commit(),"fixture reset failed");require(vault.count()==0&&cv.load().length()==0&&mv.load().length()==0,"fixture store not empty");});
+            processDeathCheck(vault,reset);
             final String c=UUID.randomUUID().toString();final String launch=UUID.randomUUID().toString(),supplier=UUID.randomUUID().toString(),pilot=UUID.randomUUID().toString();
             final JSONObject launchNote=meeting(launch,"DEMO Project Lantern launch",DemoMeeting.TRANSCRIPT);
             boolean chatSaved=check("CHAT-001","Encrypted conversation save and reopen",()->{needs(reset,"fixture reset failed");JSONObject original=new JSONObject().put("id",c).put("title","QA conversation").put("messages",new JSONArray().put(new JSONObject().put("role","user").put("content","Fixture private marker").put("complete",true)));cv.save(original,true);ChatVault reopen=ChatVault.isolatedAcceptance(context,false);require(reopen.read(c).toString().equals(original.toString())&&reopen.active().equals(c),"conversation did not reopen exactly");});
@@ -853,9 +900,13 @@ final class PhoneSelfTest {
         check("ASR-001","Guided actual microphone transcription",()->{
             Boolean result=GuidedMicReceipt.result(context,context.getString(R.string.app_build_number));needs(result!=null,"requires explicit guided microphone check");require(result,"confirmed synthetic phrase not recognized");
         });
-        blocked("UI-001","Real touch and accessibility flows","requires Android UI instrumentation");
-        blocked("RES-001","Process death during live recording","requires Android lifecycle instrumentation");
-        blocked("MIG-002","Cross-package installation and restore","requires both installed packages and explicit transfer");
+        check("UI-001","Guided real library, meeting and graph navigation",()->{
+            Boolean result=GuidedUiReceipt.result(context,context.getString(R.string.app_build_number));needs(result!=null,"requires guided navigation of real screens");require(result,"confirmed navigation failed to open a production screen");
+        });
+
+        check("MIG-002","Signed peer synthetic archive transfer and restore",()->{
+            Boolean result=GuidedMigrationProbe.result(context,context.getString(R.string.app_build_number));needs(result!=null,"requires matching signed peer and explicit synthetic transfer");require(result,"confirmed synthetic cross-package restore failed");
+        });
     }
     /** In-memory fake: exercises production submission logic without credentials, sockets or public issues. */
     private static final class ReportFixture implements DefectReporter.Transport {

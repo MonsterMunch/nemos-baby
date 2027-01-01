@@ -24,13 +24,13 @@ public final class VaultRegressionTest {
 
     private void exercise(boolean meeting) throws Exception {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
-        ChatVault vault=new ChatVault(context,meeting);
+        ChatVault vault=ChatVault.isolatedAcceptance(context,meeting);
         vault.load();
-        LocalDocuments library=new LocalDocuments(context);
+        LocalDocuments library=LocalDocuments.isolatedAcceptance(context);
         int before=library.count(); // Exercises PRAGMA + HMAC + schema on real Android.
         String first=UUID.randomUUID().toString(), second=UUID.randomUUID().toString();
         String origin=(meeting?"meeting:":"chat:")+first;
-        String alias=(meeting?"nemo.meeting.v1.":"nemo.chat.v1.")+first;
+        String alias="orak.qa."+(meeting?"nemo.meeting.v1.":"nemo.chat.v1.")+first;
         String part="fixture";
         String derived=UUID.nameUUIDFromBytes(("nemo-knowledge:"+origin+":"+part)
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
@@ -38,20 +38,20 @@ public final class VaultRegressionTest {
             vault.save(record(second,meeting),false);
             vault.save(record(first,meeting),!meeting);
             library.importKnowledgeEntry(origin,part,"Regression fixture","Synthetic searchable fixture","");
-            assertEquals(before+1,new LocalDocuments(context).count());
+            assertEquals(before+1,LocalDocuments.isolatedAcceptance(context).count());
             assertNotNull(library.detail(derived));
             library.deleteOrigin(origin);
             assertTrue(vault.delete(first));
             assertTrue(vault.delete(first)); // Retry must be idempotent.
-            ChatVault reopened=new ChatVault(context,meeting);
+            ChatVault reopened=ChatVault.isolatedAcceptance(context,meeting);
             assertNull(reopened.read(first));
             assertNotNull(reopened.read(second));
             JSONArray records=reopened.load();
             for(int i=0;i<records.length();i++)assertFalse(first.equals(records.getJSONObject(i).getString("id")));
             KeyStore keys=KeyStore.getInstance("AndroidKeyStore");keys.load(null);
             assertFalse(keys.containsAlias(alias));
-            assertNull(new LocalDocuments(context).detail(derived));
-            assertEquals(before,new LocalDocuments(context).count());
+            assertNull(LocalDocuments.isolatedAcceptance(context).detail(derived));
+            assertEquals(before,LocalDocuments.isolatedAcceptance(context).count());
         } finally {
             library.deleteOrigin(origin);
             vault.delete(first);vault.delete(second);

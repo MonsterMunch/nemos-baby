@@ -6,7 +6,7 @@ import java.util.function.Consumer;
 import org.json.JSONObject;
 import android.content.SharedPreferences;
 
-/** At most one background encrypted snapshot. Explicit transitions wait before modifying/deleting storage. */
+/** Coalesced periodic snapshots, ordered required conversation commits. Explicit transitions wait before modifying/deleting storage. */
 final class ChatCheckpointWriter {
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
     private Future<?> pending;
@@ -14,13 +14,15 @@ final class ChatCheckpointWriter {
     synchronized boolean available(){return pending==null||pending.isDone();}
     synchronized boolean submit(ChatVault vault,String snapshot,BooleanSupplier allowed,Consumer<Exception> done){
         if(!available())return false;
-        pending=executor.submit(()->{
+        submitRequired(vault,snapshot,allowed,done);return true;
+    }
+    synchronized Future<Exception> submitRequired(ChatVault vault,String snapshot,BooleanSupplier allowed,Consumer<Exception> done){
+        Future<Exception> task=executor.submit(()->{
             Exception error=null;
-            try{if(allowed.getAsBoolean())vault.save(new JSONObject(snapshot),true);}
+            try{if(allowed.getAsBoolean())vault.save(new JSONObject(snapshot),true);else error=new java.io.InterruptedIOException("Chat deletion pending");}
             catch(Exception failure){error=failure;}
-            done.accept(error);
-        });
-        return true;
+            done.accept(error);return error;
+        });pending=task;return task;
     }
     void await()throws Exception{
         Future<?> task;

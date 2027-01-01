@@ -26,12 +26,13 @@ final class ChatVault {
     ChatVault(Context context,boolean meetings) throws Exception {this(context,meetings,false);}
     static ChatVault isolatedAcceptance(Context context,boolean meetings)throws Exception{return new ChatVault(context,meetings,true);}
     static ChatVault updateAcceptance(Context context)throws Exception{return new ChatVault(context,false,"update-probe");}
+    static ChatVault processAcceptance(Context context,String id)throws Exception{return new ChatVault(context,true,"process-"+validId(id));}
     private ChatVault(Context context,boolean meetings,boolean qa)throws Exception {
         this(context,meetings,qa?"qa":"");
     }
     private ChatVault(Context context,boolean meetings,String scope)throws Exception {
         this.meetings=meetings;PREFIX=(scope.isEmpty()?"":"orak."+scope+".")+(meetings?"nemo.meeting.v1.":"nemo.chat.v1.");
-        root=scope.isEmpty()?context.getFilesDir():new File(context.getFilesDir(),"qa".equals(scope)?"acceptance-sandbox":"update-probe");
+        root=scope.isEmpty()?context.getFilesDir():new File(context.getFilesDir(),"qa".equals(scope)?"acceptance-sandbox":scope.startsWith("process-")?"acceptance-process/"+scope:"update-probe");
         dir=new File(root,meetings?"meeting-vault":"chat-vault");
         if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Chat vault unavailable");
         prefs=context.getSharedPreferences((scope.isEmpty()?"":"orak-"+scope+"-")+(meetings?"meeting-vault":"chat-vault"),Context.MODE_PRIVATE);

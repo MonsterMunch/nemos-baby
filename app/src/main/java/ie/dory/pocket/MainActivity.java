@@ -88,7 +88,7 @@ public final class MainActivity extends Activity {
     private LinearLayout screenshotStrip;private ImageView screenshotPreview;private TextView screenshotStatus;private Button screenshotRead;
     private boolean imageImporting,ocrRunning;private int screenshotEpoch;
     private volatile long engineStartedAt;private volatile long engineSession;private volatile String curationTask="",curationStage="";private volatile long curationStarted,curationLastOutput;private volatile int curationDone,curationTotal,curationOutput;
-    private final ExecutorService knowledgeReader=Executors.newSingleThreadExecutor();
+    private final ExecutorService knowledgeReader=Executors.newSingleThreadExecutor();private final ExecutorService navigationReader=Executors.newSingleThreadExecutor();
     private final ExecutorService diagnosticWriter=Executors.newSingleThreadExecutor();
     private static final Object CHAT_DELETE_LOCK=new Object();private final ExecutorService chatDeletionWorker=Executors.newSingleThreadExecutor();private boolean chatDeletionRunning;private long nextChatDeletion;
     private boolean deviceSelfTestRunning,deviceSelfTestRequested,deviceSelfTestFull,selfTestRecoveryPending;
@@ -103,7 +103,7 @@ public final class MainActivity extends Activity {
     private volatile long downloadBytes;
     private volatile boolean directRetryOnResume;
     private IconButton send,mic,share;
-    private Button webChip,docsChip,modeChip;private TextView voiceChip;private boolean webNext,docsNext,libraryBusy,webRefresh,webRemember=true;private static final int PICK_WATCHED_FOLDER=307;private long nextFolderScan;private TextView meetingChip;private boolean observedMeeting;private long nextMeetingCuration,nextChatCuration;private boolean curatingMeeting,meetingQueueRecovered,chatQueueRecovered;private String curatingMeetingId="",curatingChatId="";private long nextCurationBoot;private long nextWebCuration;private long nextSemanticIndex,nextEntityIndex;private boolean entityIndexRunning;private boolean pendingOfflineTest;private static final int PICK_LOCAL_DOCUMENT=304;private String activeVoiceEngine="";
+    private Button webChip,docsChip,modeChip;private TextView voiceChip;private boolean webNext,docsNext,libraryBusy,webRefresh,webRemember=true;private static final int PICK_WATCHED_FOLDER=307;private long nextFolderScan;private TextView meetingChip;private boolean observedMeeting;private long nextMeetingCuration,nextChatCuration;private boolean curatingMeeting,meetingQueueRecovered,chatQueueRecovered;private volatile String curatingMeetingId="",curatingChatId="";private long nextCurationBoot;private long nextWebCuration;private long nextSemanticIndex,nextEntityIndex;private boolean entityIndexRunning;private boolean pendingOfflineTest;private static final int PICK_LOCAL_DOCUMENT=304;private String activeVoiceEngine="";
     private BrainView brain,heroBrain;
     private ProgressBar progress;
     private SpeechRecognizer speech;
@@ -304,6 +304,7 @@ public final class MainActivity extends Activity {
     private void receiveSharedContent(Intent intent){
         if(intent==null||intent.getType()==null)return;
         String type=intent.getType();String action=intent.getAction();
+        if(GuidedMigrationProbe.MIME.equals(type)&&Intent.ACTION_SEND.equals(action)){receiveGuidedTransfer(intent);setIntent(new Intent(this,MainActivity.class));return;}
         if(!Intent.ACTION_SEND.equals(action)&&!Intent.ACTION_SEND_MULTIPLE.equals(action))return;
         if(type.startsWith("image/")){receiveSharedScreenshot(intent);return;}
         if(busy||libraryBusy){Toast.makeText(this,"Finish the current operation, then share again",Toast.LENGTH_LONG).show();return;}
@@ -551,9 +552,12 @@ public final class MainActivity extends Activity {
         CheckBox regression=new CheckBox(this);regression.setText("Run full regression once per version while charging");regression.setChecked(prefs.getBoolean("auto_full_selftest",true));regression.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("auto_full_selftest",on).apply());body.addView(regression);
         LinearLayout runs=new LinearLayout(this);Button smoke=button("Smoke",PANEL,ACCENT),full=button("Full regression",PANEL,ACCENT),cancel=button("Stop",PANEL,MEETING_DEFERRED);runs.addView(smoke,new LinearLayout.LayoutParams(0,dp(44),1));runs.addView(full,new LinearLayout.LayoutParams(0,dp(44),1));runs.addView(cancel,new LinearLayout.LayoutParams(0,dp(44),1));body.addView(runs);smoke.setOnClickListener(v->{if(!deviceSelfTestRunning){deviceSelfTestFull=false;deviceSelfTestRequested=true;refreshSelfTestDashboard();}});full.setOnClickListener(v->{if(!deviceSelfTestRunning){deviceSelfTestFull=true;deviceSelfTestRequested=true;refreshSelfTestDashboard();}});cancel.setOnClickListener(v->{if(deviceSelfTestRunning){deviceSelfTestCancel=true;cancelCurationCall();Toast.makeText(this,"Stopping after current check; fixture cleanup follows",Toast.LENGTH_SHORT).show();}else{deviceSelfTestRequested=false;deviceSelfTestFull=false;refreshSelfTestDashboard();}});
         Button guidedMic=button("Guided microphone acceptance",PANEL,ACCENT);body.addView(guidedMic,new LinearLayout.LayoutParams(-1,dp(44)));guidedMic.setOnClickListener(v->showGuidedMicAcceptance());
+        Button guidedUi=button("Guided navigation acceptance",PANEL,ACCENT);body.addView(guidedUi,new LinearLayout.LayoutParams(-1,dp(44)));
+        Button guidedTransfer=button("Cross-package synthetic transfer",PANEL,ACCENT);body.addView(guidedTransfer,new LinearLayout.LayoutParams(-1,dp(44)));guidedTransfer.setOnClickListener(v->startGuidedTransfer());
         selfTestDefectButton=button("Captured defects",PANEL,MEETING_DEFERRED);body.addView(selfTestDefectButton,new LinearLayout.LayoutParams(-1,dp(56)));selfTestDefectButton.setOnClickListener(v->showDefectInbox());
         selfTestRows=new LinearLayout(this);selfTestRows.setOrientation(1);ScrollView scroll=new ScrollView(this);scroll.addView(selfTestRows);body.addView(scroll,new LinearLayout.LayoutParams(-1,dp(360)));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Device self-tests").setView(body).setNegativeButton("Close",null).setNeutralButton("Copy report",null).create();
+        guidedUi.setOnClickListener(v->{new AlertDialog.Builder(this).setTitle("Actual navigation acceptance").setMessage("For the next 15 minutes, open Meetings from the main screen, open Encyclopaedia and explore the graph. Only screen success/failure flags will be retained. No source text, names or screenshots are captured.").setNegativeButton("Cancel",null).setPositiveButton("Start",(d,w)->{if(GuidedUiReceipt.arm(this,getString(R.string.app_build_number))){dialog.dismiss();Toast.makeText(this,"Open Meetings, Encyclopaedia and Explore graph",Toast.LENGTH_LONG).show();}}).show();});
         dialog.setOnDismissListener(x->{selfTestRows=null;selfTestSummary=null;selfTestDefectButton=null;renderedSelfTestList=null;renderedSelfTestLines.clear();});dialog.show();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(x->copyFeedback("ORAK device self-tests · version "+prefs.getString("selftest_version",getString(R.string.app_build_number))+"\n"+currentSelfTestReport()));
         refreshSelfTestDashboard();
@@ -943,15 +947,17 @@ public final class MainActivity extends Activity {
         queueKnowledgeAction(()->{newChat();if(java.util.regex.Pattern.compile("(?i)\\b(?:demo|fictional)\\b").matcher(q).find()){put(currentChat,"demoKnowledge",true);saveChats();}docsNext=true;webNext=false;controls();startRequest(q,null);});
     }
     private String libraryPrefill(){return !lastLibraryQuery.isEmpty()?lastLibraryQuery.replaceFirst("(?i)^demo\\s+",""):!suggestedKnowledgeTerm.isEmpty()?"What do I know about "+suggestedKnowledgeTerm+"?":"";}
+    private AlertDialog navigationLoading(String title){return new AlertDialog.Builder(this).setTitle(title).setMessage("Loading locally…").setNegativeButton("Cancel",null).show();}
+    private void observeNavigation(int screen,boolean success){if(GuidedUiReceipt.observe(this,getString(R.string.app_build_number),screen,success))Toast.makeText(this,"Navigation acceptance receipt updated · run device checks",Toast.LENGTH_SHORT).show();}
     private void showDocumentLibrary(){showDocumentLibrary(0);}
     private void showDocumentLibrary(int requestedOffset){
-        knowledgeReader.execute(()->{
-            JSONArray list=null;int total=0,offset=0,questions=0;String suggestion="",meetingCoverage="Meeting source coverage unavailable";try{synchronized(LocalDocuments.class){LocalDocuments library=new LocalDocuments(this);questions=library.pendingEntityQuestions();total=library.count();offset=Math.min(requestedOffset,Math.max(0,((total-1)/40)*40));list=library.summaries(offset,40);try{meetingCoverage=MeetingSourceIndex.coverage(this,library);}catch(Exception ignored){}try{JSONArray nodes=library.graphNodes("",-1,0,false);for(int i=0;i<nodes.length();i++){JSONObject node=nodes.optJSONObject(i);String label=node.optString("alias",node.optString("label"));if(label.length()>=3&&label.length()<=80&&!label.contains("\n")){suggestion=label;break;}}}catch(Exception ignored){}}}catch(Exception e){log("Document library load failed: "+e.getClass().getSimpleName());}
-            final JSONArray docs=list;final String suggested=suggestion,coverage=meetingCoverage;final int all=total,page=offset,pendingQuestions=questions;runOnUiThread(()->{if(closed||!foreground)return;
-                if(docs==null){new AlertDialog.Builder(this).setTitle("Encrypted library unavailable").setMessage("Your original encrypted files have been retained. Check available storage and device unlock, then retry. Diagnostics contain the error type, not document contents.").setNegativeButton("Close",null).setNeutralButton("Logs",(d,w)->showLogs()).setPositiveButton("Retry",(d,w)->showDocumentLibrary()).show();return;}
+        AlertDialog loading=navigationLoading("Opening offline encyclopaedia");
+        navigationReader.execute(()->{
+            JSONArray list=null;int total=0,offset=0,questions=0;try{synchronized(LocalDocuments.class){LocalDocuments library=new LocalDocuments(this);questions=library.pendingEntityQuestions();total=library.count();offset=Math.min(requestedOffset,Math.max(0,((total-1)/40)*40));list=library.summaries(offset,40);}}catch(Exception e){log("Document library load failed: "+e.getClass().getSimpleName());}
+            final JSONArray docs=list;final int all=total,page=offset,pendingQuestions=questions;runOnUiThread(()->{if(!loading.isShowing())return;loading.dismiss();if(closed||!foreground)return;
+                if(docs==null){observeNavigation(GuidedUiReceipt.LIBRARY,false);new AlertDialog.Builder(this).setTitle("Encrypted library unavailable").setMessage("Your original encrypted files have been retained. Check available storage and device unlock, then retry. Diagnostics contain the error type, not document contents.").setNegativeButton("Close",null).setNeutralButton("Logs",(d,w)->showLogs()).setPositiveButton("Retry",(d,w)->showDocumentLibrary()).show();return;}
                 LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));
-                suggestedKnowledgeTerm=suggested;
-                form.addView(text(all+" sources · private, on-device",13,MUTED));form.addView(text(coverage,13,ACCENT));
+                form.addView(text(all+" sources · private, on-device",13,MUTED));TextView coverage=text("Meeting source coverage · calculating…",13,ACCENT);form.addView(coverage);
                 EditText question=new EditText(this);question.setHint("Ask about your meetings, chats or documents");question.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);question.setMinLines(2);question.setText(libraryPrefill());question.selectAll();addVoiceField(form,question);CheckBox demoScope=new CheckBox(this);demoScope.setText("Search fictional demo meetings and sources only");demoScope.setChecked(demoLibraryScope);demoScope.setOnCheckedChangeListener((v,on)->demoLibraryScope=on);form.addView(demoScope);
                 LinearLayout actions=new LinearLayout(this);Button ask=button("Ask AI",ACCENT,BG),find=button("Find sources",PANEL,ACCENT);actions.addView(ask,new LinearLayout.LayoutParams(0,dp(46),1));actions.addView(find,new LinearLayout.LayoutParams(0,dp(46),1));form.addView(actions);
                 Button demoQuestion=button("Learn with sample knowledge",PANEL,MEETING_DEMO);form.addView(demoQuestion,new LinearLayout.LayoutParams(-1,dp(44)));
@@ -966,7 +972,8 @@ public final class MainActivity extends Activity {
                 ScrollView listView=new ScrollView(this);listView.addView(form);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Offline encyclopaedia").setView(listView).setNegativeButton("Close",null).setPositiveButton("Import files",(d,w)->chooseLocalDocument()).create();
                 demoQuestion.setOnClickListener(v->{dialog.dismiss();showGuidedExamples();});ask.setOnClickListener(v->{String q=question.getText().toString().trim();if(q.isEmpty()){question.setError("Ask a question");return;}dialog.dismiss();askLocalKnowledge(scopedLibraryQuestion(q,demoScope.isChecked()));});find.setOnClickListener(v->{String q=question.getText().toString().trim();if(q.isEmpty()){question.setError("Enter search terms");return;}dialog.dismiss();performLibrarySearch(scopedLibraryQuestion(q,demoScope.isChecked()));});manage.setOnClickListener(v->{dialog.dismiss();showLibraryManagement(page);});prev.setOnClickListener(v->{dialog.dismiss();showDocumentLibrary(page-40);});next.setOnClickListener(v->{dialog.dismiss();showDocumentLibrary(page+40);});
                 for(int i=0;i<deletes.size();i++){final JSONObject doc=docs.optJSONObject(i);deletes.get(i).setOnClickListener(v->{dialog.dismiss();confirmDocumentDeletion(doc.optString("id"),doc.optString("name"));});}
-                dialog.show();
+                dialog.show();observeNavigation(GuidedUiReceipt.LIBRARY,dialog.isShowing());
+                knowledgeReader.execute(()->{String value="Meeting source coverage unavailable";try{value=MeetingSourceIndex.coverage(this,new LocalDocuments(this));}catch(Exception ignored){}final String result=value;runOnUiThread(()->{if(!closed&&dialog.isShowing())setTextIfChanged(coverage,result);});});
             });
         });
     }
@@ -1117,11 +1124,11 @@ public final class MainActivity extends Activity {
     }
     private void showGraphNodes(String query){showGraphNodes(query,-1,0,query.toLowerCase(Locale.ROOT).contains("demo"));}
     private void showGraphNodes(String query,int kind,int days,boolean demo){
-        lastGraphQuery=query;lastGraphDemo=demo;
-        knowledgeReader.execute(()->{JSONArray rows=null;try{LocalDocuments lib=new LocalDocuments(this);if(!demo){lib.indexEntityBatch(2);lib.indexGraphBatch(4);}rows=lib.graphNodes(query,kind,days,demo);log("Knowledge graph explorer · source nodes loaded="+rows.length());}catch(Exception e){log("Graph browse deferred · "+e.getClass().getSimpleName());}final JSONArray found=rows;runOnUiThread(()->{
-            if(closed||!foreground)return;if(found==null){Toast.makeText(this,"Knowledge graph unavailable",Toast.LENGTH_SHORT).show();return;}
+        lastGraphQuery=query;lastGraphDemo=demo;AlertDialog loading=navigationLoading("Opening knowledge graph");
+        navigationReader.execute(()->{JSONArray rows=null;try{LocalDocuments lib=new LocalDocuments(this);if(!demo){lib.indexEntityBatch(2);lib.indexGraphBatch(4);}rows=lib.graphNodes(query,kind,days,demo);log("Knowledge graph explorer · source nodes loaded="+rows.length());}catch(Exception e){log("Graph browse deferred · "+e.getClass().getSimpleName());}final JSONArray found=rows;runOnUiThread(()->{
+            if(!loading.isShowing())return;loading.dismiss();if(closed||!foreground)return;if(found==null){observeNavigation(GuidedUiReceipt.GRAPH,false);Toast.makeText(this,"Knowledge graph unavailable",Toast.LENGTH_SHORT).show();return;}
             String[] labels=new String[found.length()];for(int i=0;i<labels.length;i++){JSONObject m=found.optJSONObject(i);labels[i]=graphLabel(m)+" · "+m.optString("kind")+"\n"+m.optString("title")+" · "+m.optString("location")+(m.optLong("observedAt")>0?" · "+new Date(m.optLong("observedAt")):"");}
-            AlertDialog.Builder d=new AlertDialog.Builder(this).setTitle((demo?"DEMO · ":"")+"Knowledge graph · "+labels.length+" mentions").setNegativeButton("Close",null).setNeutralButton("Timeline",(x,w)->showClaimTimeline(query,demo)).setPositiveButton("Search",(x,w)->showGraphSearch());if(labels.length==0)d.setMessage("No indexed source mentions match yet. Try another filter or allow background indexing to finish.");else d.setItems(labels,(x,w)->showGraphNode(found.optJSONObject(w).optLong("row")));d.show();
+            AlertDialog.Builder d=new AlertDialog.Builder(this).setTitle((demo?"DEMO · ":"")+"Knowledge graph · "+labels.length+" mentions").setNegativeButton("Close",null).setNeutralButton("Timeline",(x,w)->showClaimTimeline(query,demo)).setPositiveButton("Search",(x,w)->showGraphSearch());if(labels.length==0)d.setMessage("No indexed source mentions match yet. Try another filter or allow background indexing to finish.");else d.setItems(labels,(x,w)->showGraphNode(found.optJSONObject(w).optLong("row")));AlertDialog visible=d.show();observeNavigation(GuidedUiReceipt.GRAPH,visible.isShowing());
         });});
     }
     private void showClaimTimeline(String query,boolean demo){
@@ -1555,10 +1562,11 @@ public final class MainActivity extends Activity {
         final Bubble result;
         if(retry==null){bubble(true,q);result=bubble(false,"Processing prompt…");}
         else {result=retry;put(result.record,"previousAttempt",result.record.optString("content",""));put(result.record,"previousReasoning",result.record.optString("reasoning",""));put(result.record,"pending",true);put(result.record,"complete",false);put(result.record,"model",MODEL_NAMES[requestModel]);put(result.record,"content","Processing prompt…");put(result.record,"reasoning","");result.started=now();put(result.record,"time",result.started);result.meta.setText(MODEL_NAMES[requestModel]+" · "+result.started);put(result.record,"meta",result.meta.getText().toString());result.thought.setVisibility(View.GONE);result.body.setText("Retrying…");touchChat();log("Retry prepared incomplete request");}
-        put(result.record,"webSearch",useWeb);result.record.remove("webSources");result.record.remove("docSources");displayWebSources(result,null);touchChat();saveChats();pending=result;startGenerationProtection();state(useWeb?"Searching web…":useDocs?"Searching local documents…":"Thinking · 00:00",BrainView.THINK);
+        put(result.record,"webSearch",useWeb);result.record.remove("webSources");result.record.remove("docSources");displayWebSources(result,null);touchChat();final Future<Exception> requestCheckpoint=saveRequiredChatAsync(null);pending=result;startGenerationProtection();state(useWeb?"Searching web…":useDocs?"Searching local documents…":"Thinking · 00:00",BrainView.THINK);
         worker.execute(()->{
             StringBuilder answer=new StringBuilder(),reasoning=new StringBuilder();HttpURLConnection c=null;long firstAt=0,lastPaint=0,lastThoughtPaint=0;boolean complete=false;String finish="none";int attempt=0;int completionTokens=-1;int budgetUsed=initialMaxTokens;
             try{
+                Exception checkpointError=requestCheckpoint.get(15,java.util.concurrent.TimeUnit.SECONDS);if(checkpointError!=null)throw new IOException("Encrypted chat checkpoint failed",checkpointError);if(cancelRequested||closed)throw new InterruptedIOException("Request cancelled before inference");
                 String linkGuidance="\nOffline mode prevents live browsing, not giving links. Provide a known URL as a clickable Markdown link. If uncertain, give a clearly labelled search URL or state uncertainty; never claim an unverified link was checked.";
                 String effectivePrompt=prompt+linkGuidance,question=q;
                 if(useWeb){
@@ -1637,11 +1645,11 @@ public final class MainActivity extends Activity {
                 String timing=MODEL_NAMES[requestModel]+" · "+result.started+" · "+(useWeb?"Web · ":useDocs?"Docs · ":"")+(thinking&&attempt==1?"Reasoning":"Fast")+" · first "+seconds(firstAt-requestStarted)+" · total "+seconds(SystemClock.elapsedRealtime()-requestStarted);
                 boolean truncated="length".equals(finish);String finalAnswer=answer.toString(),finalThought=reasoning.toString();
                 final long elapsed=SystemClock.elapsedRealtime()-requestStarted,firstDelay=firstAt-requestStarted;final int tokensObserved=completionTokens;final boolean reasoned=thinking&&attempt==1;
-                runOnUiThread(()->{if(!closed){history.add(userMessage);history.add(assistantMessage);result.meta.setText(timing+(truncated?" · token limit":""));renderMarkdown(result.body,finalAnswer+(truncated?"\n\n[Response reached token limit — increase in Model settings or ask to continue]":""));if(!finalThought.isEmpty()){result.thought.setVisibility(View.VISIBLE);renderMarkdown(result.thought,"**Model reasoning**\n\n"+finalThought);put(result.record,"reasoning",finalThought);}recordMetrics(requestModel,requestThreads,reasoned,firstDelay,elapsed,finalAnswer.length(),tokensObserved,truncated?"length":"complete",q,finalAnswer,temperature,maxTokens,styleBenchmark);scrollToBottom();put(result.record,"content",finalAnswer);put(result.record,"meta",result.meta.getText().toString());put(result.record,"pending",false);put(result.record,"complete",true);touchChat();saveChats();if(!styleBenchmark)queueChat(currentChat);if(foreground&&getPreferences(MODE_PRIVATE).getBoolean("auto_read_reply",false))speakReply(finalAnswer);}});state("Ready · offline",BrainView.IDLE);
+                runOnUiThread(()->{if(!closed){history.add(userMessage);history.add(assistantMessage);result.meta.setText(timing+(truncated?" · token limit":""));renderMarkdown(result.body,finalAnswer+(truncated?"\n\n[Response reached token limit — increase in Model settings or ask to continue]":""));if(!finalThought.isEmpty()){result.thought.setVisibility(View.VISIBLE);renderMarkdown(result.thought,"**Model reasoning**\n\n"+finalThought);put(result.record,"reasoning",finalThought);}recordMetrics(requestModel,requestThreads,reasoned,firstDelay,elapsed,finalAnswer.length(),tokensObserved,truncated?"length":"complete",q,finalAnswer,temperature,maxTokens,styleBenchmark);scrollToBottom();put(result.record,"content",finalAnswer);put(result.record,"meta",result.meta.getText().toString());put(result.record,"pending",false);put(result.record,"complete",true);touchChat();saveRequiredChatAsync(styleBenchmark?null:this::queueChat);if(foreground&&getPreferences(MODE_PRIVATE).getBoolean("auto_read_reply",false))speakReply(finalAnswer);}});state("Ready · offline",BrainView.IDLE);
             }catch(Exception e){
                 log("Request failed · "+e.getClass().getSimpleName()+" · finish="+finish+" · events="+streamEvents+" · answerChars="+answerChars+" · reasoningChars="+reasoningChars+" · attempt="+attempt);
                 String why=cancelRequested?cancellation:"Response failed: "+e.getMessage();String partial=answer.toString();final long failureElapsed=SystemClock.elapsedRealtime()-requestStarted;final long failureFirst=firstAt==0?-1:firstAt-requestStarted;final int failureBudget=budgetUsed;final String outcome=cancelRequested&&"Stopped".equals(cancellation)?"stopped":"failed";String timing=MODEL_NAMES[requestModel]+" · "+result.started+" · "+seconds(SystemClock.elapsedRealtime()-requestStarted);
-                runOnUiThread(()->{if(!closed){result.meta.setText(timing);recordMetrics(requestModel,requestThreads,thinking,failureFirst,failureElapsed,partial.length(),-1,outcome,q,partial,temperature,failureBudget,styleBenchmark);renderMarkdown(result.body,partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"content",partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"meta",timing);put(result.record,"pending",false);touchChat();saveChats();offerRetry(result);}});
+                runOnUiThread(()->{if(!closed){result.meta.setText(timing);recordMetrics(requestModel,requestThreads,thinking,failureFirst,failureElapsed,partial.length(),-1,outcome,q,partial,temperature,failureBudget,styleBenchmark);renderMarkdown(result.body,partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"content",partial.isEmpty()?why:partial+"\n\n"+why);put(result.record,"meta",timing);put(result.record,"pending",false);touchChat();saveRequiredChatAsync(null);offerRetry(result);}});
                 state(why,BrainView.ERROR);
             }finally{
                 if(c!=null)c.disconnect();active=null;boolean restart=cancelRequested||(attempt>0&&(!complete||answer.toString().trim().isEmpty()));
@@ -1662,6 +1670,16 @@ public final class MainActivity extends Activity {
                 if(error!=null){chatDirty=true;warnChatSave(error);}else saveWarning=false;
             }))){chatSaveEpoch=epoch;chatDirty=false;chatSavedAt=SystemClock.elapsedRealtime();}
         }catch(Exception e){warnChatSave(e);}
+    }
+    private Future<Exception> saveRequiredChatAsync(java.util.function.Consumer<JSONObject> durable){
+        if(currentChat==null||!vaultReady||chatDeletePending(currentChat.optString("id")))return CompletableFuture.completedFuture(new IOException("Chat storage unavailable or deletion pending"));
+        final String id=currentChat.optString("id");final ChatVault storage=vault;final long epoch=++chatSaveEpoch;
+        put(currentChat,"draft",input.getText().toString());final String snapshot=currentChat.toString();chatDirty=false;chatSavedAt=SystemClock.elapsedRealtime();
+        return chatCheckpoints.submitRequired(storage,snapshot,()->!chatDeletePending(id),error->{
+            // Queue completed turns only after their encrypted record is committed, using an immutable snapshot.
+            if(error==null&&durable!=null)try{durable.accept(new JSONObject(snapshot));}catch(Exception e){log("Chat curation queue receipt failed · "+e.getClass().getSimpleName());}
+            ui.post(()->{if(closed||epoch!=chatSaveEpoch||currentChat==null||!id.equals(currentChat.optString("id")))return;if(error!=null){chatDirty=true;warnChatSave(error);}else saveWarning=false;});
+        });
     }
     private void warnChatSave(Exception e){log("Encrypted chat save failed: "+e.getClass().getSimpleName());chatSavedAt=SystemClock.elapsedRealtime();if(!saveWarning){saveWarning=true;Toast.makeText(this,"Chat could not be saved securely. Keep the app open.",Toast.LENGTH_LONG).show();}}
     private void saveChats(){
@@ -2004,10 +2022,11 @@ public final class MainActivity extends Activity {
         item.setContentDescription(meetingTitle(row)+" · "+meetingListStatus(row)+" · "+meetingDate(row)+" · long press to rename · swipe to delete");
     }
     private void showSavedMeetings(){
-        imageWorker.execute(()->{JSONArray data=null;try{data=new ChatVault(this,true).load();}catch(Exception e){log("Meeting vault unavailable · "+e.getClass().getSimpleName());}
-            final JSONArray notes=data;runOnUiThread(()->{if(closed||!foreground)return;if(notes==null){Toast.makeText(this,"Meeting notes unavailable",Toast.LENGTH_LONG).show();return;}
+        AlertDialog loading=navigationLoading("Opening saved meetings");
+        navigationReader.execute(()->{JSONArray data=null;try{data=new ChatVault(this,true).load();}catch(Exception e){log("Meeting vault unavailable · "+e.getClass().getSimpleName());}
+            final JSONArray notes=data;runOnUiThread(()->{if(!loading.isShowing())return;loading.dismiss();if(closed||!foreground)return;if(notes==null){observeNavigation(GuidedUiReceipt.MEETINGS,false);Toast.makeText(this,"Meeting notes unavailable",Toast.LENGTH_LONG).show();return;}
                 ArrayList<JSONObject> rows=new ArrayList<>();int legacy=0;for(int i=0;i<notes.length();i++){JSONObject item=notes.optJSONObject(i);if(item==null)continue;if(isKnownDemo(item)){legacy++;continue;}rows.add(item);}final int legacyCount=legacy;rows.sort((a,b)->Long.compare(b.optLong("created",b.optLong("updated")),a.optLong("created",a.optLong("updated"))));
-                if(rows.isEmpty()&&legacyCount==0){new AlertDialog.Builder(this).setTitle("Saved meetings").setMessage("No transcripts yet").setNeutralButton("Add demo",(d,w)->addDemoMeeting()).setPositiveButton("Close",null).show();return;}
+                if(rows.isEmpty()&&legacyCount==0){AlertDialog empty=new AlertDialog.Builder(this).setTitle("Saved meetings").setMessage("No transcripts yet").setNeutralButton("Add demo",(d,w)->addDemoMeeting()).setPositiveButton("Close",null).show();observeNavigation(GuidedUiReceipt.MEETINGS,empty.isShowing());return;}
                 LinearLayout list=new LinearLayout(this);list.setOrientation(1);list.setPadding(dp(16),dp(8),dp(16),dp(8));list.setBackgroundColor(BG);ScrollView scroll=new ScrollView(this);scroll.addView(list);
                 AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Saved meetings").setView(scroll).setNegativeButton("Close",null).setNeutralButton("Refresh",(d,w)->showSavedMeetings()).setPositiveButton("Add demo",(d,w)->addDemoMeeting()).create();
                 if(legacyCount>0){Button cleanup=button("Remove "+legacyCount+" hidden legacy Project Lantern sample(s)",PANEL,MEETING_DEMO);list.addView(cleanup,new LinearLayout.LayoutParams(-1,dp(54)));cleanup.setOnClickListener(v->confirmLegacyDemoCleanup(dialog,legacyCount));}list.addView(text("Swipe left or right to delete a meeting.",12,MUTED));
@@ -2025,13 +2044,14 @@ public final class MainActivity extends Activity {
                     item.setOnClickListener(v->{dialog.dismiss();showMeetingNote(state[0]);});item.setOnLongClickListener(v->{renameMeeting(state[0],dialog);return true;});attachMeetingSwipe(item,()->confirmMeetingDelete(id,dialog));Button delete=button("Delete",PANEL,MEETING_DEFERRED);delete.setContentDescription("Delete meeting");item.addView(delete,new LinearLayout.LayoutParams(-2,dp(44)));delete.setOnClickListener(v->confirmMeetingDelete(id,dialog));
                     LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(7);list.addView(item,params);
                 }
-                dialog.show();
-                ui.postDelayed(new Runnable(){public void run(){if(closed||!dialog.isShowing())return;imageWorker.execute(()->{
-                    JSONArray fresh=null;try{fresh=new ChatVault(MainActivity.this,true).load();}catch(Exception ignored){}final JSONArray updated=fresh;runOnUiThread(()->{if(closed||!dialog.isShowing())return;
-                        if(updated!=null)for(int i=0;i<updated.length();i++){JSONObject row=updated.optJSONObject(i);if(row==null)continue;String id=row.optString("id");JSONObject[] state=current.get(id);if(state!=null){state[0]=row;live.get(id).run();}}
-                        ui.postDelayed(this,2500);
+                dialog.show();observeNavigation(GuidedUiReceipt.MEETINGS,dialog.isShowing());
+                ui.postDelayed(new Runnable(){String previous="";public void run(){if(closed||!dialog.isShowing())return;String active=curatingMeetingId;
+                    Set<String> wanted=new LinkedHashSet<>();if(current.containsKey(active))wanted.add(active);if(current.containsKey(previous))wanted.add(previous);previous=active;
+                    if(wanted.isEmpty()){ui.postDelayed(this,2500);return;}
+                    navigationReader.execute(()->{ArrayList<JSONObject> updated=new ArrayList<>();try{ChatVault storage=new ChatVault(MainActivity.this,true);for(String id:wanted){JSONObject row=storage.read(id);if(row!=null)updated.add(row);}}catch(Exception ignored){}
+                        runOnUiThread(()->{if(closed||!dialog.isShowing())return;for(JSONObject row:updated){String id=row.optString("id");JSONObject[] state=current.get(id);if(state!=null){state[0]=row;live.get(id).run();}}ui.postDelayed(this,2500);});
                     });
-                });}},2500);
+                }},2500);
             });
         });
     }
@@ -2651,6 +2671,26 @@ public final class MainActivity extends Activity {
         tts.stop();int max=Math.min(3000,android.speech.tts.TextToSpeech.getMaxSpeechInputLength()),index=0;for(String part:OfflineSpeech.chunks(value,max)){int result=tts.speak(part,index++==0?android.speech.tts.TextToSpeech.QUEUE_FLUSH:android.speech.tts.TextToSpeech.QUEUE_ADD,null,UUID.randomUUID().toString());if(result==android.speech.tts.TextToSpeech.ERROR){Toast.makeText(this,"Offline playback failed",Toast.LENGTH_SHORT).show();break;}}
 
     }
+    private void startGuidedTransfer(){
+        if(!GuidedMigrationProbe.sameBuild(this,getString(R.string.app_build_number))){Toast.makeText(this,"Install the matching signed ORAK peer package first",Toast.LENGTH_LONG).show();return;}
+        if(busy||libraryBusy||deviceSelfTestRunning||listening||MeetingService.active){Toast.makeText(this,"Finish current work before synthetic transfer",Toast.LENGTH_SHORT).show();return;}
+        new AlertDialog.Builder(this).setTitle("Cross-package acceptance").setMessage("Send only a synthetic encrypted source to the other signed ORAK package. No personal documents, chats, settings or credentials are included.").setNegativeButton("Cancel",null).setPositiveButton("Create and send",(d,w)->{
+            if(busy||libraryBusy||deviceSelfTestRunning||listening||MeetingService.active)return;libraryBusy=true;controls();String version=getString(R.string.app_build_number);
+            imageWorker.execute(()->{android.net.Uri uri=null;try{uri=GuidedMigrationProbe.create(this,version);}catch(Exception e){log("Synthetic transfer preparation failed · "+e.getClass().getSimpleName());}
+                final android.net.Uri prepared=uri;runOnUiThread(()->{libraryBusy=false;if(closed)return;controls();if(prepared==null){Toast.makeText(this,"Could not create synthetic transfer",Toast.LENGTH_LONG).show();return;}
+                    try{Intent send=new Intent(Intent.ACTION_SEND).setClassName(GuidedMigrationProbe.peer(this),"ie.dory.pocket.MainActivity").setType(GuidedMigrationProbe.MIME).putExtra(Intent.EXTRA_STREAM,prepared).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);send.setClipData(ClipData.newUri(getContentResolver(),"Synthetic ORAK transfer",prepared));startActivity(send);}catch(Exception e){Toast.makeText(this,"Signed peer unavailable",Toast.LENGTH_LONG).show();}
+                });});
+        }).show();
+    }
+    private void receiveGuidedTransfer(Intent incoming){
+        android.net.Uri uri=incoming.getParcelableExtra(Intent.EXTRA_STREAM);
+        if(!GuidedMigrationProbe.sameBuild(this,getString(R.string.app_build_number))||!GuidedMigrationProbe.validProvider(this,uri)||busy||libraryBusy||deviceSelfTestRunning||listening||MeetingService.active){Toast.makeText(this,"Synthetic transfer unavailable or work active",Toast.LENGTH_LONG).show();return;}
+        new AlertDialog.Builder(this).setTitle("Verify synthetic cross-package transfer").setMessage("Validate the signed peer's synthetic encrypted archive in isolated fixture storage. No personal data will be imported or modified.").setNegativeButton("Cancel",null).setPositiveButton("Verify",(d,w)->{
+            if(busy||libraryBusy||deviceSelfTestRunning||listening||MeetingService.active)return;libraryBusy=true;controls();String version=getString(R.string.app_build_number);
+            imageWorker.execute(()->{boolean ok=false;try{GuidedMigrationProbe.verify(this,uri,version);ok=true;}catch(Exception e){log("Synthetic transfer verification failed · "+e.getClass().getSimpleName());}
+                final boolean passed=ok;boolean saved=GuidedMigrationProbe.save(this,version,passed);runOnUiThread(()->{libraryBusy=false;if(closed)return;controls();if(saved){deviceSelfTestRequested=true;deviceSelfTestFull=false;}Toast.makeText(this,saved?(passed?"Synthetic cross-package receipt saved":"Synthetic cross-package failure receipt saved"):"Could not save transfer receipt",Toast.LENGTH_LONG).show();});});
+        }).show();
+    }
     private EditText guidedMicField,pendingDialogPermissionField;private Button pendingDialogPermissionButton,guidedMicConfirm;private TextView guidedMicStatus;private Boolean guidedMicResult;
     private void showGuidedMicAcceptance(){
         if(deviceSelfTestRunning||busy||libraryBusy||listening||MeetingService.active){Toast.makeText(this,"Finish current work before microphone acceptance",Toast.LENGTH_SHORT).show();return;}
@@ -2742,5 +2782,5 @@ public final class MainActivity extends Activity {
     private void startGenerationProtection(){if(!foreground)return;try{startForegroundService(new Intent(this,GenerationService.class));log("Generation foreground service requested");}catch(Exception e){log("Foreground generation protection unavailable: "+e.getClass().getSimpleName());}}
     private void stopGenerationProtection(){try{stopService(new Intent(this,GenerationService.class));}catch(Exception ignored){}}
     private void stopEngine(){Process p=engine;if(p!=null)p.destroyForcibly();engine=null;ready=false;}
-    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();chatCheckpoints.close();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;cancelCurationCall();stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();chatDeletionWorker.shutdown();imageWorker.shutdownNow();knowledgeReader.shutdownNow();diagnosticWriter.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();chatCheckpoints.close();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;cancelCurationCall();stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();chatDeletionWorker.shutdown();imageWorker.shutdownNow();knowledgeReader.shutdownNow();navigationReader.shutdownNow();diagnosticWriter.shutdownNow();super.onDestroy();}
 }
