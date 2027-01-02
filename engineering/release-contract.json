@@ -1,287 +1,103 @@
 {
   "schema": 1,
-  "previous_release": "android-build-101",
+  "previous_release": "android-build-111",
   "issues": [
     {
-      "number": 148,
-      "summary": "The release contract and independent publisher enforce actual GitHub backlog, issue-linked changed source, traceability, fault receipt catalogue, signed artifact identity and explicit publication hold. Empty backlog is valid only when genuinely empty on GitHub. CI evidence confirmed publication, stale-inventory rejection and maintenance hold.",
+      "number": 151,
+      "summary": "Serialize all AtomicFile operations with shared chat/meeting vault locks, separate synthetic locks, and no new framework. Four deterministic staged-save versus read/delete checks cover both vault types; commit identity verification preserved. Physical results pending.",
       "checks": [
-        "UI-010",
-        "LLM-004",
-        "RAG-004"
-      ],
-      "paths": [
-        "engineering/release-contract.json",
-        "scripts/engineering-release-gate.py",
-        "scripts/check-onboard-traceability.py",
-        ".github/workflows/release.yml"
-      ]
-    },
-    {
-      "number": 136,
-      "summary": "Ordered inactive edits acknowledge only durable writes; backup/install checkpoints and verification are asynchronous, restored chats are read off-main. Local handler acknowledgement and queued-input latency complement existing inference metrics. Dirty lifecycle durability remains synchronous; physical latency pending.",
-      "checks": [
-        "CHAT-009",
+        "CHAT-011",
         "CHAT-007",
-        "UI-011",
-        "CHAT-010",
-        "UI-012",
-        "DEF-012"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/ChatCheckpointWriter.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "app/src/main/java/ie/dory/pocket/DefectJournal.java"
-      ]
-    },
-    {
-      "number": 133,
-      "summary": "Specific original arithmetic regression closed on phone-generated v88 LLM-001 PASS-after-v83-failure receipt (1161ms). Current native recovery retains bounded wake protection, real hard deadline and same-profile retry; shared startup waits for old child exit. New LLM-005 verifies actual interrupted native request and restart on the next physical-device run.",
-      "checks": [
-        "LLM-001",
-        "LLM-004",
-        "ISO-004",
-        "LLM-005"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/SelfTestSchedule.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "scripts/engineering-release-gate.py"
-      ]
-    },
-    {
-      "number": 145,
-      "summary": "Engine recovery retry respects the existing charging, readiness, explicit stop and profile ordering policies; a retry cannot recur endlessly within a version.",
-      "checks": [
-        "ISO-004",
-        "ISO-005"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/SelfTestSchedule.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
-      ]
-    },
-    {
-      "number": 150,
-      "summary": "Encrypted vault saves explicitly sync and verify newly committed base-file identity before acknowledging success; isolated AtomicFile start-write and rename failures must reject the receipt and preserve recovery bytes.",
-      "checks": [
-        "CHAT-007",
-        "CHAT-009",
         "CHAT-010"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/ChatVault.java",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "scripts/engineering-release-gate.py"
-      ]
-    },
-    {
-      "number": 146,
-      "summary": "45 controlled fault cases (39 smoke, 6 full-only); add two ordered encrypted write faults, two reporting consent faults and three prerequisite scheduling scenarios. Exact detection receipts required; no device pass claimed.",
-      "checks": [
-        "CHAT-007",
-        "CHAT-010",
-        "ISO-004",
-        "UI-010",
-        "UPD-004",
-        "LLM-005",
-        "CHAT-009",
-        "DEF-006"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
         "scripts/engineering-release-gate.py",
-        "app/src/main/java/ie/dory/pocket/UpdateEvidence.java",
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/DefectReporter.java",
-        "app/src/main/java/ie/dory/pocket/SelfTestSchedule.java"
+        "engineering/release-contract.json"
       ]
-    },
-    {
-      "number": 147,
-      "summary": "Worker-only startup reader preserves healthy records in a partially unreadable vault; a fully unreadable vault remains fail-closed without modifying encrypted files.",
-      "checks": [
-        "CHAT-010",
-        "CHAT-007"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "app/src/main/java/ie/dory/pocket/ChatVault.java"
-      ]
-    },
-    {
-      "number": 137,
-      "summary": "Extend existing updater, rendering and storage checks with isolated ordered inactive-record edits, active selection preservation, rejected writes, durable retry and superseded APK receipts. Physical touch and upgrade still pending.",
-      "checks": [
-        "UI-012",
-        "UI-003",
-        "UPD-002",
-        "UPD-004",
-        "UPD-005",
-        "DEF-003",
-        "RAG-009",
-        "DOC-006",
-        "UI-011",
-        "CHAT-009"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/UpdateEvidence.java",
-        "app/src/main/java/ie/dory/pocket/ChatCheckpointWriter.java"
-      ]
-    },
-    {
-      "number": 141,
-      "summary": "Prepare verified voice packs for smoke and full, semantic packs for opted-in full, and selected model for explicit manual runs. Bound preparation wait and persist one readiness retry per version/profile; respect explicit stop, opt-in, charging and real hardware NoRun. 42 requirements, 134 checks, 182 links.",
-      "checks": [
-        "LLM-005",
-        "UI-012",
-        "DEF-012",
-        "ISO-004",
-        "ISO-005",
-        "ASR-002",
-        "SEM-001"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "scripts/engineering-release-gate.py",
-        "app/src/main/java/ie/dory/pocket/SelfTestSchedule.java"
-      ]
-    },
-    {
-      "number": 135,
-      "checks": [
-        "UPD-005"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/UpdateEvidence.java",
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
-      ],
-      "summary": "Revalidate queued APK job, expected code and latest known release after background archive and signer inspection, immediately before launching the installer. Refuse stale or unreadable-storage transitions. Real signed upgrade and continuity still require phone evidence."
-    },
-    {
-      "number": 144,
-      "checks": [
-        "DEF-006"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/DefectReporter.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
-      ],
-      "summary": "Gate each automated transport request on current consent and unchanged provisioned credential. Revocation stops dispatch without discarding pending evidence; resuming uses existing deduplication. Manual reviewed reports remain independent. Isolated DEF-006 covers mid-dispatch and pre-dispatch opt-out."
     }
   ],
   "review": {
     "requirements": {
       "checks": [
-        "UI-010",
-        "UI-012",
-        "DEF-012",
-        "LLM-005"
+        "CHAT-011",
+        "CHAT-007",
+        "CHAT-010"
       ],
-      "evidence": "42 requirements, 134 unique checks, 110 smoke plus 24 full-only, 182 links; real native interruption/restart covers local inference, transport reliability and responsiveness. Static exact mapping not actual device coverage."
+      "evidence": "42 requirements, 135 distinct checks, 111 smoke and 24 full-only, 187 links. CHAT-011 maps to chat/meeting persistence, deletion and local encryption."
     },
     "defects": {
       "checks": [
-        "UI-010",
-        "RAG-004",
-        "LLM-004",
-        "DEF-006",
-        "CHAT-009"
+        "CHAT-011",
+        "CHAT-007",
+        "CHAT-010"
       ],
-      "evidence": "Reconciled live 16 issues; six scoped changes now implemented and all 16 device pending. No closures without evidence."
+      "evidence": "P0 #151 source race identified and implemented; 17 live issues remain open for device acceptance."
     },
     "adversarial": {
       "checks": [
+        "CHAT-011",
         "CHAT-007",
-        "CHAT-010",
-        "ISO-004",
-        "RAG-004",
-        "LLM-004",
-        "UI-010",
-        "UPD-004",
-        "LLM-005",
-        "CHAT-009",
-        "DEF-006"
+        "CHAT-010"
       ],
-      "evidence": "45 controlled fault scenarios; added real isolated inactive-write rejection, consent revocation and verified asset scheduling faults with exact receipts. Device results pending."
+      "evidence": "49 controlled faults, including four real staged ciphertext contention scenarios. Require exact 4/4 receipt for CHAT-011."
     },
     "ai_quality": {
       "checks": [
-        "TUT-009",
+        "CHAT-011",
         "RAG-001",
         "RAG-004"
       ],
-      "evidence": "Tutorial check exercises identical original-source retrieval and three-result limit as the real answer; scope cannot switch by query terms."
+      "evidence": "No inference or retrieval algorithms changed. Protect durable conversation and meeting evidence from concurrent file access; existing source retrieval tests remain mapped."
     },
     "resilience": {
       "checks": [
+        "CHAT-011",
         "CHAT-007",
-        "CHAT-009",
-        "CHAT-010",
-        "ISO-004",
-        "LLM-005",
-        "DEF-006"
+        "CHAT-010"
       ],
-      "evidence": "Persist bounded per-profile verified asset retries, keep previous blocked receipt, preserve active write failure and stop dispatch when consent changes; full retry respects charging and opt-in."
+      "evidence": "Shared reentrant lock across instances protects AtomicFile staging, migration, reads, deletion and cleanup. Commit identity verification remains in production."
     },
     "performance": {
       "checks": [
-        "CHAT-009",
-        "CHAT-010",
-        "UI-011",
-        "UI-012",
-        "DEF-012"
+        "CHAT-011",
+        "CHAT-007",
+        "CHAT-010"
       ],
-      "evidence": "Ordered writes and off-main restore/preflight; local numeric handler acknowledgement and queue latency added to existing first-answer/total/throughput metrics. Dirty lifecycle checkpoint remains a deliberate synchronous durability barrier; physical latency pending."
+      "evidence": "Separate chat and meeting production locks and separate synthetic locks; bounded fixture waits, no additional worker infrastructure in production. Contention of existing synchronous foreground reads remains a physical measurement."
     },
     "privacy": {
       "checks": [
+        "CHAT-011",
         "CHAT-007",
-        "CHAT-010",
-        "DEF-010",
-        "RAG-004",
-        "DEF-012",
-        "DEF-006"
+        "CHAT-010"
       ],
-      "evidence": "Automatic consent and credential identity checked immediately before every outbound request. Opt-out retains pending evidence and blocks later requests; already in-flight requests cannot be recalled. Manual reviewed reports are separate."
+      "evidence": "Test hook is restricted to synthetic acceptance scope; no personal records, logs or credentials exported. Deletion verifies no staged ciphertext remains."
     },
     "usability": {
       "checks": [
-        "UI-010",
-        "ISO-004",
-        "UI-012",
-        "UPD-005"
+        "CHAT-011",
+        "CHAT-007",
+        "CHAT-010"
       ],
-      "evidence": "Stale APK confirmation fails closed after worker inspection; explicit edit and archive progress acknowledge before durable IO. Smoke and full prepare required assets before execution; physical interaction unverified."
+      "evidence": "Existing UX unchanged; serialized reads no longer discard staged ciphertext. Physical tap and wait latency not established."
     },
     "release": {
       "checks": [
-        "UPD-003",
-        "UPD-004",
-        "DEV-001"
+        "CHAT-011",
+        "CHAT-007",
+        "CHAT-010"
       ],
-      "evidence": "v101 signed release published with sealed evidence; stale backlog rejected by publisher 53196528843; maintenance publisher 53198030917 passed verification and skipped publishing. Zero open issues is valid only with explicit empty inventory and live reconciliation. #148 closure scoped to enforcement; no physical-device verification claimed."
+      "evidence": "Anchor to published v111; release is eligible only after existing independent signer and evidence gates; no scope or package identity change."
     },
     "device_acceptance": {
       "checks": [
-        "TUT-009",
-        "RAG-004",
-        "LLM-001",
-        "LLM-005",
-        "ISO-004",
-        "DEF-006",
-        "CHAT-009",
-        "UPD-005"
+        "CHAT-011",
+        "CHAT-007",
+        "CHAT-010"
       ],
-      "evidence": "All implementation backlog dispositions reviewed; eligible for signed publication, not closure. Current phone smoke/full, guided hardware and upgrade acceptance still required. No developer-run app or device tests."
+      "evidence": "CHAT-011 is an executable phone fixture, not a measured pass. Keep #151 and prior device-pending defects open until actual receipts."
     }
   },
   "release_ready": true,
@@ -365,6 +181,11 @@
       "number": 150,
       "state": "DEVICE_PENDING",
       "evidence": "Isolated filesystem write and rename failure verification implemented in production ChatVault; real phone regression receipt pending."
+    },
+    {
+      "number": 151,
+      "state": "DEVICE_PENDING",
+      "evidence": "Shared lock implementation and isolated staged encrypted-write/read/delete fixture added on both vault types. Physical acceptance pending."
     }
   ]
 }

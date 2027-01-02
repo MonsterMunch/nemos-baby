@@ -46,6 +46,7 @@ final class PhoneSelfTest {
         names.put("CHAT-008","Pending deletion suppresses delayed background chat checkpoint");
         names.put("CHAT-009","Ordered required request and completion commits");
         names.put("CHAT-010","Encrypted chat and meeting corruption isolation and strict restore");
+        names.put("CHAT-011","Concurrent encrypted vault read and delete serialize with staged commit");
         names.put("CUR-001","Completed encrypted chat to searchable source and notes");
         names.put("CUR-002","Chat curation interruption and idempotent reopen");
         names.put("CUR-003","Incremental completed turns and demo exclusion");
@@ -173,22 +174,22 @@ final class PhoneSelfTest {
         requirements.put("REQ-004","POL-003 POL-004 MOD-003".split(" "));
         requirements.put("REQ-005","MOD-001 MOD-002 MOD-003".split(" "));
         requirements.put("REQ-006","UI-004 UI-005 UI-006 UI-007".split(" "));
-        requirements.put("REQ-007","CHAT-001 CHAT-003 CHAT-005 CHAT-007 CHAT-008 CHAT-009 CHAT-010 UI-012".split(" "));
-        requirements.put("REQ-008","CHAT-002 CHAT-004 CHAT-006 CHAT-008".split(" "));
+        requirements.put("REQ-007","CHAT-001 CHAT-003 CHAT-005 CHAT-007 CHAT-008 CHAT-009 CHAT-010 UI-012 CHAT-011".split(" "));
+        requirements.put("REQ-008","CHAT-002 CHAT-004 CHAT-006 CHAT-008 CHAT-011".split(" "));
         requirements.put("REQ-009","CUR-001 CUR-002 CUR-003 CHAT-009".split(" "));
         requirements.put("REQ-010","DEV-002 UI-007 ASR-006 ASR-001".split(" "));
         requirements.put("REQ-011","REC-001 REC-002 REC-003 RES-001".split(" "));
         requirements.put("REQ-012","ASR-002 ASR-003 ASR-004".split(" "));
-        requirements.put("REQ-013","MTG-001 MTG-002 MTG-003 MTG-004 MTG-006 ASR-005 RAG-002 RAG-003 REC-001 REC-003 RES-001".split(" "));
+        requirements.put("REQ-013","MTG-001 MTG-002 MTG-003 MTG-004 MTG-006 ASR-005 RAG-002 RAG-003 REC-001 REC-003 RES-001 CHAT-011".split(" "));
         requirements.put("REQ-014","POL-005 NOTE-001 NOTE-003".split(" "));
         requirements.put("REQ-015","NOTE-001 NOTE-002 NOTE-003".split(" "));
-        requirements.put("REQ-016","MTG-005 UI-002 MTG-008 MTG-009 UI-009".split(" "));
+        requirements.put("REQ-016","MTG-005 UI-002 MTG-008 MTG-009 UI-009 CHAT-011".split(" "));
         requirements.put("REQ-017","EXP-001 EXP-002 EXP-003 CHAT-010".split(" "));
         requirements.put("REQ-018","MTG-007 MTG-008 MTG-009".split(" "));
         requirements.put("REQ-019","TUT-004 DOC-001 DOC-002 DOC-003 DOC-006".split(" "));
         requirements.put("REQ-020","DOC-004 DOC-005 DOC-006 UI-012".split(" "));
         requirements.put("REQ-021","TUT-005 WEB-001 WEB-002 WEB-003".split(" "));
-        requirements.put("REQ-022","SEM-002 CHAT-001 UPD-006".split(" "));
+        requirements.put("REQ-022","SEM-002 CHAT-001 UPD-006 CHAT-011".split(" "));
         requirements.put("REQ-023","RAG-001 POL-006 CUR-001".split(" "));
         requirements.put("REQ-024","SEM-001 SEM-004 SEM-005 SEM-006".split(" "));
         requirements.put("REQ-025","RAG-005 TUT-006 POL-006".split(" "));
@@ -215,7 +216,7 @@ final class PhoneSelfTest {
     private static final Map<String,Integer> FAULT_COUNTS;
     static {
         Map<String,Integer> faults=new LinkedHashMap<>();
-        faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-007",2);faults.put("CHAT-009",2);faults.put("BAK-003",5);faults.put("UPD-004",3);
+        faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-011",4);faults.put("CHAT-007",2);faults.put("CHAT-009",2);faults.put("BAK-003",5);faults.put("UPD-004",3);
         faults.put("LLM-004",6);faults.put("LLM-005",1);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",7);faults.put("ISO-004",10);
         FAULT_COUNTS=Collections.unmodifiableMap(faults);
     }
@@ -1053,6 +1054,36 @@ final class PhoneSelfTest {
             }),"dashboard rebuilt completed views or retained obsolete results");
         });
     }
+    private void vaultContentionFixture(boolean meetings,boolean deleting)throws Exception{
+        ChatVault writer=ChatVault.isolatedAcceptance(context,meetings),other=ChatVault.isolatedAcceptance(context,meetings);
+        writer.initialize();
+        String id=UUID.randomUUID().toString();
+        java.util.concurrent.ExecutorService workers=java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch staged=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1),competing=new java.util.concurrent.CountDownLatch(1);
+        try{
+            writer.save(new JSONObject().put("id",id).put("title","Original synthetic record"),true);
+            java.util.concurrent.Future<?> save=workers.submit(()->{
+                writer.saveForAcceptance(new JSONObject().put("id",id).put("title","New synthetic record"),true,()->{
+                    staged.countDown();
+                    if(!release.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("Fixture commit gate expired");
+                });return null;
+            });
+            require(staged.await(5,java.util.concurrent.TimeUnit.SECONDS),"staged ciphertext not reached");
+            File temp=new File(context.getFilesDir(),"acceptance-sandbox/"+(meetings?"meeting-vault":"chat-vault")+"/"+id+".enc.new");
+            require(temp.isFile(),"staged AtomicFile missing");
+            java.util.concurrent.Future<?> rival=workers.submit(()->{
+                competing.countDown();
+                return deleting?Boolean.valueOf(other.delete(id)):other.read(id);
+            });
+            require(competing.await(5,java.util.concurrent.TimeUnit.SECONDS),"competing vault operation not launched");
+            try{rival.get(250,java.util.concurrent.TimeUnit.MILLISECONDS);throw new AssertionError("competing vault operation entered before commit");}
+            catch(java.util.concurrent.TimeoutException expected){require(temp.isFile()&&!save.isDone(),"staged write was removed or prematurely completed");}
+            release.countDown();save.get(5,java.util.concurrent.TimeUnit.SECONDS);
+            Object result=rival.get(5,java.util.concurrent.TimeUnit.SECONDS);
+            if(deleting)require(Boolean.TRUE.equals(result)&&other.read(id)==null&&!id.equals(other.active())&&!temp.exists(),"ordered delete did not remove record and selection");
+            else require(result instanceof JSONObject&&"New synthetic record".equals(((JSONObject)result).optString("title"))&&"New synthetic record".equals(other.read(id).optString("title")),"competing reader did not observe committed ciphertext");
+        }finally{release.countDown();workers.shutdownNow();require(workers.awaitTermination(10,java.util.concurrent.TimeUnit.SECONDS),"vault contention workers did not stop");writer.delete(id);}
+    }
     private void vaultCorruptionFixture(boolean meetings)throws Exception{
         ChatVault vault=ChatVault.isolatedAcceptance(context,meetings);String a=UUID.randomUUID().toString(),b=UUID.randomUUID().toString();
         File dir=new File(context.getFilesDir(),"acceptance-sandbox/"+(meetings?"meeting-vault":"chat-vault"));File first=new File(dir,a+".enc"),second=new File(dir,b+".enc");
@@ -1326,6 +1357,7 @@ final class PhoneSelfTest {
                 }finally{cv.deleteAll();mv.delete(m);}
             });
             check("CHAT-010","Encrypted chat and meeting corruption isolation and strict restore",()->{needs(reset,"fixture reset failed");vaultCorruptionFixture(false);vaultCorruptionFixture(true);measured("FAULTS 2/2: both vaults rejected corruption and missing keys; recovered original bytes");});
+            check("CHAT-011","Concurrent encrypted vault read and delete serialize with staged commit",()->{needs(reset,"fixture reset failed");vaultContentionFixture(false,false);vaultContentionFixture(false,true);vaultContentionFixture(true,false);vaultContentionFixture(true,true);measured("FAULTS 4/4: competing reads and deletions serialized with real staged chat and meeting ciphertext");});
             extraVaultChecks(cv,vault,reset);
             boolean sources=check("MTG-001","Saved meeting to production source queue",()->{needs(reset,"fixture reset failed");mv.save(launchNote,false);MeetingSourceIndex.enqueue(queue,launch);require(MeetingSourceIndex.pending(queue),"queue missing saved meeting");require(MeetingSourceIndex.reconcile(queue,mv,vault,false)==1,"wrong first import count");require(vault.meetingSourceStatus(launch,DemoMeeting.TRANSCRIPT)==1,"raw transcript not searchable");require(!MeetingSourceIndex.pending(queue),"source receipt not committed");});
             check("MTG-002","Restart with no new meeting work",()->{needs(sources,"source import failed");LocalDocuments reopened=LocalDocuments.isolatedAcceptance(context);ChatVault reopenedMeetings=ChatVault.isolatedAcceptance(context,true);require(!MeetingSourceIndex.pending(queue)&&MeetingSourceIndex.reconcile(queue,reopenedMeetings,reopened,false)==0&&reopened.count()==1,"restart regenerated completed work");});

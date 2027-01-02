@@ -18,6 +18,10 @@ import javax.crypto.spec.GCMParameterSpec;
 
 /** One authenticated encrypted file and independent Keystore key per conversation. */
 final class ChatVault {
+    // AtomicFile requires caller-side mutual exclusion. All instances sharing a
+    // live vault share a lock; synthetic stores never hold a production lock.
+    private static final Object CHAT_LOCK=new Object(),MEETING_LOCK=new Object(),QA_CHAT_LOCK=new Object(),QA_MEETING_LOCK=new Object();
+    private final Object lock;
     private final String PREFIX;private final boolean meetings;
     private final File root, dir;
     private final SharedPreferences prefs;
@@ -31,10 +35,10 @@ final class ChatVault {
         this(context,meetings,qa?"qa":"");
     }
     private ChatVault(Context context,boolean meetings,String scope)throws Exception {
-        this.meetings=meetings;PREFIX=(scope.isEmpty()?"":"orak."+scope+".")+(meetings?"nemo.meeting.v1.":"nemo.chat.v1.");
+        this.meetings=meetings;lock=scope.isEmpty()?(meetings?MEETING_LOCK:CHAT_LOCK):(meetings?QA_MEETING_LOCK:QA_CHAT_LOCK);PREFIX=(scope.isEmpty()?"":"orak."+scope+".")+(meetings?"nemo.meeting.v1.":"nemo.chat.v1.");
         root=scope.isEmpty()?context.getFilesDir():new File(context.getFilesDir(),"qa".equals(scope)?"acceptance-sandbox":scope.startsWith("process-")?"acceptance-process/"+scope:"update-probe");
         dir=new File(root,meetings?"meeting-vault":"chat-vault");
-        if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Chat vault unavailable");
+        if(!dir.isDirectory()&&!dir.mkdirs()&&!dir.isDirectory())throw new IOException("Chat vault unavailable");
         prefs=context.getSharedPreferences((scope.isEmpty()?"":"orak-"+scope+"-")+(meetings?"meeting-vault":"chat-vault"),Context.MODE_PRIVATE);
         keys=KeyStore.getInstance("AndroidKeyStore");keys.load(null);
     }
@@ -53,14 +57,20 @@ final class ChatVault {
         return generator.generateKey();
     }
     private boolean committedCiphertext(String id)throws IOException {File base=new File(dir,validId(id)+".enc");return base.exists()||new File(dir,id+".enc.bak").exists();}
-    void save(JSONObject chat,boolean active)throws Exception {
+    void save(JSONObject chat,boolean active)throws Exception {synchronized(lock){saveLocked(chat,active,null);}}
+    interface CommitPause {void beforeCommit()throws Exception;}
+    void saveForAcceptance(JSONObject chat,boolean active,CommitPause pause)throws Exception {
+        if(!PREFIX.startsWith("orak.qa."))throw new IllegalStateException("Isolated acceptance only");
+        synchronized(lock){saveLocked(chat,active,pause);}
+    }
+    private void saveLocked(JSONObject chat,boolean active,CommitPause pause)throws Exception {
         String id=validId(chat.getString("id"));Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         SecretKey existing=key(id,false);if(existing==null&&committedCiphertext(id))throw new IOException("Encrypted record key unavailable; ciphertext preserved");
         cipher.init(Cipher.ENCRYPT_MODE,existing==null?key(id,true):existing);cipher.updateAAD(id.getBytes(StandardCharsets.UTF_8));
         byte[] iv=cipher.getIV(), plain=chat.toString().getBytes(StandardCharsets.UTF_8), encrypted;
         try{encrypted=cipher.doFinal(plain);}finally{Arrays.fill(plain,(byte)0);}
         AtomicFile target=file(id);FileOutputStream out=null;
-        try{out=target.startWrite();out.write(iv.length);out.write(iv);out.write(encrypted);out.getFD().sync();target.finishWrite(out);out=null;}
+        try{out=target.startWrite();out.write(iv.length);out.write(iv);out.write(encrypted);out.getFD().sync();if(pause!=null)pause.beforeCommit();target.finishWrite(out);out=null;}
         finally{if(out!=null)target.failWrite(out);}
         // AtomicFile.finishWrite logs some commit failures rather than throwing.
         // Check the commit identity against the actual base file without decrypting or copying the record.
@@ -75,7 +85,8 @@ final class ChatVault {
             if(!java.security.MessageDigest.isEqual(actualIv,iv)||!java.security.MessageDigest.isEqual(actualTag,Arrays.copyOfRange(encrypted,encrypted.length-16,encrypted.length)))throw new IOException("Encrypted record commit not visible");
         }
     }
-    JSONObject read(String id)throws Exception {
+    JSONObject read(String id)throws Exception {synchronized(lock){return readLocked(id);}}
+    private JSONObject readLocked(String id)throws Exception {
         SecretKey secret=key(id,false);if(secret==null){if(committedCiphertext(id))throw new IOException("Encrypted record key unavailable; ciphertext preserved");return null;}
         byte[] all=file(id).readFully();if(all.length<29||(all[0]&255)!=12)throw new IOException("Invalid encrypted chat");
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
@@ -98,7 +109,7 @@ final class ChatVault {
         // Never re-import an old plaintext file after deletion, even if cleanup was interrupted.
         if(!prefs.edit().putBoolean("migrated",true).commit())throw new IOException("Could not finish legacy migration");
     }
-    void initialize()throws Exception {migrate();}
+    void initialize()throws Exception {synchronized(lock){migrate();}}
     static final class ReadableRecords {
         final JSONArray records;final int unreadable;
         ReadableRecords(JSONArray records,int unreadable){this.records=records;this.unreadable=unreadable;}
@@ -107,7 +118,8 @@ final class ChatVault {
     JSONArray load()throws Exception{return loadRecords(false).records;}
     /** Interactive browsing only: keep healthy records accessible; never delete damaged ciphertext or keys. */
     ReadableRecords loadReadable()throws Exception{return loadRecords(true);}
-    private ReadableRecords loadRecords(boolean isolate)throws Exception {
+    private ReadableRecords loadRecords(boolean isolate)throws Exception {synchronized(lock){return loadRecordsLocked(isolate);}}
+    private ReadableRecords loadRecordsLocked(boolean isolate)throws Exception {
         migrate();JSONArray chats=new JSONArray();Set<String> ids=new TreeSet<>();int unreadable=0;
         File[] paths=dir.listFiles();if(paths==null)throw new IOException("Vault listing unavailable");
         for(File path:paths){String n=path.getName();int end=n.indexOf(".enc");if(end>0){try{ids.add(validId(n.substring(0,end)));}catch(IOException ignored){}}}
@@ -125,18 +137,21 @@ final class ChatVault {
             f.seek(0);while(length>0){rng.nextBytes(overwrite);int n=(int)Math.min(length,overwrite.length);f.write(overwrite,0,n);length-=n;}f.getFD().sync();
         }catch(Exception e){return false;}return path.delete()||!path.exists();
     }
-    boolean cleanLegacy(boolean includeUnreadable){
+    boolean cleanLegacy(boolean includeUnreadable){synchronized(lock){return cleanLegacyLocked(includeUnreadable);}}
+    private boolean cleanLegacyLocked(boolean includeUnreadable){
         if(meetings)return true;
         boolean ok=true;File[] paths=root.listFiles();if(paths==null)return false;
         for(File f:paths){String n=f.getName();if(n.equals("chats.json")||n.equals("chats.json.bak")||n.equals("chats.json.new")||(includeUnreadable&&n.startsWith("chats.unreadable-")&&n.endsWith(".json")))ok=overwriteAndRemove(f)&&ok;}
         return ok;
     }
-    boolean legacyCopiesRemain(){
+    boolean legacyCopiesRemain(){synchronized(lock){return legacyCopiesRemainLocked();}}
+    private boolean legacyCopiesRemainLocked(){
         if(meetings)return false;
         File[] files=root.listFiles();if(files==null)return true;
         for(File f:files){String n=f.getName();if(n.equals("chats.json")||n.equals("chats.json.bak")||n.equals("chats.json.new")||(n.startsWith("chats.unreadable-")&&n.endsWith(".json")))return true;}return false;
     }
-    boolean delete(String id)throws Exception {
+    boolean delete(String id)throws Exception {synchronized(lock){return deleteLocked(id);}}
+    private boolean deleteLocked(String id)throws Exception {
         if(!migrated())throw new IOException("Legacy migration unfinished");
         String alias=PREFIX+validId(id);
         // Clear the active reference before destroying its key, so retrying
@@ -145,9 +160,10 @@ final class ChatVault {
         keys.deleteEntry(alias);
         if(keys.containsAlias(alias))throw new IOException("Vault key deletion not verified");
         file(id).delete(); // Key first; any stranded ciphertext is unreadable to the app.
-        return !committedCiphertext(id)&&cleanLegacy(false)&&!legacyCopiesRemain();
+        return !committedCiphertext(id)&&!new File(dir,id+".enc.new").exists()&&cleanLegacy(false)&&!legacyCopiesRemain();
     }
-    boolean deleteAll()throws Exception {
+    boolean deleteAll()throws Exception {synchronized(lock){return deleteAllLocked();}}
+    private boolean deleteAllLocked()throws Exception {
         // Commit the migration barrier first so old data cannot be restored after an interruption.
         if(!prefs.edit().putBoolean("migrated",true).remove("active").commit())throw new IOException("Could not commit deletion barrier");
         ArrayList<String> aliases=Collections.list(keys.aliases());
