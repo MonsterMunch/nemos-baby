@@ -165,6 +165,8 @@ final class PhoneSelfTest {
         names.put("UPD-005","Reinstall, downgrade and mismatched queued APK rejected");
         names.put("UPD-006","Actual update preserves encrypted vault record and key");
         names.put("UPD-007","Actual update preserves enrolled reporting credential");
+        names.put("UPD-008","Unattended update eligibility integrity and retry");
+        names.put("UPD-009","Actual unattended install and package-replaced checkpoint");
         names.put("WEB-001","Web cache normalization, unsafe citation and refresh dedup");
         names.put("WEB-002","Full webpage preserved offline with attribution");
         names.put("WEB-003","Clear web entries and queue without deleting other sources");
@@ -207,9 +209,9 @@ final class PhoneSelfTest {
         requirements.put("REQ-031","TUT-001 TUT-002 TUT-003 TUT-004 TUT-005 TUT-006 TUT-007 TUT-008 TUT-009".split(" "));
         requirements.put("REQ-032","BAK-001 BAK-002 BAK-003".split(" "));
         requirements.put("REQ-033","MIG-001 UPD-001 UPD-006 MIG-002".split(" "));
-        requirements.put("REQ-034","UPD-002 UPD-003 UPD-004 UPD-005".split(" "));
-        requirements.put("REQ-035","UPD-001 UPD-004 UPD-005 UPD-006 UPD-007".split(" "));
-        requirements.put("REQ-036","ISO-001 ISO-004 ISO-005 UI-010 DEF-013 DEF-014".split(" "));
+        requirements.put("REQ-034","UPD-002 UPD-003 UPD-004 UPD-005 UPD-008".split(" "));
+        requirements.put("REQ-035","UPD-001 UPD-004 UPD-005 UPD-006 UPD-007 UPD-008 UPD-009".split(" "));
+        requirements.put("REQ-036","ISO-001 ISO-004 ISO-005 UI-010 DEF-013 DEF-014 UPD-009".split(" "));
         requirements.put("REQ-037","DEF-001 DEF-007 DEF-012".split(" "));
         requirements.put("REQ-038","DEF-004 DEF-005 DEF-006 UPD-007 DEF-009 DEF-013 DEF-014".split(" "));
         requirements.put("REQ-039","DEF-003 DEF-008 DEF-009 DEF-011".split(" "));
@@ -393,6 +395,30 @@ final class PhoneSelfTest {
         check("MTG-007","Legacy fictional meeting classification",()->{JSONObject legacy=new JSONObject().put("demo",true).put("transcript",DemoMeeting.TRANSCRIPT);require(MainActivity.isKnownDemo(legacy),"known legacy demo not identified");require(!MainActivity.isKnownDemo(new JSONObject().put("demo",false).put("transcript",DemoMeeting.TRANSCRIPT))&&!MainActivity.isKnownDemo(new JSONObject().put("demo",true).put("transcript",GuidedDemo.MEETINGS[0]))&&!MainActivity.isKnownDemo(new JSONObject().put("demo",true).put("transcript","Unrelated synthetic meeting")),"legacy cleanup could remove unrelated meeting");});
     }
     private void updateChecks(){
+        check("UPD-008","Unattended update eligibility integrity and retry",()->{
+            require(AutoUpdateInstaller.eligible(37,35,true,true,true),"eligible Android 17 self-update rejected");
+            require(!AutoUpdateInstaller.eligible(37,34,true,true,true)&&!AutoUpdateInstaller.eligible(37,35,false,true,true)&&!AutoUpdateInstaller.eligible(37,35,true,false,true)&&!AutoUpdateInstaller.eligible(37,35,true,true,false),"unattended install ignored API, consent, permission or active work");
+            String h=AutoUpdateInstaller.hex(java.security.MessageDigest.getInstance("SHA-256").digest(new byte[]{1,2,3}));
+            JSONObject a=new JSONObject().put("bytes",3).put("sha256",h);
+            JSONObject e=new JSONObject().put("schema",1).put("release_ready",true).put("ci_status","PASSED").put("run",123).put("commit","0123456789012345678901234567890123456789").put("apks",new JSONObject().put("app-release.apk",a).put("orak-mobile.apk",new JSONObject().put("bytes",4).put("sha256",h)));
+            JSONObject verified=AutoUpdateInstaller.verifiedEvidence(e,123,"ie.dory.pocket");
+            require(AutoUpdateInstaller.matchesArtifact(verified,3,h)&&!AutoUpdateInstaller.matchesArtifact(verified,2,h)&&!AutoUpdateInstaller.matchesArtifact(verified,3,h.replace(h.charAt(0),h.charAt(0)=='0'?'1':'0')),"tampered or truncated APK accepted");
+            require(AutoUpdateInstaller.verifiedEvidence(e,123,"ie.orak.mobile").getLong("bytes")==4,"wrong package asset selected");
+            for(int mode=0;mode<3;mode++){JSONObject bad=new JSONObject(e.toString());if(mode==0)bad.put("release_ready",false);else if(mode==1)bad.put("ci_status","FAILED");else bad.put("run",122);
+                boolean rejected=false;try{AutoUpdateInstaller.verifiedEvidence(bad,123,"ie.dory.pocket");}catch(SecurityException ex){rejected=true;}require(rejected,"unpublished, failed CI or stale artifact accepted");}
+            SharedPreferences fixture=context.getSharedPreferences("orak-qa-autoupdate",Context.MODE_PRIVATE);fixture.edit().clear().commit();
+            try{require(AutoUpdateInstaller.mayAttempt(fixture,123,0),"fresh release refused");fixture.edit().putLong("code",123).putString("status","PENDING_USER_ACTION").commit();require(!AutoUpdateInstaller.mayAttempt(fixture,123,100000),"duplicate system approval submitted");
+                fixture.edit().putString("status","FAILED").putLong("retry_at",1000).putInt("attempts",2).commit();require(!AutoUpdateInstaller.mayAttempt(fixture,123,999)&&AutoUpdateInstaller.mayAttempt(fixture,123,1000),"retry backoff not respected");fixture.edit().putInt("attempts",3).commit();require(!AutoUpdateInstaller.mayAttempt(fixture,123,100000)&&AutoUpdateInstaller.mayAttempt(fixture,124,100000),"retry bound or new version handling incorrect");
+            }finally{fixture.edit().clear().commit();}
+        });
+        check("UPD-009","Actual unattended install and package-replaced checkpoint",()->{
+            long installed=UpdateEvidence.installed(context).getLongVersionCode();SharedPreferences p=AutoUpdateInstaller.state(context);
+            needs(p.getLong("code",-1)==installed,"no automatic install session for installed version");
+            needs(!p.getBoolean("required_user_action",false),"Android required user approval for this update");
+            require("INSTALLED".equals(p.getString("status",""))&&p.getBoolean("session_success",false),"automatic install lacks Android success receipt");
+            require(AutoUpdateInstaller.activityState(context).getLong("qa_package_replaced_code",-1)==installed,"package-replaced checkpoint missing");
+            require(UpdateEvidence.exactUpgrade(context,UpdateEvidence.installed(context))&&UpdateEvidence.vaultPreserved(context),"actual signed update lost continuity");
+        });
         check("UPD-003","Installed signed APK metadata matches running package",()->{
             android.content.pm.PackageInfo running=UpdateEvidence.installed(context);
             android.content.pm.PackageInfo archive=context.getPackageManager().getPackageArchiveInfo(context.getApplicationInfo().sourceDir,android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);

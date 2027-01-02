@@ -1,0 +1,31 @@
+package ie.dory.pocket;
+import android.content.*;
+import android.content.pm.PackageInstaller;
+import android.app.NotificationManager;
+
+/** Non-exported installer callback and system package-replacement wake-up; never trusts a download as an install. */
+public final class AutoUpdateResultReceiver extends BroadcastReceiver {
+    @Override public void onReceive(Context c,Intent intent){
+        SharedPreferences p=AutoUpdateInstaller.state(c);
+        if(Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())){
+            try{long installed=UpdateEvidence.installed(c).getLongVersionCode();
+                if(installed==p.getLong("code",-1)&&UpdateEvidence.exactUpgrade(c,UpdateEvidence.installed(c))&&p.getBoolean("session_success",false))p.edit().putString("status","INSTALLED").commit();
+                AutoUpdateInstaller.activityState(c).edit().putLong("qa_package_replaced_code",installed).commit();
+                NotificationManager nm=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);if(nm!=null)nm.cancel(AutoUpdateInstaller.NOTICE);
+                BackgroundReceiptWorker.schedule(c,true);
+            }catch(Exception e){MainActivity.appLog(c.getFilesDir(),"Package replacement checkpoint deferred");}
+            return;
+        }
+        if(!AutoUpdateInstaller.ACTION.equals(intent.getAction()))return;
+        long code=intent.getLongExtra("expected_code",-1);int session=intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID,-1);
+        if(code!=p.getLong("code",-2)||session!=p.getInt("session",-2)||"INSTALLED".equals(p.getString("status","")))return;
+        int status=intent.getIntExtra(PackageInstaller.EXTRA_STATUS,PackageInstaller.STATUS_FAILURE);
+        if(status==PackageInstaller.STATUS_PENDING_USER_ACTION){
+            if("PENDING_USER_ACTION".equals(p.getString("status","")))return;
+            p.edit().putString("status","PENDING_USER_ACTION").putBoolean("required_user_action",true).commit();AutoUpdateInstaller.notifyApproval(c,intent.getParcelableExtra(Intent.EXTRA_INTENT),session);
+        }else if(status==PackageInstaller.STATUS_SUCCESS){
+            try{if(UpdateEvidence.installed(c).getLongVersionCode()==code)p.edit().putString("status","INSTALLED").putBoolean("session_success",true).commit();}catch(Exception ignored){}
+            BackgroundReceiptWorker.schedule(c,true);
+        }else AutoUpdateInstaller.failed(c,code);
+    }
+}

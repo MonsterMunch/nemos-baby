@@ -55,6 +55,37 @@
       "paths": [
         "engineering/release-contract.json"
       ]
+    },
+    {
+      "number": 153,
+      "summary": "Remove visible-Activity gate for running-process automatic tests and delivery; add WorkManager unique network-constrained receipt transmission. Fully headless runner after process replacement remains outstanding.",
+      "checks": [
+        "UPD-009",
+        "DEF-013",
+        "DEF-014",
+        "ISO-005"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/BackgroundReceiptWorker.java",
+        "app/src/main/AndroidManifest.xml"
+      ]
+    },
+    {
+      "number": 156,
+      "summary": "Stage verified signed APK with exact release artifact digest and size into Android PackageInstaller session; record installer callback, approval fallback and package-replaced checkpoint. Automatic installation relies on retained Activity for now; headless testing/update scheduling still outstanding.",
+      "checks": [
+        "UPD-008",
+        "UPD-009"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/AutoUpdateInstaller.java",
+        "app/src/main/java/ie/dory/pocket/AutoUpdateResultReceiver.java",
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
+        "app/src/main/AndroidManifest.xml",
+        "engineering/release-contract.json"
+      ]
     }
   ],
   "review": {
@@ -63,25 +94,31 @@
         "UI-010",
         "LLM-006",
         "RAG-004",
-        "TUT-009"
+        "TUT-009",
+        "UPD-008",
+        "UPD-009"
       ],
-      "evidence": "42 requirements, 141 checks, 117 smoke, 24 full-only, 200 links. REQ-001 adds pre-workload model baseline."
+      "evidence": "42 requirements, 143 checks, 119 smoke, 24 full-only, 204 links. UPD-008/009 enhance signed unattended installation and actual package-replacement acceptance."
     },
     "defects": {
       "checks": [
         "UI-010",
         "LLM-006",
         "RAG-004",
-        "TUT-009"
+        "TUT-009",
+        "UPD-008",
+        "UPD-009"
       ],
-      "evidence": "Version 117 smoke receipt: 109 pass, 4 fail, 27 NoRun. Implemented dashboard assertion correction only; product regressions remain open."
+      "evidence": "Version 117 smoke receipt: 109 pass, 4 fail, 27 NoRun. Implemented dashboard assertion correction only; product regressions remain open. #153/#156 remain implementation open; signed installer and delivery are partially implemented."
     },
     "adversarial": {
       "checks": [
         "UI-010",
         "LLM-006",
         "RAG-004",
-        "TUT-009"
+        "TUT-009",
+        "UPD-008",
+        "UPD-009"
       ],
       "evidence": "Dashboard rejects malformed and stale fault receipts, excludes full-only cases in smoke, and checks complete catalogue credit."
     },
@@ -99,16 +136,20 @@
         "UI-010",
         "LLM-006",
         "RAG-004",
-        "TUT-009"
+        "TUT-009",
+        "UPD-008",
+        "UPD-009"
       ],
-      "evidence": "No longer hardcode outdated dashboard totals; maintain strict status and model deadline rather than masking failures using a retry."
+      "evidence": "No longer hardcode outdated dashboard totals; maintain strict status and model deadline rather than masking failures using a retry. Persist session result and bounded failed attempts; background report outbox uses unique network work."
     },
     "performance": {
       "checks": [
         "UI-010",
         "LLM-006",
         "RAG-004",
-        "TUT-009"
+        "TUT-009",
+        "UPD-008",
+        "UPD-009"
       ],
       "evidence": "One short native request before isolated workload, one additional retargeted tutorial query; no production scheduling changes in this batch."
     },
@@ -117,16 +158,20 @@
         "UI-010",
         "LLM-006",
         "RAG-004",
-        "TUT-009"
+        "TUT-009",
+        "UPD-008",
+        "UPD-009"
       ],
-      "evidence": "Only synthetic local fixtures and source-free acceptance counts reach GitHub. No personal data introduced."
+      "evidence": "Only synthetic local fixtures and source-free acceptance counts reach GitHub. No personal data introduced. Validate signed release SHA, bytes, official source, package and signer; metadata only."
     },
     "usability": {
       "checks": [
         "UI-010",
         "LLM-006",
         "RAG-004",
-        "TUT-009"
+        "TUT-009",
+        "UPD-008",
+        "UPD-009"
       ],
       "evidence": "Retain accurate dashboard counts while catalogue expands and preserve evidence for current build."
     },
@@ -135,7 +180,9 @@
         "UI-010",
         "LLM-006",
         "RAG-004",
-        "TUT-009"
+        "TUT-009",
+        "UPD-008",
+        "UPD-009"
       ],
       "evidence": "Previous stable release android-build-117; publication blocked until outstanding implementation and regression fixes are complete."
     },
@@ -144,9 +191,11 @@
         "UI-010",
         "LLM-006",
         "RAG-004",
-        "TUT-009"
+        "TUT-009",
+        "UPD-008",
+        "UPD-009"
       ],
-      "evidence": "All enhanced checks execute automatically on the installed phone; no developer device run and no claim of pass."
+      "evidence": "All enhanced checks execute automatically on the installed phone; no developer device run and no claim of pass. UPD-009 requires real installer success, no system approval and replacement checkpoint; not a simulated acceptance."
     }
   },
   "release_ready": false,
@@ -249,7 +298,7 @@
     {
       "number": 153,
       "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Automatic scheduling and reports still depend on visible Activity; background lifecycle implementation and real acceptance outstanding."
+      "evidence": "Activity visibility gate removed for retained-process tests and upload; independent WorkManager delivery implemented; actual independent headless test engine and post-replacement scheduling remain implementation-open."
     },
     {
       "number": 154,
@@ -260,6 +309,11 @@
       "number": 155,
       "state": "IMPLEMENTATION_OPEN",
       "evidence": "Version 117 coffee meeting absent from production top three. Added paraphrased retrieval coverage; root cause still open."
+    },
+    {
+      "number": 156,
+      "state": "IMPLEMENTATION_OPEN",
+      "evidence": "Verified CI artifact and PackageInstaller session path, OS callback and replacement checkpoint implemented. Independent background updater/test runner after app process death remains outstanding; no current device evidence."
     }
   ]
 }

@@ -140,12 +140,12 @@ public final class MainActivity extends Activity {
         if(foreground&&!busy&&!libraryBusy&&!ready&&!listening&&!pendingForegroundQuestion.isEmpty()&&installedModel(variant)&&SystemClock.elapsedRealtime()>=nextCurationBoot){nextCurationBoot=SystemClock.elapsedRealtime()+30000;boot();}
         if(foreground&&!busy&&!libraryBusy&&ready&&!listening&&!pendingForegroundQuestion.isEmpty()){String question=pendingForegroundQuestion,chat=pendingForegroundChat;pendingForegroundQuestion="";pendingForegroundChat="";if(currentChat!=null&&chat.equals(currentChat.optString("id"))&&input.getText().toString().trim().equals(question)){log("Foreground queue delay ms="+Math.max(0,SystemClock.elapsedRealtime()-pendingForegroundAt));ask();ui.postDelayed(this,250);return;}}
         if(foreground&&pendingKnowledgeAction!=null){if(canRunKnowledgeAction()){Runnable action=pendingKnowledgeAction;pendingKnowledgeAction=null;action.run();}else if(!ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextCurationBoot){nextCurationBoot=SystemClock.elapsedRealtime()+30000;boot();}}
-        if(foreground)maybeSubmitDefects();
+        maybeSubmitDefects();
         if(foreground&&SystemClock.elapsedRealtime()>=diagnosticSyncAt){diagnosticSyncAt=SystemClock.elapsedRealtime()+120000;syncCurationReport(false);}
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!demoWritePending&&SystemClock.elapsedRealtime()>=nextMeetingSourceSync&&MeetingSourceIndex.pending(MainActivity.this)){nextMeetingSourceSync=SystemClock.elapsedRealtime()+60000;syncMeetingSources(false);}
-        if(foreground&&selfTestRecoveryPending&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!modelMaintenance){selfTestRecoveryPending=false;if(!ready&&installedModel(variant)){log("Self-test engine recovery requested");boot();}}
+        if(selfTestRecoveryPending&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!modelMaintenance){selfTestRecoveryPending=false;if(!ready&&installedModel(variant)){log("Self-test engine recovery requested");boot();}}
         if(foreground&&pendingOfflineTest&&ready&&!busy&&!libraryBusy)runOfflineSelfTest();
-        if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!deviceSelfTestRunning&&!SELF_TEST_PROCESS_ACTIVE.get()&&guidedMicField==null&&(deviceSelfTestRequested||idleForBackground()&&(autoFullDue()||(SelfTestSchedule.smokeDue(getPreferences(MODE_PRIVATE),getString(R.string.app_build_number),ready)))))runDeviceSelfTest();
+        if(!automaticInstallStaging&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&!deviceSelfTestRunning&&!SELF_TEST_PROCESS_ACTIVE.get()&&guidedMicField==null&&((foreground&&deviceSelfTestRequested)||!deviceSelfTestRequested&&idleForBackground()&&(autoFullDue()||(SelfTestSchedule.smokeDue(getPreferences(MODE_PRIVATE),getString(R.string.app_build_number),ready)))))runDeviceSelfTest();
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&idleForBackground()&&SystemClock.elapsedRealtime()>=nextMeetingCuration){nextMeetingCuration=SystemClock.elapsedRealtime()+3000;curateNextMeeting();}
         if(foreground&&ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&idleForBackground()&&SystemClock.elapsedRealtime()>=nextChatCuration){nextChatCuration=SystemClock.elapsedRealtime()+15000;curateNextChat();}
         if(foreground&&ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&idleForBackground()&&SystemClock.elapsedRealtime()>=nextWebCuration){nextWebCuration=SystemClock.elapsedRealtime()+30000;curateNextWeb();}
@@ -154,8 +154,8 @@ public final class MainActivity extends Activity {
         if(foreground&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&idleForBackground()&&SystemClock.elapsedRealtime()>=nextSemanticIndex){nextSemanticIndex=SystemClock.elapsedRealtime()+30000;maintainSemanticIndex();}
         if(foreground&&ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&idleForBackground()&&SystemClock.elapsedRealtime()>=nextModelEvidence&&getPreferences(MODE_PRIVATE).getBoolean("model_evidence_enabled",true)&&!hasDueCuration("meeting-curation")&&!hasDueCuration("chat-curation")&&!hasDueCuration("web-curation")&&(input==null||input.length()==0)){nextModelEvidence=SystemClock.elapsedRealtime()+90000;runModelEvidence(false);}
         if(chatDirty&&!backupBusy&&!chatDeletionRunning&&SystemClock.elapsedRealtime()-chatSavedAt>=1000)checkpointChat();
-        if(foreground){if(SystemClock.elapsedRealtime()-updatePollAt>=5000){updatePollAt=SystemClock.elapsedRealtime();pollAppUpdate(false);}checkAutomaticUpdates();}
-        if(foreground&&SystemClock.elapsedRealtime()>=voicePackPollAt){voicePackPollAt=SystemClock.elapsedRealtime()+15000;maintainVoicePacks();if(getPreferences(MODE_PRIVATE).getBoolean("auto_selftest",true)&&!deviceSelfTestRunning)prepareQaAssets(getPreferences(MODE_PRIVATE).getBoolean("auto_full_selftest",true));}
+        if(SystemClock.elapsedRealtime()-updatePollAt>=5000){updatePollAt=SystemClock.elapsedRealtime();pollAppUpdate(false);}checkAutomaticUpdates();
+        if(SystemClock.elapsedRealtime()>=voicePackPollAt){voicePackPollAt=SystemClock.elapsedRealtime()+15000;if(foreground)maintainVoicePacks();if(getPreferences(MODE_PRIVATE).getBoolean("auto_selftest",true)&&!deviceSelfTestRunning)prepareQaAssets(getPreferences(MODE_PRIVATE).getBoolean("auto_full_selftest",true));}
         if(foreground&&!busy&&!libraryBusy&&!ready&&autoResumeAt>0&&SystemClock.elapsedRealtime()>=autoResumeAt){autoResumeAt=0;if(networkAvailable())boot();else autoResumeAt=SystemClock.elapsedRealtime()+15000;}
         if(foreground&&!busy&&!libraryBusy&&!ready&&!listening&&!MeetingService.active&&installedModel(variant)&&SystemClock.elapsedRealtime()>=nextCurationBoot&&(hasDueCuration("chat-curation")||hasDueCuration("web-curation"))){nextCurationBoot=SystemClock.elapsedRealtime()+30000;boot();}
         if(foreground&&!busy&&!libraryBusy&&ready&&(engine==null||!engine.isAlive())&&SystemClock.elapsedRealtime()-idleRecoveryAt>=15000){idleRecoveryAt=SystemClock.elapsedRealtime();ready=false;log("Idle engine exited · recovering");controls();boot();}
@@ -216,7 +216,7 @@ public final class MainActivity extends Activity {
         }
     }
     @Override public void onCreate(Bundle state){
-        super.onCreate(state);if(getPreferences(MODE_PRIVATE).getBoolean("amoled",false)){BG=0xff000000;PANEL=0xff101014;EDGE=0xff30343a;} installCrashLogging();logPreviousExit();log("App start · "+versionDisplay()+" · Android "+Build.VERSION.RELEASE+" · "+Build.MODEL); loadCustomModels();variant=getPreferences(MODE_PRIVATE).getInt("variant",0);if(variant<0||variant>=MODEL_FILES.length)variant=0;
+        super.onCreate(state);BackgroundReceiptWorker.schedule(this,true);if(getPreferences(MODE_PRIVATE).getBoolean("amoled",false)){BG=0xff000000;PANEL=0xff101014;EDGE=0xff30343a;} installCrashLogging();logPreviousExit();log("App start · "+versionDisplay()+" · Android "+Build.VERSION.RELEASE+" · "+Build.MODEL); loadCustomModels();variant=getPreferences(MODE_PRIVATE).getInt("variant",0);if(variant<0||variant>=MODEL_FILES.length)variant=0;
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().setNavigationBarContrastEnforced(false);
         getWindow().getDecorView().setSystemUiVisibility(0);
         LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BG);
@@ -506,10 +506,7 @@ public final class MainActivity extends Activity {
             try{DefectReporter reporter=new DefectReporter(this);
                 if(!reporter.enabled())delay=30000;
                 else{
-                    try{if(defects().summary().pending>0)reporter.submitPending(defects());}
-                    finally{
-                        try{reporter.submitAcceptanceOutbox(getPreferences(MODE_PRIVATE));}catch(Exception failure){log("QA acceptance receipt deferred · "+failure.getClass().getSimpleName());}
-                    }
+                    BackgroundReceiptWorker.deliver(this,getPreferences(MODE_PRIVATE));
                     delay=30000;
                 }
             }catch(Exception e){delay=120000;log("Automatic defect reporting deferred · "+e.getClass().getSimpleName());}
@@ -810,16 +807,16 @@ public final class MainActivity extends Activity {
     }
     private void showUpdateSettings(){
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(10),dp(18),dp(10));
-        form.addView(text("Installed: "+versionDisplay()+"\n"+updateState,14,TEXT));CheckBox app=new CheckBox(this);app.setText("Automatically download app updates");app.setChecked(prefs.getBoolean("auto_app_updates",true));form.addView(app);
+        form.addView(text("Installed: "+versionDisplay()+"\n"+updateState,14,TEXT));CheckBox app=new CheckBox(this);app.setText("Automatically install verified app updates");app.setChecked(prefs.getBoolean("auto_app_updates",true));form.addView(app);
         CheckBox models=new CheckBox(this);models.setText("Automatically update installed models");models.setChecked(prefs.getBoolean("auto_model_updates",false));form.addView(models);
-        form.addView(text("Checks every 60 seconds while open, on Wi-Fi or mobile data. Downloads are automatic when enabled; tap Update to install. Android asks before installing a signed APK. Model updates can use several GB; existing weights remain until verified.",13,MUTED));
+        form.addView(text("Checks for signed updates while ORAK is running, including in the background. When enabled, installs verified releases while ORAK is idle in the background. Android may still require system approval. Model updates can use several GB; old weights remain until verified.",13,MUTED));
         app.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_app_updates",on).apply();if(on){lastAppCheckAt=-APP_CHECK_INTERVAL_MS;checkAutomaticUpdates();}else cancelAppUpdate();});
         models.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_model_updates",on).apply();if(on)maintainModels(false);else cancelAutoModelJobs();});
         new AlertDialog.Builder(this).setTitle("Updates").setView(form).setNeutralButton("Check models",(d,w)->maintainModels(true)).setNegativeButton("Close",null).setPositiveButton("Check app",(d,w)->checkUpdate(false)).show();
     }
     private void showUpdateState(String value,boolean available){updateState=value;if(updateButton!=null){updateButton.setText(available?"Update ↑":"Update");updateButton.setTextColor(available?ACCENT:TEXT);updateButton.setContentDescription(value);}}
     private void checkAutomaticUpdates(){
-        long now=SystemClock.elapsedRealtime();if(foreground&&!updateChecking&&now-lastAppCheckAt>=APP_CHECK_INTERVAL_MS&&System.currentTimeMillis()>=releaseBackoffUntil)checkUpdate(true);
+        long now=SystemClock.elapsedRealtime();if(!closed&&!updateChecking&&(foreground||getPreferences(MODE_PRIVATE).getBoolean("auto_app_updates",true))&&now-lastAppCheckAt>=APP_CHECK_INTERVAL_MS&&System.currentTimeMillis()>=releaseBackoffUntil)checkUpdate(true);
     }
     private void cancelAppUpdate(){SharedPreferences p=getPreferences(MODE_PRIVATE);long id=p.getLong("apk_job",-1);if(id>=0&&p.getBoolean("apk_auto",false)){((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).remove(id);p.edit().remove("apk_job").remove("apk_name").remove("apk_code").apply();}}
     private void queueAppUpdate(String url,String label,long code,String notes,boolean automatic){
@@ -843,8 +840,34 @@ public final class MainActivity extends Activity {
             if(c==null||!c.moveToFirst()||c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))==DownloadManager.STATUS_FAILED){dm.remove(id);p.edit().remove("apk_job").remove("apk_name").remove("apk_code").apply();showUpdateState("Update download failed · retry on next check",true);log("App update download failed");return false;}
             int state=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));if(state!=DownloadManager.STATUS_SUCCESSFUL){long bytes=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));long total=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));String detail="Update "+(state==DownloadManager.STATUS_PAUSED?"waiting":"downloading")+" · "+bytes/1048576+" MiB"+(total>0?" / "+total/1048576+" MiB":"");showUpdateState(detail,true);if(manual)Toast.makeText(this,detail,Toast.LENGTH_SHORT).show();return true;}showUpdateState(p.getString("apk_label","New version")+" downloaded · installation pending",true);
             if(manual&&foreground&&!busy){shownUpdateId=id;showReleaseDialog("Update ready",p.getString("apk_label","New version")+" downloaded. Android will ask you to confirm installation.",p.getString("apk_notes",""),"Install",(d,w)->installDownloadedUpdate(id));}
-            else if(manual&&busy)Toast.makeText(this,"Update ready — finish the current response first",Toast.LENGTH_SHORT).show();return true;
+            else if(manual&&busy)Toast.makeText(this,"Update ready — finish the current response first",Toast.LENGTH_SHORT).show();else if(!manual&&p.getBoolean("apk_auto",false))maybeInstallAutomatically(id);return true;
         }catch(Exception e){log("APK status failed: "+e.getClass().getSimpleName());return false;}
+    }
+    private boolean automaticInstallIdle(){
+        android.os.BatteryManager battery=(android.os.BatteryManager)getSystemService(BATTERY_SERVICE);
+        android.os.PowerManager power=(android.os.PowerManager)getSystemService(POWER_SERVICE);
+        return !closed&&!foreground&&!startupLoading&&vaultReady&&unreadableChats==0&&!busy&&!generating&&!libraryBusy&&!listening&&!MeetingService.active&&!deviceSelfTestRunning&&!imageImporting&&!ocrRunning&&!backupBusy&&!chatDeletionRunning&&!entityIndexRunning&&!semanticIndexRunning&&!modelMaintenance&&!chatDirty&&!saveWarning&&chatCheckpoints.successful()&&guidedMicField==null&&SystemClock.uptimeMillis()-lastInteractionAt>=8000&&battery!=null&&battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)>=20&&power!=null&&power.getCurrentThermalStatus()<android.os.PowerManager.THERMAL_STATUS_SEVERE;
+    }
+    private boolean automaticInstallStaging;
+    private void maybeInstallAutomatically(long id){
+        SharedPreferences p=getPreferences(MODE_PRIVATE);long code=p.getLong("apk_code",-1);AutoUpdateInstaller.reconcile(this);
+        if(automaticInstallStaging||!automaticInstallIdle()||id!=p.getLong("apk_job",-1)||!UpdateEvidence.fresh(releaseVerifiedAt,SystemClock.elapsedRealtime(),code,cachedReleaseCode,updateChecking)||!AutoUpdateInstaller.mayAttempt(AutoUpdateInstaller.state(this),code,System.currentTimeMillis()))return;
+        boolean permission=getPackageManager().canRequestPackageInstalls();
+        if(!AutoUpdateInstaller.eligible(Build.VERSION.SDK_INT,getApplicationInfo().targetSdkVersion,p.getBoolean("auto_app_updates",true),permission,true)){
+            if(!permission)showUpdateState("Android install permission required",true);return;
+        }
+        String name=p.getString("apk_name","");File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if(dir==null||!name.equals("nemo-update-code"+code+".apk"))return;
+        automaticInstallStaging=true;navigationReader.execute(()->{
+            int staged=-1;try{staged=AutoUpdateInstaller.stage(this,new File(dir,name),code);}catch(Exception error){AutoUpdateInstaller.failed(this,code);log("Automatic update staging deferred · "+error.getClass().getSimpleName());}
+            final int session=staged;runOnUiThread(()->{
+                automaticInstallStaging=false;
+                if(session<0)return;
+                if(!automaticInstallIdle()||!p.getBoolean("auto_app_updates",true)||!UpdateEvidence.stillCurrent(id,code,p.getLong("apk_job",-1),p.getLong("apk_code",-1),cachedReleaseCode)||!UpdateEvidence.fresh(releaseVerifiedAt,SystemClock.elapsedRealtime(),code,cachedReleaseCode,updateChecking)){AutoUpdateInstaller.abandon(this,session);return;}
+                try{AutoUpdateInstaller.commit(this,session,code);showUpdateState("Verified update submitted to Android",true);}
+                catch(Exception error){AutoUpdateInstaller.abandon(this,session);log("Automatic update deferred · "+error.getClass().getSimpleName());}
+            });
+        });
     }
     private void installDownloadedUpdate(long id){
         if(closed||!foreground||busy||generating||libraryBusy||listening||MeetingService.active||!vaultReady||unreadableChats>0){Toast.makeText(this,"Finish the current operation and resolve unreadable chat storage before installing",Toast.LENGTH_SHORT).show();return;}
@@ -3055,7 +3078,7 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed(){if(drawer!=null)closeDrawer();else if(backupBusy)Toast.makeText(this,"Wait for backup to finish",Toast.LENGTH_SHORT).show();else super.onBackPressed();}
     private void hideComposerKeyboard(){if(input==null||shell==null)return;input.clearFocus();shell.requestFocus();InputMethodManager imm=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(imm!=null)imm.hideSoftInputFromWindow(input.getWindowToken(),0);WindowInsetsController insets=getWindow().getInsetsController();if(insets!=null)insets.hide(WindowInsets.Type.ime());}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused&&hideKeyboardOnReturn){hideKeyboardOnReturn=false;hideComposerKeyboard();}}
-    @Override protected void onResume(){super.onResume();foreground=true;maintainVoicePacks();hideKeyboardOnReturn=true;if(shell!=null)shell.requestFocus();ui.postDelayed(()->{if(!closed&&foreground&&!startupLoading){if(directRetryOnResume&&!busy&&!ready&&directMode(variant)&&autoResumeAttempts<3&&networkAvailable()){autoResumeAt=0;boot();}pollAppUpdate(false);checkAutomaticUpdates();maintainModels(false);}},1500);}
+    @Override protected void onResume(){super.onResume();foreground=true;AutoUpdateInstaller.showPendingApproval(this);maintainVoicePacks();hideKeyboardOnReturn=true;if(shell!=null)shell.requestFocus();ui.postDelayed(()->{if(!closed&&foreground&&!startupLoading){if(directRetryOnResume&&!busy&&!ready&&directMode(variant)&&autoResumeAttempts<3&&networkAvailable()){autoResumeAt=0;boot();}pollAppUpdate(false);checkAutomaticUpdates();maintainModels(false);}},1500);}
     @Override protected void onPause(){foreground=false;cancelDictation();stopSpeech();hideComposerKeyboard();hideKeyboardOnReturn=true;saveChats();log("Activity paused · generating="+generating+" · busy="+busy);super.onPause();}
     private Intent speechIntent(){
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
