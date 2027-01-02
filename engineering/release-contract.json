@@ -1,29 +1,58 @@
 {
   "schema": 1,
-  "previous_release": "android-build-116",
+  "previous_release": "android-build-117",
   "issues": [
     {
-      "number": 142,
-      "summary": "Apply existing keyed primary-source scope before GraphRAG seed, alias and matching-word neighbor shortlist limits. Generated chats remain browsable without crowding original-source answer traversal. RAG-011 indexes fourteen competing AI records first and checks original seeds and cross-source traversal.",
+      "number": 152,
+      "summary": "Fix stale dashboard controlled-fault catalogue expectation and exercise stale, malformed, full-only and fully measured cases.",
       "checks": [
-        "RAG-011",
-        "RAG-001",
-        "RAG-009"
+        "UI-010"
       ],
       "paths": [
-        "app/src/main/java/ie/dory/pocket/LocalDocuments.java",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
       ]
     },
     {
-      "number": 146,
-      "summary": "62 controlled faults including original seed and matching-word neighbor shortlist starvation under real competing encrypted AI mentions.",
+      "number": 133,
+      "summary": "Add an independent pre-workload native inference check; keep the original post-workload arithmetic deadline, so engine startup and workload degradation can be distinguished.",
       "checks": [
-        "RAG-011"
+        "LLM-006",
+        "LLM-001"
       ],
       "paths": [
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "scripts/engineering-release-gate.py",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+      ]
+    },
+    {
+      "number": 154,
+      "summary": "Check unique scoped lexical candidates and verbatim source provenance separately from production top-three original-source acceptance. Do not weaken the original failure condition.",
+      "checks": [
+        "RAG-004"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+      ]
+    },
+    {
+      "number": 155,
+      "summary": "Add an alternate natural-language formulation for production top-three coffee supplier meeting evidence. Root-cause fixes remain outstanding.",
+      "checks": [
+        "TUT-009"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+      ]
+    },
+    {
+      "number": 141,
+      "summary": "Record current version 117 automatic failure evidence and enhance requirements-linked onboard regression; withhold publication while background execution and product fixes remain open.",
+      "checks": [
+        "UI-010",
+        "LLM-006",
+        "RAG-004",
+        "TUT-009"
+      ],
+      "paths": [
         "engineering/release-contract.json"
       ]
     }
@@ -31,77 +60,102 @@
   "review": {
     "requirements": {
       "checks": [
-        "RAG-011",
-        "RAG-001"
+        "UI-010",
+        "LLM-006",
+        "RAG-004",
+        "TUT-009"
       ],
-      "evidence": "42 requirements, 140 checks (116 smoke, 24 full-only), 199 links; RAG-011 maps to GraphRAG and source scope."
+      "evidence": "42 requirements, 141 checks, 117 smoke, 24 full-only, 200 links. REQ-001 adds pre-workload model baseline."
     },
     "defects": {
       "checks": [
-        "RAG-011",
-        "RAG-001"
+        "UI-010",
+        "LLM-006",
+        "RAG-004",
+        "TUT-009"
       ],
-      "evidence": "17 open device-pending issues; #142 graph candidates now pre-filtered, not merely rejected after limited candidate collection."
+      "evidence": "Version 117 smoke receipt: 109 pass, 4 fail, 27 NoRun. Implemented dashboard assertion correction only; product regressions remain open."
     },
     "adversarial": {
       "checks": [
-        "RAG-011",
-        "RAG-001"
+        "UI-010",
+        "LLM-006",
+        "RAG-004",
+        "TUT-009"
       ],
-      "evidence": "62 controlled scenarios; RAG-011 indexes fourteen competing generated sources before original graph evidence then verifies both seed and link retention."
+      "evidence": "Dashboard rejects malformed and stale fault receipts, excludes full-only cases in smoke, and checks complete catalogue credit."
     },
     "ai_quality": {
       "checks": [
-        "RAG-011",
-        "RAG-001"
+        "UI-010",
+        "LLM-006",
+        "RAG-004",
+        "TUT-009"
       ],
-      "evidence": "Use existing original-source scope for graph seed and spelling candidate SQL; preserve source identity and no generated answers as independent evidence."
+      "evidence": "Before and after workload arithmetic has independent strict deadline; coffee paraphrase and source-scope retrieval preserve original acceptance."
     },
     "resilience": {
       "checks": [
-        "RAG-011",
-        "RAG-001"
+        "UI-010",
+        "LLM-006",
+        "RAG-004",
+        "TUT-009"
       ],
-      "evidence": "No schema, migration or key change; existing source scopes and final decrypted-source checks retained."
+      "evidence": "No longer hardcode outdated dashboard totals; maintain strict status and model deadline rather than masking failures using a retry."
     },
     "performance": {
       "checks": [
-        "RAG-011",
-        "RAG-001"
+        "UI-010",
+        "LLM-006",
+        "RAG-004",
+        "TUT-009"
       ],
-      "evidence": "Filter before bounded query limits, keeping existing seed and neighbor budgets; no new worker or full index rebuild."
+      "evidence": "One short native request before isolated workload, one additional retargeted tutorial query; no production scheduling changes in this batch."
     },
     "privacy": {
       "checks": [
-        "RAG-011",
-        "RAG-001"
+        "UI-010",
+        "LLM-006",
+        "RAG-004",
+        "TUT-009"
       ],
-      "evidence": "Only existing local keyed scope joins; no user data transmitted; isolated synthetic regression."
+      "evidence": "Only synthetic local fixtures and source-free acceptance counts reach GitHub. No personal data introduced."
     },
     "usability": {
       "checks": [
-        "RAG-011",
-        "RAG-001"
+        "UI-010",
+        "LLM-006",
+        "RAG-004",
+        "TUT-009"
       ],
-      "evidence": "Original graph links remain available under AI-source competition, while chat browsing remains unchanged."
+      "evidence": "Retain accurate dashboard counts while catalogue expands and preserve evidence for current build."
     },
     "release": {
       "checks": [
-        "RAG-011",
-        "RAG-001"
+        "UI-010",
+        "LLM-006",
+        "RAG-004",
+        "TUT-009"
       ],
-      "evidence": "Exact v116 stable release anchor. Signing and independent publication gates unchanged."
+      "evidence": "Previous stable release android-build-117; publication blocked until outstanding implementation and regression fixes are complete."
     },
     "device_acceptance": {
       "checks": [
-        "RAG-011",
-        "RAG-001"
+        "UI-010",
+        "LLM-006",
+        "RAG-004",
+        "TUT-009"
       ],
-      "evidence": "RAG-011 uses real encrypted isolated documents and production graph traversal. Phone execution and real source results still pending."
+      "evidence": "All enhanced checks execute automatically on the installed phone; no developer device run and no claim of pass."
     }
   },
-  "release_ready": true,
+  "release_ready": false,
   "backlog": [
+    {
+      "number": 133,
+      "state": "IMPLEMENTATION_OPEN",
+      "evidence": "Version 117 recurring first-content timeout; early/late inference coverage added, root cause still open."
+    },
     {
       "number": 134,
       "state": "DEVICE_PENDING",
@@ -134,13 +188,13 @@
     },
     {
       "number": 140,
-      "state": "DEVICE_PENDING",
-      "evidence": "Explicit tutorial scope and coffee supplier original source test now use production top-three retrieval."
+      "state": "IMPLEMENTATION_OPEN",
+      "evidence": "Related tutorial meeting retrieval failed in version 117; production source-ranking defect still needs correction."
     },
     {
       "number": 141,
-      "state": "DEVICE_PENDING",
-      "evidence": "Persist sanitized completed device acceptance receipts by build and profile alongside completion, retaining them across upgrade/offline periods; migrate older completed profiles, confirm delivery before removing, retry with consent and deduplication. Actual phone delivery pending."
+      "state": "IMPLEMENTATION_OPEN",
+      "evidence": "Current smoke completed with four failures and incomplete requirements; background scheduling and reporting acceptance still outstanding."
     },
     {
       "number": 142,
@@ -186,6 +240,26 @@
       "number": 151,
       "state": "DEVICE_PENDING",
       "evidence": "Shared lock implementation and isolated staged encrypted-write/read/delete fixture added on both vault types. Physical acceptance pending."
+    },
+    {
+      "number": 152,
+      "state": "DEVICE_PENDING",
+      "evidence": "Removed stale 40-fault expectation and extended malformed, stale, excluded and complete catalogue accounting. Phone verification pending."
+    },
+    {
+      "number": 153,
+      "state": "IMPLEMENTATION_OPEN",
+      "evidence": "Automatic scheduling and reports still depend on visible Activity; background lifecycle implementation and real acceptance outstanding."
+    },
+    {
+      "number": 154,
+      "state": "IMPLEMENTATION_OPEN",
+      "evidence": "Version 117 selected-scope original-source retrieval failure. Added unique lexical and provenance checks; root cause still open."
+    },
+    {
+      "number": 155,
+      "state": "IMPLEMENTATION_OPEN",
+      "evidence": "Version 117 coffee meeting absent from production top three. Added paraphrased retrieval coverage; root cause still open."
     }
   ]
 }

@@ -34,7 +34,7 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 
 | Requirement | Acceptance intent | Phone checks | Existing IDs | Missing verification / next test |
 |---|---|---:|---|---|
-| REQ-001 | Local inference — Answer questions locally, offline; load and run a usable model with source-specific reasoning. | 5 | `DEV-001`, `LLM-001`, `LLM-002`, `LLM-003`, `LLM-005` | Native payload and limited prompt fixtures; verify airplane mode, streaming and varied model quality. |
+| REQ-001 | Local inference — Answer questions locally, offline; load and run a usable model with source-specific reasoning. | 6 | `DEV-001`, `LLM-001`, `LLM-002`, `LLM-003`, `LLM-005`, `LLM-006` | Native payload and limited prompt fixtures; verify airplane mode, streaming and varied model quality. |
 | REQ-002 | Inference bounds and recovery — Respect context/output limits, timeouts and cancellation; visibly recover from stalls. | 4 | `POL-001`, `POL-002`, `LLM-004`, `LLM-005` | Actual in-flight isolated loopback cancellation, hard deadline, and streamed terminal fault rejection through production transport and policy boundaries; native engine reset/retry and real interrupted reply unverified. |
 | REQ-003 | Interaction responsiveness — Keep composer, scrolling, navigation and foreground requests responsive during curation, indexing and tests. | 10 | `UI-003`, `ISO-005`, `UI-010`, `LLM-004`, `UI-011`, `CHAT-007`, `SEM-006`, `UI-012`, `DEF-012`, `LLM-005` | Background periodic immutable encrypted checkpoints and bounded waits at explicit save/deletion, native detached composer layout and dashboard reuse, semantic passage yield, local HTTP cancellation. Required request/completion checkpoints now ordered off-main. Actual foreground tap-to-paint/first-token, explicit save/rename/export latency and competing real workload unverified. |
 | REQ-004 | Model downloads and selection — Download and resume safely across lifecycle/network changes; rank compatible models and manage disk space. | 3 | `POL-003`, `POL-004`, `MOD-003` | Range/storage policy and custom catalogue validation; actual background transfer, checksum, switch and resume untested. |
@@ -179,6 +179,7 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 | GAP-002 | Encrypted retrieval coverage deduplication | Smoke + full | REQ-028, REQ-029 |
 | ISO-001 | Reset isolated fixture stores | Smoke + full | REQ-036 |
 | LLM-001 | Local inference exact arithmetic | Smoke + full | REQ-001 |
+| LLM-006 | Local inference before isolated regression workload | Smoke + full | REQ-001 |
 | LLM-002 | Long fictional meeting fact extraction | Full only | REQ-001 |
 | LLM-003 | Temporal update in second meeting | Full only | REQ-001, REQ-027 |
 | LLM-005 | Real native model interruption and cached restart | Full only | REQ-001, REQ-002, REQ-003 |
@@ -288,3 +289,6 @@ The next tranche requires observed physical-device mutation/fault results, nativ
 
 ### Controlled fault receipt gate
 Phone checks RAG-001 (2), CHAT-010 (2 vault types), CHAT-011 (4), CHAT-007 (2), CHAT-009 (2), BAK-003 (5), UPD-004 (3), UPD-005 (2), DEF-010 (1), DEF-005 (1), DEF-006 (7), DEF-013 (2), DEF-014 (3), MTG-010 (2), MTG-011 (2), ISO-004 (10), LLM-004 (6), LLM-005 (1), RAG-004 (3), RAG-011 (2) must emit their exact expected `FAULTS` detection receipt to pass. The dashboard separates detected, expected and unmeasured controlled faults; smoke excludes the five archive cases and real native restart case. Missing key ciphertext is a strict-load failure, and save cannot overwrite it. CHAT-010 now exercises this on both actual isolated encrypted vaults. The 62-scenario count is a bounded fault matrix, not a universal mutation score. Device results remain pending.
+
+### Version 117 regression follow-up (implementation, device pending)
+UI-010 reconciles current catalogue totals and rejects malformed, stale and excluded fault receipts. LLM-006 checks the native engine before the long isolated workload; LLM-001 retains its post-workload deadline without relaxation. RAG-004 distinguishes scoped lexical candidates from production top-three loss and validates verbatim provenance. TUT-009 adds a paraphrased coffee-supplier retrieval requirement. No device pass claimed.

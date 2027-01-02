@@ -86,6 +86,7 @@ final class PhoneSelfTest {
         names.put("LLM-001","Local inference exact arithmetic");
         names.put("LLM-002","Long fictional meeting fact extraction");
         names.put("LLM-003","Real local model resolves superseded price from original evidence");
+        names.put("LLM-006","Local inference before isolated regression workload");
         names.put("LLM-005","Real native model interruption and cached restart");
         names.put("LLM-004","Real inference transport cancellation, deadline and terminal fault rejection");
         names.put("MIG-001","Logical migration preserves documents and decisions");
@@ -173,7 +174,7 @@ final class PhoneSelfTest {
     private static final Map<String,String[]> REQUIREMENT_CHECKS;
     static {
         Map<String,String[]> requirements=new LinkedHashMap<>();
-        requirements.put("REQ-001","DEV-001 LLM-001 LLM-002 LLM-003 LLM-005".split(" "));
+        requirements.put("REQ-001","DEV-001 LLM-001 LLM-002 LLM-003 LLM-005 LLM-006".split(" "));
         requirements.put("REQ-002","POL-001 POL-002 LLM-004 LLM-005".split(" "));
         requirements.put("REQ-003","UI-003 ISO-005 UI-010 LLM-004 UI-011 CHAT-007 SEM-006 UI-012 DEF-012 LLM-005".split(" "));
         requirements.put("REQ-004","POL-003 POL-004 MOD-003".split(" "));
@@ -1112,7 +1113,15 @@ final class PhoneSelfTest {
             StringBuilder allPass=new StringBuilder();for(String id:CHECK_IDS)allPass.append(id).append(" Synthetic receipt: PASS\n");
             require(dashboard(allPass.toString(),true,false,false).requirementsPassed==REQUIREMENT_CHECKS.size(),"complete mapped test evidence not credited");
             Dashboard faults=dashboard("RAG-001 Source: PASS (FAULTS 2/2: synthetic) · 1ms\nCHAT-010 Vault: PASS (FAULTS 1/2: incomplete) · 1ms\nBAK-003 Archive: FAIL (fixture) · 1ms\n",true,false,false);
-            require(faults.faultsDetected==2&&faults.faultsExpected==40&&faults.faultsUnmeasured==38,"incomplete or failed fault case credited as detected");
+            int fullFaults=0,smokeFaults=0;for(Map.Entry<String,Integer> f:FAULT_COUNTS.entrySet()){fullFaults+=f.getValue();if(!FULL_ONLY.contains(f.getKey()))smokeFaults+=f.getValue();}
+            require(faults.faultsDetected==2&&faults.faultsExpected==fullFaults&&faults.faultsUnmeasured==fullFaults-2,"incomplete or failed fault case credited as detected");
+            Dashboard staleFault=dashboard("RAG-001 First: PASS (FAULTS 2/2: fixture)\nRAG-001 Latest: FAIL (fixture)\nCHAT-010 Ledger: PASS (FAULTS 2/2: fixture)\nCHAT-010 Latest: PASS (FAULTS 2/3: malformed)\n",true,false,false);
+            require(staleFault.faultsDetected==0&&staleFault.faultsUnmeasured==fullFaults,"stale or malformed controlled-fault receipt credited");
+            Dashboard excludedFault=dashboard("BAK-003 Archive: PASS (FAULTS 5/5: fixture)\nRAG-001 Source: PASS (FAULTS 2/2: fixture)\n",false,false,false);
+            require(excludedFault.faultsExpected==smokeFaults&&excludedFault.faultsDetected==2&&excludedFault.faultsUnmeasured==smokeFaults-2,"full-only controlled fault credited in smoke");
+            StringBuilder allFaults=new StringBuilder();for(Map.Entry<String,Integer> f:FAULT_COUNTS.entrySet())allFaults.append(f.getKey()).append(" Fixture: PASS (FAULTS ").append(f.getValue()).append('/').append(f.getValue()).append(": fixture)\n");
+            Dashboard allMeasured=dashboard(allFaults.toString(),true,false,false);
+            require(allMeasured.faultsDetected==fullFaults&&allMeasured.faultsUnmeasured==0,"complete controlled-fault inventory not credited");
             Dashboard stopped=dashboard("POL-004 Fourth: RUNNING\nPOL-005 Fifth: BLOCKED (cancelled)\n",true,false,true);
             require(stopped.totals.running==0&&stopped.totals.blocked==0&&stopped.totals.pending==CHECK_IDS.size()&&stopped.noRuns.stream().allMatch(row->row.contains("run stopped")),"stopped run still advertises active or blocked test");
             MainActivity activity=qaActivity();require(onMain(()->{
@@ -1401,6 +1410,7 @@ final class PhoneSelfTest {
         });
     }
     private void exercise(Context context,Inference inference){
+        check("LLM-006","Local inference before isolated regression workload",()->{needs(inference!=null,"loaded model required");require(inference.run("What is 6 times 7?","Reply only with the number.",16,30000).trim().matches("42[.\\s]*"),"expected 42 before regression workload");});
         policies(context);extraPolicies();scheduleChecks();transportCancellationCheck();manualDefectChecks();exportChecks();updateChecks();viewChecks();speechPlaybackChecks();
         if(full){backup();vectorCrypto(context);}
         else blocked("BAK-001","Encrypted backup and adverse cases","full regression only");
@@ -1458,11 +1468,16 @@ final class PhoneSelfTest {
                     vault.importKnowledgeEntry(origin,"Meeting transcript","QA real supplier","Xyqmarn supplier is Real Workshop. Verified record.", "",false);
                     vault.importKnowledgeEntry(demoOrigin,"Meeting transcript","QA fictional supplier","Xyqmarn supplier is Imagined Workshop. Fictional demo.", "",true);
                     LocalDocuments reopened=LocalDocuments.isolatedAcceptance(context);
+                    JSONArray lexicalReal=reopened.search("Xyqmarn",3,false),lexicalDemo=reopened.search("Xyqmarn",3,true);
+                    sourceHits(reopened,lexicalReal);sourceHits(reopened,lexicalDemo);
+                    require(lexicalReal.length()==1&&origin.equals(reopened.detail(lexicalReal.getJSONObject(0).getString("id")).optString("origin")),"unique real lexical candidate missing or contaminated");
+                    require(lexicalDemo.length()==1&&demoOrigin.equals(reopened.detail(lexicalDemo.getJSONObject(0).getString("id")).optString("origin")),"unique demo lexical candidate missing or contaminated");
                     JSONArray real=reopened.searchAnswerEvidence(q,3,phase->{},false),sample=reopened.searchAnswerEvidence(q,3,phase->{},true);
+                    sourceHits(reopened,real);sourceHits(reopened,sample);
                     boolean realFound=false,sampleFound=false;
                     for(int i=0;i<real.length();i++){JSONObject hit=real.getJSONObject(i),doc=reopened.detail(hit.getString("id"));require(!doc.optBoolean("demo"),"fictional wording overrode explicit real scope");realFound|=hit.getString("excerpt").contains("Real Workshop");}
                     for(int i=0;i<sample.length();i++){JSONObject hit=sample.getJSONObject(i),doc=reopened.detail(hit.getString("id"));require(doc.optBoolean("demo"),"real source leaked into selected demo scope");sampleFound|=hit.getString("excerpt").contains("Imagined Workshop");}
-                    require(realFound&&sampleFound,"selected scopes did not retrieve their source");
+                    require(realFound,"real original source lost from production top three");require(sampleFound,"demo original source lost from production top three");
                     JSONArray lexical=reopened.search(q,3,false);for(int i=0;i<lexical.length();i++)require(!reopened.detail(lexical.getJSONObject(i).getString("id")).optBoolean("demo"),"keyword fallback switched selected scope");
                     reopened.recordRetrievalGap(q,true,false);boolean realGap=false;
                     JSONArray realGaps=reopened.knowledgeGaps(false,false),demoGaps=reopened.knowledgeGaps(true,false);
@@ -1510,7 +1525,10 @@ final class PhoneSelfTest {
                 for(int i=0;i<GuidedDemo.MEETINGS.length;i++)require(vault.meetingSourceStatus(GuidedDemo.meetingId(i),GuidedDemo.MEETINGS[i])==2,"tutorial meeting missing graph receipt");
                 String q="Where do we get coffee beans from?";JSONArray hits=LocalDocuments.isolatedAcceptance(context).searchAnswerEvidence(q,3,phase->{},true);sourceHits(vault,hits);boolean meetingFound=false;
                 for(int i=0;i<hits.length();i++){JSONObject hit=hits.getJSONObject(i);JSONObject doc=vault.detail(hit.getString("id"));if(doc.optString("origin").equals("meeting:"+GuidedDemo.meetingId(3))&&hit.getString("excerpt").contains("Ember Beans"))meetingFound=true;}
-                require(meetingFound,"coffee supplier meeting evidence missing from production three-result budget");require(LocalDocuments.citationMetadata(hits).length()==hits.length(),"citation metadata lost tutorial evidence");require(noHits(vault,"Ember Beans"),"fictional coffee supplier leaked into personal scope");
+                require(meetingFound,"coffee supplier meeting evidence missing from production three-result budget");require(LocalDocuments.citationMetadata(hits).length()==hits.length(),"citation metadata lost tutorial evidence");
+                JSONArray paraphrase=LocalDocuments.isolatedAcceptance(context).searchAnswerEvidence("Who supplies our coffee beans?",3,phase->{},true);sourceHits(vault,paraphrase);boolean paraphraseFound=false;
+                for(int i=0;i<paraphrase.length();i++){JSONObject hit=paraphrase.getJSONObject(i);JSONObject doc=vault.detail(hit.getString("id"));paraphraseFound|=doc.optString("origin").equals("meeting:"+GuidedDemo.meetingId(3))&&hit.getString("excerpt").contains("Ember Beans");}
+                require(paraphraseFound,"paraphrased coffee question lost source meeting from production top three");require(noHits(vault,"Ember Beans"),"fictional coffee supplier leaked into personal scope");
             });
             check("RAG-011","Graph source candidates resist competing AI mentions",()->{
                 needs(reset,"fixture reset failed");String original="qa:graph-source-budget",derived="chat:qa-graph-budget";int prior=vault.count();
