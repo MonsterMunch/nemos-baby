@@ -1,141 +1,104 @@
 {
   "schema": 1,
-  "previous_release": "android-build-112",
+  "previous_release": "android-build-113",
   "issues": [
     {
-      "number": 135,
-      "summary": "Reject backwards release metadata against the known/queued version; refresh expired or in-flight confirmation before download/installer. Request uncached network revalidation and show explicit unavailable status rather than offer stale download.",
+      "number": 139,
+      "summary": "Persist explicit meeting deletion intent before acknowledgment; resume after restart, retry failed cleanup and suppress indexing or curation of pending records. MTG-010 checks an interrupted delete and reindex suppression on isolated data.",
       "checks": [
-        "UPD-002",
-        "UPD-005"
+        "MTG-010",
+        "MTG-005",
+        "UI-009"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/UpdateEvidence.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
-      ]
-    },
-    {
-      "number": 141,
-      "summary": "Under automatic reporting opt-in, send deduplicated source-free build/profile check status IDs and aggregate requirement/fault counts on the acceptance issue. No raw report, names, private context, user IDs or secrets. DEF-013 verifies privacy and ambiguous receipt retry.",
-      "checks": [
-        "DEF-013",
-        "ISO-004",
-        "UI-010"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/DefectReporter.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "scripts/engineering-release-gate.py",
-        "engineering/release-contract.json"
-      ]
-    },
-    {
-      "number": 147,
-      "summary": "Completely unreadable chat vault disables new conversation and composer persistence, displays recovery-required status, and preserves ciphertext. Completely unreadable meeting vault shows dedicated recovery screen, not empty list or Add demo. Healthy partial browsing unchanged.",
-      "checks": [
-        "CHAT-010",
-        "CHAT-011"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/ChatVault.java",
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/MeetingSourceIndex.java",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
       ]
     },
     {
       "number": 146,
-      "summary": "53 controlled fault scenarios, including two updater freshness/reversal faults and two aggregate acceptance receipt privacy/retry faults; exact receipts required.",
+      "summary": "55 controlled faults including two durable meeting deletion and reindex faults, required measured receipt.",
       "checks": [
-        "UPD-005",
-        "DEF-013"
+        "MTG-010"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "scripts/engineering-release-gate.py"
+        "scripts/engineering-release-gate.py",
+        "engineering/release-contract.json"
       ]
     }
   ],
   "review": {
     "requirements": {
       "checks": [
-        "DEF-013",
-        "UPD-005",
-        "CHAT-010"
+        "MTG-010",
+        "MTG-005"
       ],
-      "evidence": "42 requirements, 136 unique checks, 112 smoke and 24 full-only, 190 links; automatic check status evidence now available under opt-in."
+      "evidence": "42 requirements, 137 implemented checks (113 smoke, 24 full-only), 192 links; durable deletion covers REQ-013 and REQ-016."
     },
     "defects": {
       "checks": [
-        "DEF-013",
-        "UPD-005",
-        "CHAT-010"
+        "MTG-010",
+        "MTG-005"
       ],
-      "evidence": "17 live device-pending issues; address remaining source gaps #135, #141, #147 rather than closing on build evidence."
+      "evidence": "17 open device-pending issues; address the concrete pending meeting deletion restart loss in #139 without premature closure."
     },
     "adversarial": {
       "checks": [
-        "DEF-013",
-        "UPD-005",
-        "CHAT-010"
+        "MTG-010",
+        "MTG-005"
       ],
-      "evidence": "53 controlled scenarios: two newly measured updater freshness/reversal cases and two source-free acceptance receipt privacy/deduplication cases."
+      "evidence": "55 controlled scenarios; simulate a pending reindex and a stranded encrypted temporary path, then verify retry."
     },
     "ai_quality": {
       "checks": [
-        "RAG-001",
-        "CHAT-010"
+        "MTG-010",
+        "MTG-005"
       ],
-      "evidence": "Model and retrieval semantics unchanged; do not start nonpersistable chat when entire vault is unreadable."
+      "evidence": "Suppress curation and source reindex for confirmed pending deletion; no changes to prompts or retrieval ranking."
     },
     "resilience": {
       "checks": [
-        "DEF-013",
-        "UPD-005",
-        "CHAT-010"
+        "MTG-010",
+        "MTG-005"
       ],
-      "evidence": "Fail closed on expired/regressing release metadata and unreadable vault. Retain safe QA receipt retry with deterministic deduplication."
+      "evidence": "Retain persisted deletion intent until source, queues and ciphertext cleanup succeeds; retry on foreground after restart."
     },
     "performance": {
       "checks": [
-        "DEF-013",
-        "UPD-005",
-        "CHAT-010"
+        "MTG-010",
+        "MTG-005"
       ],
-      "evidence": "Status projection and transport on defect uploader, no network on main; no added worker framework. Physical latency still pending."
+      "evidence": "Existing worker performs encrypted deletion; local confirmation writes one durable preference; retry is throttled to one minute."
     },
     "privacy": {
       "checks": [
-        "DEF-013",
-        "UPD-005",
-        "CHAT-010"
+        "MTG-010",
+        "MTG-005"
       ],
-      "evidence": "Public QA receipt consists exclusively of fixed check IDs, aggregate numbers and version/profile; no raw names, messages, failure text or personal data. Existing automatic consent and credential guard per request."
+      "evidence": "Pending receipt is a local record UUID only; no transcript or notes transmitted to GitHub."
     },
     "usability": {
       "checks": [
-        "DEF-013",
-        "UPD-005",
-        "CHAT-010"
+        "MTG-010",
+        "MTG-005"
       ],
-      "evidence": "Unreadable vault visibly fails closed, and stale download cannot proceed from expired confirmation. Existing healthy records remain accessible."
+      "evidence": "Explicit deletion queued, pending retry, success notification; no false success on incomplete deletion."
     },
     "release": {
       "checks": [
-        "DEF-013",
-        "UPD-005",
-        "CHAT-010"
+        "MTG-010",
+        "MTG-005"
       ],
-      "evidence": "Anchor to exact v112 release; existing CI signing and independent publication gates unchanged."
+      "evidence": "Exact v113 release anchor; existing signed build and independent publication gates."
     },
     "device_acceptance": {
       "checks": [
-        "DEF-013",
-        "UPD-005",
-        "CHAT-010"
+        "MTG-010",
+        "MTG-005"
       ],
-      "evidence": "Completed device profile receipts provide explicit PASS/FAIL/NORUN and controlled fault count. New fixtures are executable on installed phone, no pass claimed before device evidence."
+      "evidence": "MTG-010 uses real isolated vault, index and preferences; physical confirmation and process restart remain pending."
     }
   },
   "release_ready": true,
@@ -168,7 +131,7 @@
     {
       "number": 139,
       "state": "DEVICE_PENDING",
-      "evidence": "Both swipe directions, confirmation and secure delete path implemented; actual touch and deletion evidence pending."
+      "evidence": "Persist explicit meeting deletion intent before acknowledgment; resume after restart, retry failed cleanup and suppress indexing or curation of pending records. MTG-010 checks an interrupted delete and reindex suppression on isolated data. Physical verification pending."
     },
     {
       "number": 140,
@@ -203,7 +166,7 @@
     {
       "number": 146,
       "state": "DEVICE_PENDING",
-      "evidence": "53 controlled fault scenarios, including two updater freshness/reversal faults and two aggregate acceptance receipt privacy/retry faults; exact receipts required. Physical device still pending."
+      "evidence": "55 controlled faults including two durable meeting deletion and reindex faults, required measured receipt. Physical verification pending."
     },
     {
       "number": 147,

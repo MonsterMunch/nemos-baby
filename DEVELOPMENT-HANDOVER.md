@@ -260,3 +260,9 @@ Android CI [53228295279](https://github.com/MonsterMunch/orak/actions/runs/53228
 - Actual completed smoke/full can now report source-free check ID statuses and aggregate counts to #141 using existing automatic reporting opt-in and request-by-request consent. No raw report, source, personal identifiers, or raw diagnostic content; deterministic marker and fake transport verify retry without duplicate comment. No automatic issue closure. User may disable automatic reporting.
 - Empty/unreadable vault states explicitly distinguished. All unreadable chat store blocks new unsavable chat and composer; all unreadable meeting store presents recovery dialog without Add demo. Partial browsing unaffected, ciphertext preserved. CHAT-010 exercises shared state classification.
 - 42 requirements / 136 checks / 190 links / 53 planned faults. All 17 issues remain open as device pending. No developer-run app tests, no physical pass claims. CI/publisher pending.
+
+## Sequential maintenance after v113
+
+- v113 published on 86b523ca8e207c1b2a56039d0fc459ee9303a45c.
+- #139: confirmed meeting deletion now persists one intent before acknowledged and retries on foreground after interruption/failure. Pending records skipped during source reconciliation and curation. MTG-010 exercises isolated real stores and obstruction/retry.
+- 42 requirements / 137 checks / 192 links / 55 controlled faults. All 17 issues remain open, device pending. No developer-run app tests or claimed device passes.

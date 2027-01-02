@@ -101,6 +101,7 @@ final class PhoneSelfTest {
         names.put("MTG-007","Legacy fictional meeting classification");
         names.put("MTG-008","Targeted legacy demo cleanup preserves unrelated meetings");
         names.put("MTG-009","Legacy cleanup remains effective after reopening");
+        names.put("MTG-010","Durable meeting deletion survives interruption and retry");
         names.put("NOTE-001","Meeting notes checkpoint and generated title persist");
         names.put("NOTE-002","Invalid or empty meeting notes cannot advance receipt");
         names.put("NOTE-003","Meeting notes resume from stored offset, preserve manual title");
@@ -181,10 +182,10 @@ final class PhoneSelfTest {
         requirements.put("REQ-010","DEV-002 UI-007 ASR-006 ASR-001".split(" "));
         requirements.put("REQ-011","REC-001 REC-002 REC-003 RES-001".split(" "));
         requirements.put("REQ-012","ASR-002 ASR-003 ASR-004".split(" "));
-        requirements.put("REQ-013","MTG-001 MTG-002 MTG-003 MTG-004 MTG-006 ASR-005 RAG-002 RAG-003 REC-001 REC-003 RES-001 CHAT-011".split(" "));
+        requirements.put("REQ-013","MTG-001 MTG-002 MTG-003 MTG-004 MTG-006 ASR-005 RAG-002 RAG-003 REC-001 REC-003 RES-001 CHAT-011 MTG-010".split(" "));
         requirements.put("REQ-014","POL-005 NOTE-001 NOTE-003".split(" "));
         requirements.put("REQ-015","NOTE-001 NOTE-002 NOTE-003".split(" "));
-        requirements.put("REQ-016","MTG-005 UI-002 MTG-008 MTG-009 UI-009 CHAT-011".split(" "));
+        requirements.put("REQ-016","MTG-005 UI-002 MTG-008 MTG-009 UI-009 CHAT-011 MTG-010".split(" "));
         requirements.put("REQ-017","EXP-001 EXP-002 EXP-003 CHAT-010".split(" "));
         requirements.put("REQ-018","MTG-007 MTG-008 MTG-009".split(" "));
         requirements.put("REQ-019","TUT-004 DOC-001 DOC-002 DOC-003 DOC-006".split(" "));
@@ -218,7 +219,7 @@ final class PhoneSelfTest {
     static {
         Map<String,Integer> faults=new LinkedHashMap<>();
         faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-011",4);faults.put("CHAT-007",2);faults.put("CHAT-009",2);faults.put("BAK-003",5);faults.put("UPD-004",3);faults.put("UPD-005",2);
-        faults.put("LLM-004",6);faults.put("LLM-005",1);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",7);faults.put("DEF-013",2);faults.put("ISO-004",10);
+        faults.put("LLM-004",6);faults.put("LLM-005",1);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",7);faults.put("DEF-013",2);faults.put("ISO-004",10);faults.put("MTG-010",2);
         FAULT_COUNTS=Collections.unmodifiableMap(faults);
     }
     private static boolean validFaultMetric(String metric,int expected){return metric.startsWith("FAULTS "+expected+"/"+expected+": ");}
@@ -505,6 +506,30 @@ final class PhoneSelfTest {
                 require(vault.meetingSourceStatus(id,saved.getString("transcript"))>0,"interrupted recording no longer searchable");
             }
         }finally{MainActivity.deleteMeetingEvidence(mv,vault,id,source,tasks);}
+    }
+    private void pendingMeetingDeletionFixture(ChatVault mv,LocalDocuments vault,SharedPreferences queue)throws Exception{
+        String id=UUID.randomUUID().toString(),raw="Synthetic deletion evidence from a fictitious meeting.";
+        SharedPreferences pending=context.getSharedPreferences("orak-qa-pending-meeting-delete",Context.MODE_PRIVATE);
+        require(pending.edit().clear().commit(),"deletion fixture reset failed");
+        File temporary=new File(context.getFilesDir(),"acceptance-sandbox/meeting-vault/"+id+".enc.new"),blocker=new File(temporary,"blocker");
+        try{
+            mv.save(meeting(id,"Synthetic deletion",raw),false);
+            MeetingSourceIndex.enqueue(queue,id);MeetingSourceIndex.reconcile(queue,mv,vault,false);
+            require(vault.meetingSourceStatus(id,raw)>0,"source fixture missing");
+            require(MainActivity.queueMeetingDeletion(pending,id),"confirmed request not persisted");
+            require(!MainActivity.queueMeetingDeletion(pending,UUID.randomUUID().toString()),"overlapping deletion accepted");
+            ChatVault reopened=ChatVault.isolatedAcceptance(context,true);
+            vault.deleteOrigin("meeting:"+id);MeetingSourceIndex.enqueue(queue,id);
+            MeetingSourceIndex.reconcile(queue,reopened,vault,true,pending.getString("id",""));
+            require(vault.meetingSourceStatus(id,raw)==0&&queue.contains(id),"pending deletion reindexed");
+            require(temporary.mkdir()&&blocker.createNewFile(),"could not inject deletion obstruction");
+            try{MainActivity.finishMeetingDeletion(pending,reopened,vault,id,queue);throw new Assertion("incomplete deletion accepted");}catch(IOException expected){}
+            require(id.equals(context.getSharedPreferences("orak-qa-pending-meeting-delete",Context.MODE_PRIVATE).getString("id","")),"failed deletion lost durable intent");
+            require(blocker.delete()&&temporary.delete(),"could not clear obstruction");
+            MainActivity.finishMeetingDeletion(pending,ChatVault.isolatedAcceptance(context,true),LocalDocuments.isolatedAcceptance(context),id,queue);
+            require(pending.getString("id","").isEmpty()&&mv.read(id)==null&&!queue.contains(id)&&vault.meetingSourceStatus(id,raw)==0,"retry did not converge");
+            measured("FAULTS 2/2: reindex suppressed, failed deletion retried");
+        }finally{blocker.delete();temporary.delete();MainActivity.deleteMeetingEvidence(mv,vault,id,queue);pending.edit().clear().commit();}
     }
     private void policies(Context context){
         check("POL-001","Context budget",()->{int prompt=3000,output=InferencePolicy.outputBudget(2048,prompt);require(output>0&&prompt+output+InferencePolicy.TEMPLATE_RESERVE<=InferencePolicy.CONTEXT,"context exceeds limit");require(InferencePolicy.outputBudget(512,4096)==0,"oversize prompt accepted");
@@ -1497,6 +1522,7 @@ final class PhoneSelfTest {
             check("CUR-003","Incremental completed turns and demo exclusion",()->{needs(reset,"fixture reset failed");chatCurationFixture(cv,vault,2);});
             check("MTG-008","Targeted legacy demo cleanup preserves unrelated meetings",()->{needs(reset,"fixture reset failed");legacyCleanupFixture(mv,vault,queue,0);});
             check("MTG-009","Legacy cleanup remains effective after reopening",()->{needs(reset,"fixture reset failed");legacyCleanupFixture(mv,vault,queue,1);});
+            check("MTG-010","Durable meeting deletion survives interruption and retry",()->{needs(reset,"fixture reset failed");pendingMeetingDeletionFixture(mv,vault,queue);});
             explorationChecks(vault,reset);responsivenessCheck(vault,reset);
             check("DEF-004","Automatic report creation and receipt deduplication",()->reporterFixture(0));
             check("DEF-005","Automatic report retries ambiguous submission",()->reporterFixture(1));

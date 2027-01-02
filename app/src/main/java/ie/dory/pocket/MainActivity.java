@@ -135,7 +135,7 @@ public final class MainActivity extends Activity {
         if(closed)return;
         if(meetingChip!=null){if(observedMeeting&&!MeetingService.active&&foreground)Toast.makeText(MainActivity.this,MeetingService.status,Toast.LENGTH_LONG).show();observedMeeting=MeetingService.active;if(meetingChip.getVisibility()!=View.VISIBLE)meetingChip.setVisibility(View.VISIBLE);long chipNow=SystemClock.elapsedRealtime();if(chipNow>=nextMeetingChipPoll){nextMeetingChipPoll=chipNow+2000;cachedMeetingChipQueue=runnableCurationCount("meeting-curation");}int queued=cachedMeetingChipQueue;setTextIfChanged(meetingChip,MeetingService.active?"● "+(MeetingService.finishing?"Finishing…":"Recording · tap to stop"):curatingMeeting?"AI notes · curating…":queued>0?"Notes queued · hold mic":TinyAsr.available()&&!TinyAsr.packsReady(MainActivity.this)?TinyAsr.packStatus():"Hold mic · Record + AI notes");if(!listening&&mic!=null){String desired=MeetingService.active?"stop":"mic";if(!desired.equals(mic.icon))mic.change(desired,MeetingService.active?"Finish meeting":"Tap to dictate; hold to record and curate a meeting");}}
         if(foreground){runPendingChatDeletion();if(chatDeletionRunning){ui.postDelayed(this,250);return;}}
-        if(foreground&&pendingMeetingDelete!=null)runPendingMeetingDelete();
+        if(foreground)runPendingMeetingDelete();
         if(foreground&&pendingDemoCleanup!=null)runPendingDemoCleanup();
         if(foreground&&!busy&&!libraryBusy&&!ready&&!listening&&!pendingForegroundQuestion.isEmpty()&&installedModel(variant)&&SystemClock.elapsedRealtime()>=nextCurationBoot){nextCurationBoot=SystemClock.elapsedRealtime()+30000;boot();}
         if(foreground&&!busy&&!libraryBusy&&ready&&!listening&&!pendingForegroundQuestion.isEmpty()){String question=pendingForegroundQuestion,chat=pendingForegroundChat;pendingForegroundQuestion="";pendingForegroundChat="";if(currentChat!=null&&chat.equals(currentChat.optString("id"))&&input.getText().toString().trim().equals(question)){log("Foreground queue delay ms="+Math.max(0,SystemClock.elapsedRealtime()-pendingForegroundAt));ask();ui.postDelayed(this,250);return;}}
@@ -2341,8 +2341,8 @@ public final class MainActivity extends Activity {
         if(demoCleanupRunning||pendingDemoCleanup!=null){Toast.makeText(this,"Legacy cleanup already requested",Toast.LENGTH_SHORT).show();return;}
         new AlertDialog.Builder(this).setTitle("Remove legacy Project Lantern samples?").setMessage("Remove "+count+" exact built-in fictional meeting(s), their notes and indexed evidence. Maison Ridicule and personal meetings are untouched.").setNegativeButton("Cancel",null).setPositiveButton("Remove legacy samples",(d,w)->{pendingDemoCleanup=parent;runPendingDemoCleanup();}).show();
     }
-    private static void deleteMeetingEvidence(Context context,ChatVault vault,LocalDocuments library,String id)throws Exception{
-        SharedPreferences[] queues=new SharedPreferences[4];String[] names={"meeting-curation","meeting-curation-errors","meeting-curation-attempts","meeting-source-index-v1"};for(int i=0;i<names.length;i++)queues[i]=context.getSharedPreferences(names[i],MODE_PRIVATE);deleteMeetingEvidence(vault,library,id,queues);
+    private static void finishMeetingDeletion(Context context,ChatVault vault,LocalDocuments library,String id)throws Exception{
+        SharedPreferences[] queues=new SharedPreferences[4];String[] names={"meeting-curation","meeting-curation-errors","meeting-curation-attempts","meeting-source-index-v1"};for(int i=0;i<names.length;i++)queues[i]=context.getSharedPreferences(names[i],MODE_PRIVATE);finishMeetingDeletion(context.getSharedPreferences("meeting-deletions",MODE_PRIVATE),vault,library,id,queues);
     }
     static void deleteMeetingEvidence(ChatVault vault,LocalDocuments library,String id,SharedPreferences...queues)throws Exception{
         synchronized(LocalDocuments.class){
@@ -2366,16 +2366,38 @@ public final class MainActivity extends Activity {
         }catch(Exception e){log("Legacy demo cleanup incomplete · "+e.getClass().getSimpleName());}
         final int count=removed;final boolean success=ok;runOnUiThread(()->{if(closed)return;demoCleanupRunning=false;libraryBusy=false;controls();if(foreground){Toast.makeText(this,count+" legacy sample(s) removed"+(success?"":" · cleanup incomplete, retry"),Toast.LENGTH_LONG).show();parent.dismiss();showSavedMeetings();}});});
     }
-    private Runnable pendingMeetingDelete;private String pendingForegroundQuestion="",pendingForegroundChat="";private long pendingForegroundAt;
+    private AlertDialog pendingMeetingDeleteParent;private long nextMeetingDeletion;
+    private String pendingForegroundQuestion="",pendingForegroundChat="";private long pendingForegroundAt;
+    static boolean queueMeetingDeletion(SharedPreferences pending,String id){
+        try{if(!UUID.fromString(id).toString().equals(id))return false;}catch(Exception invalid){return false;}
+        return pending.getString("id","").isEmpty()&&pending.edit().putString("id",id).commit();
+    }
+    static void finishMeetingDeletion(SharedPreferences pending,ChatVault vault,LocalDocuments library,String id,SharedPreferences...queues)throws Exception{
+        if(!id.equals(pending.getString("id","")))throw new IOException("Meeting deletion intent missing");
+        deleteMeetingEvidence(vault,library,id,queues);
+        if(!pending.edit().remove("id").commit())throw new IOException("Meeting deletion receipt failed");
+    }
+    private String pendingMeetingDeletion(){return getSharedPreferences("meeting-deletions",MODE_PRIVATE).getString("id","");}
     private void confirmMeetingDelete(String id,AlertDialog parent){
-        if(pendingMeetingDelete!=null){Toast.makeText(this,"A meeting deletion is already queued",Toast.LENGTH_SHORT).show();return;}
+        if(!pendingMeetingDeletion().isEmpty()){Toast.makeText(this,"A meeting deletion is already queued",Toast.LENGTH_SHORT).show();return;}
         new AlertDialog.Builder(this).setTitle("Delete meeting?").setMessage("Deletes the encrypted transcript, notes and indexed evidence. Previously exported copies may remain.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{
-            if(pendingMeetingDelete!=null)return;
-            pendingMeetingDelete=()->{libraryBusy=true;controls();imageWorker.execute(()->{boolean ok=false;try{deleteMeetingEvidence(this,new ChatVault(this,true),new LocalDocuments(this),id);ok=true;}catch(Exception e){log("Meeting deletion failed · "+e.getClass().getSimpleName());}final boolean success=ok;runOnUiThread(()->{if(closed)return;libraryBusy=false;controls();if(foreground){Toast.makeText(this,success?"Meeting deleted":"Delete failed",Toast.LENGTH_LONG).show();if(success){parent.dismiss();showSavedMeetings();}}});});};
-            runPendingMeetingDelete();if(pendingMeetingDelete!=null)Toast.makeText(this,"Deletion queued · runs when the current operation ends",Toast.LENGTH_LONG).show();
+            if(!queueMeetingDeletion(getSharedPreferences("meeting-deletions",MODE_PRIVATE),id)){Toast.makeText(this,"Could not save deletion request",Toast.LENGTH_LONG).show();return;}
+            pendingMeetingDeleteParent=parent;nextMeetingDeletion=0;
+            Toast.makeText(this,"Deletion queued",Toast.LENGTH_SHORT).show();runPendingMeetingDelete();
         }).show();
     }
-    private void runPendingMeetingDelete(){if(pendingMeetingDelete==null||busy||libraryBusy||entityIndexRunning||demoWritePending||MeetingService.active)return;Runnable action=pendingMeetingDelete;pendingMeetingDelete=null;action.run();}
+    private void runPendingMeetingDelete(){
+        if(busy||libraryBusy||entityIndexRunning||demoWritePending||MeetingService.active||SystemClock.elapsedRealtime()<nextMeetingDeletion)return;
+        final String id=pendingMeetingDeletion();if(id.isEmpty())return;
+        libraryBusy=true;controls();imageWorker.execute(()->{
+            boolean ok=false;try{finishMeetingDeletion(this,new ChatVault(this,true),new LocalDocuments(this),id);ok=true;}catch(Exception e){log("Meeting deletion pending retry · "+e.getClass().getSimpleName());}
+            final boolean success=ok;runOnUiThread(()->{if(closed)return;libraryBusy=false;controls();
+                nextMeetingDeletion=success?0:SystemClock.elapsedRealtime()+60000;
+                AlertDialog parent=pendingMeetingDeleteParent;if(success)pendingMeetingDeleteParent=null;
+                if(foreground){Toast.makeText(this,success?"Meeting deleted":"Deletion pending · will retry",Toast.LENGTH_LONG).show();if(success&&parent!=null&&parent.isShowing()){parent.dismiss();showSavedMeetings();}}
+            });
+        });
+    }
     static boolean horizontalDeleteSwipe(float dx,float dy,float threshold){return Math.abs(dx)>=threshold&&Math.abs(dx)>1.5f*Math.abs(dy);}
     void attachMeetingSwipe(View row,Runnable delete){
         final float[] origin=new float[2];final boolean[] horizontal={false};int threshold=dp(72),slop=android.view.ViewConfiguration.get(this).getScaledTouchSlop();
@@ -2392,6 +2414,7 @@ public final class MainActivity extends Activity {
     }
     private int meetingCoverage(JSONObject row){if(row.optBoolean("curated"))return 100;int length=row.optString("transcript").length();int done=row.optString("id").equals(curatingMeetingId)?Math.max(row.optInt("summaryOffset"),curationDone):row.optInt("summaryOffset");return length<=0?0:Math.min(100,Math.max(0,(int)(100L*done/length)));}
     private String meetingListStatus(JSONObject row){
+        if(row.optString("id").equals(pendingMeetingDeletion()))return "Deletion pending";
         if(row.optBoolean("curated"))return "Complete · 100%";
         int pct=meetingCoverage(row);String id=row.optString("id");
         if(id.equals(curatingMeetingId))return "Running locally · "+pct+"% saved";
@@ -2426,7 +2449,7 @@ public final class MainActivity extends Activity {
                     TextView date=text("",12,MUTED);details.addView(date);
                     ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(100);details.addView(bar,new LinearLayout.LayoutParams(-1,dp(4)));
                     Runnable update=()->styleMeetingRow(state[0],stripe,title,status,date,bar,item);live.put(id,update);update.run();
-                    item.setOnClickListener(v->{dialog.dismiss();showMeetingNote(state[0]);});item.setOnLongClickListener(v->{renameMeeting(state[0],dialog);return true;});attachMeetingSwipe(item,()->confirmMeetingDelete(id,dialog));Button delete=button("Delete",PANEL,MEETING_DEFERRED);delete.setContentDescription("Delete meeting");item.addView(delete,new LinearLayout.LayoutParams(-2,dp(44)));delete.setOnClickListener(v->confirmMeetingDelete(id,dialog));
+                    item.setOnClickListener(v->{if(id.equals(pendingMeetingDeletion()))return;dialog.dismiss();showMeetingNote(state[0]);});item.setOnLongClickListener(v->{if(!id.equals(pendingMeetingDeletion()))renameMeeting(state[0],dialog);return true;});attachMeetingSwipe(item,()->confirmMeetingDelete(id,dialog));Button delete=button("Delete",PANEL,MEETING_DEFERRED);delete.setContentDescription("Delete meeting");item.addView(delete,new LinearLayout.LayoutParams(-2,dp(44)));delete.setOnClickListener(v->confirmMeetingDelete(id,dialog));
                     LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(7);list.addView(item,params);
                 }
                 dialog.show();observeNavigation(GuidedUiReceipt.MEETINGS,dialog.isShowing()&&(unreadable==0||notes.length()>0));
@@ -2650,8 +2673,9 @@ public final class MainActivity extends Activity {
     private void curateNextMeeting(){curateNextMeeting(null);}
     private void curateNextMeeting(String preferredId){
         SharedPreferences queue=getSharedPreferences("meeting-curation",MODE_PRIVATE),attempts=getSharedPreferences("meeting-curation-attempts",MODE_PRIVATE),errors=getSharedPreferences("meeting-curation-errors",MODE_PRIVATE);
+        String deleting=pendingMeetingDeletion();if(preferredId!=null&&preferredId.equals(deleting))return;
         String selected=preferredId;long now=System.currentTimeMillis(),earliest=Long.MAX_VALUE;
-        if(selected==null)for(Map.Entry<String,?> entry:queue.getAll().entrySet())if(entry.getValue() instanceof Long&&(Long)entry.getValue()<=now&&(Long)entry.getValue()<earliest){selected=entry.getKey();earliest=(Long)entry.getValue();}
+        if(selected==null)for(Map.Entry<String,?> entry:queue.getAll().entrySet())if(!entry.getKey().equals(deleting)&&entry.getValue() instanceof Long&&(Long)entry.getValue()<=now&&(Long)entry.getValue()<earliest){selected=entry.getKey();earliest=(Long)entry.getValue();}
         if(selected==null)return;final String id=selected;final boolean canSummarize=ready&&engine!=null&&engine.isAlive();final int model=variant;
         curatingMeeting=true;curatingMeetingId=id;beginCuration("Meeting");libraryBusy=true;controls();state("Curating meeting locally…",BrainView.THINK);log("Meeting curation start · id="+id+" · model="+MODEL_NAMES[model]+" · queued="+queue.getAll().size()+" · priorFailures="+attempts.getInt(id,0)+" · engineReady="+canSummarize);
         worker.execute(()->{long started=SystemClock.elapsedRealtime(),delay=3000;boolean finished=false;String stage="read meeting";try{
