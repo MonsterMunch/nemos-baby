@@ -1,0 +1,371 @@
+--- a/app/src/main/java/ie/dory/pocket/ChatCheckpointWriter.java
++++ b/app/src/main/java/ie/dory/pocket/ChatCheckpointWriter.java
+@@ -9,26 +9,30 @@
+ /** Coalesced periodic snapshots, ordered required conversation commits. Explicit transitions wait before modifying/deleting storage. */
+ final class ChatCheckpointWriter {
+     private final ExecutorService executor=Executors.newSingleThreadExecutor();
+-    private Future<?> pending;
++    private Future<?> pending,activePending;
+     static boolean deletionPending(SharedPreferences prefs,String id){return prefs.contains("all")||prefs.contains(id);}
+     synchronized boolean available(){return pending==null||pending.isDone();}
+-    /** Nonblocking, positive acknowledgement of the latest queued save. */
++    /** Nonblocking positive acknowledgement of the active chat; an inactive edit cannot mask a failed checkpoint. */
+     synchronized boolean successful(){
+-        if(pending==null)return true;
+-        if(!pending.isDone())return false;
+-        try{return pending.get()==null;}catch(Exception e){return false;}
++        if(!available())return false;
++        if(activePending==null)return true;
++        try{return activePending.isDone()&&activePending.get()==null;}catch(Exception e){return false;}
+     }
++    synchronized void acknowledgeSynchronousSave(){if(available())activePending=null;}
+     synchronized boolean submit(ChatVault vault,String snapshot,BooleanSupplier allowed,Consumer<Exception> done){
+         if(!available())return false;
+         submitRequired(vault,snapshot,allowed,done);return true;
+     }
+     synchronized Future<Exception> submitRequired(ChatVault vault,String snapshot,BooleanSupplier allowed,Consumer<Exception> done){
++        return submitRequired(vault,snapshot,true,allowed,done);
++    }
++    synchronized Future<Exception> submitRequired(ChatVault vault,String snapshot,boolean select,BooleanSupplier allowed,Consumer<Exception> done){
+         Future<Exception> task=executor.submit(()->{
+             Exception error=null;
+-            try{if(allowed.getAsBoolean())vault.save(new JSONObject(snapshot),true);else error=new java.io.InterruptedIOException("Chat deletion pending");}
++            try{if(allowed.getAsBoolean())vault.save(new JSONObject(snapshot),select);else error=new java.io.InterruptedIOException("Chat deletion pending");}
+             catch(Exception failure){error=failure;}
+             done.accept(error);return error;
+-        });pending=task;return task;
++        });pending=task;if(select)activePending=task;return task;
+     }
+     void await()throws Exception{
+         Future<?> task;
+--- a/app/src/main/java/ie/dory/pocket/MainActivity.java
++++ b/app/src/main/java/ie/dory/pocket/MainActivity.java
+@@ -361,6 +361,7 @@
+         screenshotRead.setEnabled(!imageImporting&&!ocrRunning&&!encoded.isEmpty());
+     }
+     private void attachScreenshot(android.net.Uri uri,Object permissionOwner){
++        if(pendingChatEdits!=null){Toast.makeText(this,"Chat save in progress · share screenshot again after it finishes",Toast.LENGTH_SHORT).show();return;}
+         if(uri==null||!"content".equals(uri.getScheme())||currentChat==null||closed){Toast.makeText(this,"Unsupported screenshot source",Toast.LENGTH_SHORT).show();return;}
+         if(!vaultReady){Toast.makeText(this,"Secure chat storage unavailable",Toast.LENGTH_SHORT).show();return;}
+         final JSONObject target=currentChat;final int epoch=++screenshotEpoch;imageImporting=true;ocrRunning=false;refreshScreenshotStrip();
+@@ -830,14 +831,43 @@
+         }catch(Exception e){log("APK status failed: "+e.getClass().getSimpleName());return false;}
+     }
+     private void installDownloadedUpdate(long id){
+-        if(closed||!foreground||busy||generating||libraryBusy||listening||MeetingService.active){Toast.makeText(this,"Finish the current operation before installing",Toast.LENGTH_SHORT).show();return;}saveChats();if(saveWarning){Toast.makeText(this,"Save failed · update cancelled to protect chat",Toast.LENGTH_LONG).show();return;}log("User requested APK installation");
+-        SharedPreferences p=getPreferences(MODE_PRIVATE);try{
+-            if(id!=p.getLong("apk_job",-1))return;if(cachedReleaseCode>p.getLong("apk_code",-1)){Toast.makeText(this,"A newer published update is available",Toast.LENGTH_SHORT).show();checkUpdate(false);return;}File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);String name=p.getString("apk_name","");if(dir==null||!name.matches("nemo-update-code[0-9]+\\.apk"))throw new SecurityException("Invalid update path");
+-            File apk=new File(dir,name);android.content.pm.PackageInfo installed=UpdateEvidence.installed(this);
+-            android.content.pm.PackageInfo candidate=UpdateEvidence.inspectCandidate(this,apk,installed,p.getLong("apk_code",-1));
+-            if(!getPackageManager().canRequestPackageInstalls()){shownUpdateId=-1;startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName())));return;}
+-            DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);android.net.Uri uri=dm.getUriForDownloadedFile(id);if(uri==null)throw new IOException("Update URI missing");UpdateEvidence.prepare(this,installed,candidate);Intent install=new Intent(Intent.ACTION_VIEW);install.setDataAndType(uri,"application/vnd.android.package-archive");install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(install);
+-        }catch(Exception e){log("APK install refused: "+e.getClass().getSimpleName());new AlertDialog.Builder(this).setTitle("Update not installed").setMessage("Could not verify or open this update. Use the official GitHub release instead.").setPositiveButton("Open releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/orak/releases")))).setNegativeButton("Close",null).show();}
++        if(closed||!foreground||busy||generating||libraryBusy||listening||MeetingService.active){Toast.makeText(this,"Finish the current operation before installing",Toast.LENGTH_SHORT).show();return;}
++        saveBeforeAction(()->verifyDownloadedUpdate(id),()->{},"Saving before installing the signed update…");
++    }
++    private void verifyDownloadedUpdate(long id){
++        log("User requested APK installation");SharedPreferences p=getPreferences(MODE_PRIVATE);
++        final long code=p.getLong("apk_code",-1);final String name=p.getString("apk_name","");
++        if(id!=p.getLong("apk_job",-1))return;
++        if(cachedReleaseCode>code){Toast.makeText(this,"A newer published update is available",Toast.LENGTH_SHORT).show();checkUpdate(false);return;}
++        busy=true;controls();
++        AlertDialog verifying=new AlertDialog.Builder(this).setTitle("Verifying signed update").setMessage("Checking the downloaded APK and encrypted continuity receipt…").setCancelable(false).show();
++        navigationReader.execute(()->{
++            Intent next=null;boolean needsPermission=false;
++            try{
++                File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);if(dir==null||!name.matches("nemo-update-code[0-9]+\\.apk"))throw new SecurityException("Invalid update path");
++                File apk=new File(dir,name);android.content.pm.PackageInfo installed=UpdateEvidence.installed(this);
++                android.content.pm.PackageInfo candidate=UpdateEvidence.inspectCandidate(this,apk,installed,code);
++                if(!getPackageManager().canRequestPackageInstalls()){
++                    needsPermission=true;next=new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName()));
++                }else{
++                    DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);android.net.Uri uri=dm.getUriForDownloadedFile(id);if(uri==null)throw new IOException("Update URI missing");
++                    UpdateEvidence.prepare(this,installed,candidate);next=new Intent(Intent.ACTION_VIEW);next.setDataAndType(uri,"application/vnd.android.package-archive");next.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
++                }
++            }catch(Exception e){log("APK install refused: "+e.getClass().getSimpleName());}
++            final Intent install=next;final boolean permission=needsPermission;
++            runOnUiThread(()->{
++                if(closed)return;verifying.dismiss();busy=false;controls();if(!foreground)return;
++                // A background release refresh may have replaced the queued download during archive/keystore inspection.
++                if(!UpdateEvidence.stillCurrent(id,code,p.getLong("apk_job",-1),p.getLong("apk_code",-1),cachedReleaseCode)){
++                    Toast.makeText(this,"A newer published update is available · checking again",Toast.LENGTH_SHORT).show();checkUpdate(false);return;
++                }
++                if(install==null){updateInstallRefused();return;}
++                try{if(permission)shownUpdateId=-1;startActivity(install);}catch(Exception e){log("APK install refused: "+e.getClass().getSimpleName());updateInstallRefused();}
++            });
++        });
++    }
++    private void updateInstallRefused(){
++        new AlertDialog.Builder(this).setTitle("Update not installed").setMessage("Could not verify or open this update. Use the official GitHub release instead.").setPositiveButton("Open releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/orak/releases")))).setNegativeButton("Close",null).show();
+     }
+     private void cancelAutoModelJobs(){
+         DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);if(dm==null)return;for(int which=0;which<MODEL_FILES.length;which++){long id=modelJob(which);if(id>=0&&getPreferences(MODE_PRIVATE).getBoolean("auto_model_job_"+modelStorageKey(which),false)){dm.remove(id);saveJob(which,-1);getPreferences(MODE_PRIVATE).edit().remove("auto_model_job_"+modelStorageKey(which)).apply();}}
+@@ -1568,18 +1598,46 @@
+         bubble.sources.setText(links);bubble.sources.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());bubble.sources.setVisibility(View.VISIBLE);
+     }
+     private boolean canClearWeb(){
+-        if(libraryBusy)return false;
++        if(libraryBusy||backupBusy||chatDeletionRunning||pendingChatEdits!=null)return false;
+         if(busy||listening||imageImporting||ocrRunning||!vaultReady){Toast.makeText(this,"Finish the current operation first; chat storage must be available",Toast.LENGTH_SHORT).show();return false;}
+         return true;
+     }
+-    private int clearStoredWeb(JSONObject chat,JSONObject only)throws Exception{
+-        JSONArray rows=chat.optJSONArray("messages");if(rows==null)return 0;
+-        IdentityHashMap<JSONObject,Object> removed=new IdentityHashMap<>();
+-        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&(only==null||row==only)&&row.has("webSources")){removed.put(row,row.remove("webSources"));}}
+-        if(removed.isEmpty())return 0;
+-        try{chatCheckpoints.await();chatSaveEpoch++;if(chat==currentChat)put(chat,"draft",input.getText().toString());vault.save(chat,false);}
+-        catch(Exception e){for(Map.Entry<JSONObject,Object> entry:removed.entrySet())put(entry.getKey(),"webSources",entry.getValue());throw e;}
+-        return removed.size();
++    // Immutable edit snapshot; live UI objects are updated only after the actual ordered durable save succeeds.
++    private static final class ChatEdit {
++        final String id,snapshot;final int count;final Runnable apply;volatile Exception error;volatile boolean done;
++        ChatEdit(String id,String snapshot,int count,Runnable apply){this.id=id;this.snapshot=snapshot;this.count=count;this.apply=apply;}
++    }
++    private List<ChatEdit> pendingChatEdits;private Runnable pendingChatEditCompletion;
++    private JSONObject editSnapshot(JSONObject chat)throws JSONException{
++        JSONObject snapshot=new JSONObject(chat.toString());
++        if(chat==currentChat)snapshot.put("draft",input.getText().toString());return snapshot;
++    }
++    private ChatEdit clearStoredWebEdit(JSONObject chat,JSONObject only)throws Exception{
++        JSONArray rows=chat.optJSONArray("messages");if(rows==null)return null;
++        ArrayList<JSONObject> removed=new ArrayList<>();ArrayList<Integer> positions=new ArrayList<>();
++        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&(only==null||row==only)&&row.has("webSources")){removed.add(row);positions.add(i);}}
++        if(removed.isEmpty())return null;
++        JSONObject snapshot=editSnapshot(chat);JSONArray copy=snapshot.getJSONArray("messages");
++        for(int position:positions)copy.getJSONObject(position).remove("webSources");
++        return new ChatEdit(chat.optString("id"),snapshot.toString(),removed.size(),()->{for(JSONObject row:removed)row.remove("webSources");});
++    }
++    private void startChatEdits(List<ChatEdit> edits,Runnable completion){
++        if(edits.isEmpty()){completion.run();return;}
++        if(pendingChatEdits!=null)throw new IllegalStateException("Chat edit already running");
++        pendingChatEdits=edits;pendingChatEditCompletion=completion;busy=true;controls();final ChatVault storage=vault;
++        for(ChatEdit edit:edits){
++            try{chatCheckpoints.submitRequired(storage,edit.snapshot,false,()->!chatDeletePending(edit.id),error->{
++                edit.error=error;edit.done=true;ui.post(this::finishChatEditsIfReady);
++            });}catch(Exception error){edit.error=error;edit.done=true;}
++        }
++        finishChatEditsIfReady();
++    }
++    private void finishChatEditsIfReady(){
++        List<ChatEdit> edits=pendingChatEdits;if(edits==null)return;
++        for(ChatEdit edit:edits)if(!edit.done)return;
++        Runnable completion=pendingChatEditCompletion;pendingChatEdits=null;pendingChatEditCompletion=null;
++        for(ChatEdit edit:edits)if(edit.error==null)edit.apply.run();else log("Encrypted chat edit failed · "+edit.error.getClass().getSimpleName());
++        busy=false;controls();if(!closed&&completion!=null)completion.run();
+     }
+     private void refreshVisibleWebSources(){
+         if(messages==null)return;
+@@ -1592,17 +1650,26 @@
+         JSONObject chat=currentChat,row=bubble.record;
+         new AlertDialog.Builder(this).setTitle("Clear retrieved sources?").setMessage("Removes saved web excerpts and links from this reply. Your generated answer stays, including any information or links it quoted. To remove the entire conversation, use Delete chat.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,w)->{
+             if(!canClearWeb())return;
+-            try{clearStoredWeb(chat,row);refreshVisibleWebSources();Toast.makeText(this,"Retrieved sources cleared",Toast.LENGTH_SHORT).show();}
+-            catch(Exception e){log("Clear web sources failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Could not save the change",Toast.LENGTH_LONG).show();}
++            try{
++                ChatEdit edit=clearStoredWebEdit(chat,row);if(edit==null)return;
++                AlertDialog saving=new AlertDialog.Builder(this).setTitle("Clearing retrieved sources").setMessage("Saving encrypted conversation…").setCancelable(false).show();
++                startChatEdits(Collections.singletonList(edit),()->{saving.dismiss();refreshVisibleWebSources();if(foreground)Toast.makeText(this,edit.error==null?"Retrieved sources cleared":"Could not save the change",Toast.LENGTH_LONG).show();});
++            }catch(Exception e){log("Clear web sources failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Could not save the change",Toast.LENGTH_LONG).show();}
+         }).show();
+     }
+     private void confirmClearAllWeb(){
+         if(!canClearWeb())return;
+         new AlertDialog.Builder(this).setTitle("Clear all retrieved web data?").setMessage("Removes saved web excerpts and source lists from every chat, plus web research entries from the local encyclopaedia. Messages, generated answers and downloaded models stay. Search-provider records and links quoted in answers are not cleared.").setNegativeButton("Cancel",null).setPositiveButton("Clear all",(d,w)->{
+             if(!canClearWeb())return;
+-            int cleared=0,failed=0;
+-            for(int i=0;i<chats.length();i++){JSONObject chat=chats.optJSONObject(i);if(chat==null)continue;try{cleared+=clearStoredWeb(chat,null);}catch(Exception e){failed++;log("Clear web data failed: "+e.getClass().getSimpleName());}}
+-            refreshVisibleWebSources();Toast.makeText(this,failed==0?"Cleared web data from "+cleared+" replies":"Cleared "+cleared+" replies; "+failed+" chats could not be saved",Toast.LENGTH_LONG).show();libraryBusy=true;controls();imageWorker.execute(()->{int n=-1;try{n=new LocalDocuments(this).clearWebEntries();}catch(Exception e){log("Clear encyclopaedia web entries failed");}final int total=n;runOnUiThread(()->{if(!closed){libraryBusy=false;controls();Toast.makeText(this,total>=0?"Cleared "+total+" encyclopaedia web entries":"Could not clear encyclopaedia web entries",Toast.LENGTH_LONG).show();}});});
++            ArrayList<ChatEdit> edits=new ArrayList<>();int failedPreparation=0;
++            for(int i=0;i<chats.length();i++){JSONObject chat=chats.optJSONObject(i);if(chat==null)continue;try{ChatEdit edit=clearStoredWebEdit(chat,null);if(edit!=null)edits.add(edit);}catch(Exception e){failedPreparation++;log("Clear web data preparation failed: "+e.getClass().getSimpleName());}}
++            final int preparationFailures=failedPreparation;
++            AlertDialog saving=new AlertDialog.Builder(this).setTitle("Clearing retrieved web data").setMessage("Saving encrypted conversations…").setCancelable(false).show();
++            startChatEdits(edits,()->{
++                saving.dismiss();int cleared=0,failed=preparationFailures;
++                for(ChatEdit edit:edits)if(edit.error==null)cleared+=edit.count;else failed++;
++                refreshVisibleWebSources();if(foreground)Toast.makeText(this,failed==0?"Cleared web data from "+cleared+" replies":"Cleared "+cleared+" replies; "+failed+" chats could not be saved",Toast.LENGTH_LONG).show();libraryBusy=true;controls();imageWorker.execute(()->{int n=-1;try{n=new LocalDocuments(this).clearWebEntries();}catch(Exception e){log("Clear encyclopaedia web entries failed");}final int total=n;runOnUiThread(()->{if(!closed){libraryBusy=false;controls();Toast.makeText(this,total>=0?"Cleared "+total+" encyclopaedia web entries":"Could not clear encyclopaedia web entries",Toast.LENGTH_LONG).show();}});});
++            });
+         }).show();
+     }
+     private Bubble bubble(boolean user,String value){
+@@ -1796,7 +1863,7 @@
+     private static void put(JSONObject obj,String key,Object value){try{obj.put(key,value);}catch(JSONException e){throw new IllegalStateException(e);}}
+     private void touchChat(){if(currentChat!=null)put(currentChat,"updated",System.currentTimeMillis());chatDirty=true;}
+     private void checkpointChat(){
+-        if(currentChat==null||!vaultReady||!chatCheckpoints.available()||chatDeletePending(currentChat.optString("id")))return;
++        if(currentChat==null||!vaultReady||pendingChatEdits!=null||!chatCheckpoints.available()||chatDeletePending(currentChat.optString("id")))return;
+         final String id=currentChat.optString("id");final ChatVault storage=vault;final long epoch=chatSaveEpoch+1;
+         try{
+             put(currentChat,"draft",input.getText().toString());String snapshot=currentChat.toString();
+@@ -1827,9 +1894,11 @@
+     }
+     private void warnChatSave(Exception e){log("Encrypted chat save failed: "+e.getClass().getSimpleName());chatSavedAt=SystemClock.elapsedRealtime();if(!saveWarning){saveWarning=true;Toast.makeText(this,"Chat could not be saved securely. Keep the app open.",Toast.LENGTH_LONG).show();}}
+     private void saveChats(){
++        // Lifecycle safety: settle an outstanding explicit edit before taking a later snapshot; never overwrite its successful result.
++        if(pendingChatEdits!=null)try{chatCheckpoints.await();finishChatEditsIfReady();}catch(Exception e){warnChatSave(e);return;}
+         if(currentChat==null||!vaultReady||chatDeletePending(currentChat.optString("id")))return;
+         if(!chatDirty&&!saveWarning&&chatCheckpoints.successful()&&currentChat.optString("draft","").equals(input.getText().toString()))return;
+-        try{chatSaveEpoch++;chatCheckpoints.await();put(currentChat,"draft",input.getText().toString());vault.save(currentChat,true);chatDirty=false;chatSavedAt=SystemClock.elapsedRealtime();saveWarning=false;}
++        try{chatSaveEpoch++;chatCheckpoints.await();put(currentChat,"draft",input.getText().toString());vault.save(currentChat,true);chatCheckpoints.acknowledgeSynchronousSave();chatDirty=false;chatSavedAt=SystemClock.elapsedRealtime();saveWarning=false;}
+         catch(Exception e){chatDirty=true;warnChatSave(e);}
+     }
+     static final class StartupChatSnapshot {
+@@ -1875,24 +1944,24 @@
+         vaultReady=true;JSONObject latest=null;for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c==null||chatDeletePending(c.optString("id")))continue;if(c.optString("id").equals(selected)){openChat(c);return;}if(latest==null||c.optLong("updated")>latest.optLong("updated"))latest=c;}if(latest!=null){openChat(latest);return;}newChat();
+     }
+     private void renameChat(JSONObject target,Button row,String date){
+-        if(!vaultReady){Toast.makeText(this,"Chat storage unavailable",Toast.LENGTH_SHORT).show();return;}
++        if(!canClearWeb())return;
+         LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(24),dp(8),dp(24),0);
+         EditText name=new EditText(this);name.setSingleLine(true);name.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(100)});name.setText(target.optString("title","New chat"));name.setSelectAllOnFocus(true);form.addView(name,new LinearLayout.LayoutParams(-1,-2));
+         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Rename chat").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+         dialog.setOnShowListener(d->{name.requestFocus();dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+             String title=name.getText().toString().trim();
+             if(title.isEmpty()){name.setError("Enter a chat name");return;}
+-            if(!vaultReady||chatDeletePending(target.optString("id"))){name.setError("Chat storage unavailable or deletion pending");return;}
+-            Object oldTitle=target.opt("title"),oldEdited=target.opt("titleEdited");
++            if(!canClearWeb()||chatDeletePending(target.optString("id"))){name.setError("Chat storage unavailable or deletion pending");return;}
+             try{
+-                chatCheckpoints.await();chatSaveEpoch++;
+-                if(target==currentChat)put(target,"draft",input.getText().toString());
+-                put(target,"title",title);put(target,"titleEdited",true);vault.save(target,false);
+-                row.setText(title+"\n"+date);dialog.dismiss();Toast.makeText(this,"Chat renamed",Toast.LENGTH_SHORT).show();
+-            }catch(Exception e){
+-                put(target,"title",oldTitle);put(target,"titleEdited",oldEdited);
+-                log("Chat rename failed: "+e.getClass().getSimpleName());name.setError("Could not save chat name. Try again.");
+-            }
++                JSONObject snapshot=editSnapshot(target).put("title",title).put("titleEdited",true);
++                ChatEdit edit=new ChatEdit(target.optString("id"),snapshot.toString(),1,()->{put(target,"title",title);put(target,"titleEdited",true);});
++                dialog.setCancelable(false);name.setEnabled(false);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
++                startChatEdits(Collections.singletonList(edit),()->{
++                    if(edit.error==null){row.setText(title+"\n"+date);dialog.dismiss();if(foreground)Toast.makeText(this,"Chat renamed",Toast.LENGTH_SHORT).show();}
++                    else{dialog.setCancelable(true);name.setEnabled(true);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);name.setError("Could not save chat name. Try again.");}
++                });
++            }catch(Exception e){log("Chat rename failed: "+e.getClass().getSimpleName());name.setError("Could not save chat name. Try again.");}
++
+         });});
+         if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+         dialog.show();
+@@ -1935,24 +2004,25 @@
+             }else{nextChatDeletion=SystemClock.elapsedRealtime()+60000;Toast.makeText(this,"Deletion pending · storage cleanup will retry",Toast.LENGTH_LONG).show();}controls();
+         });});
+     }
+-    private void saveBeforeChatSwitch(Runnable transition){
++    private void saveBeforeChatSwitch(Runnable transition){saveBeforeAction(transition,()->{},"Saving before switching conversations…");}
++    private void saveBeforeAction(Runnable transition,Runnable aborted,String message){
+         if(currentChat==null){transition.run();return;}
+         if(busy||libraryBusy||listening||imageImporting||ocrRunning||backupBusy||chatDeletionRunning){
+-            Toast.makeText(this,"Finish the current operation before switching chats",Toast.LENGTH_SHORT).show();return;
++            Toast.makeText(this,"Finish the current operation before continuing",Toast.LENGTH_SHORT).show();aborted.run();return;
+         }
+         if(!vaultReady||chatDeletePending(currentChat.optString("id"))){transition.run();return;}
+         // Do not rewrite an unchanged encrypted record merely to navigate.
+         if(!chatDirty&&!saveWarning&&chatCheckpoints.successful()&&currentChat.optString("draft","").equals(input.getText().toString())){transition.run();return;}
+         final JSONObject selected=currentChat;busy=true;controls();
+         // Acknowledge immediately; never wait for keystore, encryption or disk on the main looper.
+-        AlertDialog saving=new AlertDialog.Builder(this).setTitle("Saving encrypted chat").setMessage("Saving before switching conversations…").setCancelable(false).show();
++        AlertDialog saving=new AlertDialog.Builder(this).setTitle("Saving encrypted chat").setMessage(message).setCancelable(false).show();
+         try{saveRequiredChatAsync(null,error->{
+             if(closed)return;
+             saving.dismiss();busy=false;controls();
+             if(error==null&&foreground&&currentChat==selected&&!chatDirty&&!imageImporting&&!ocrRunning&&!listening&&!chatDeletePending(selected.optString("id"))
+                 &&selected.optString("draft","").equals(input.getText().toString())){transition.run();return;}
+-            if(foreground)Toast.makeText(this,"Chat not switched · current draft preserved",Toast.LENGTH_LONG).show();
+-        });}catch(Exception e){saving.dismiss();busy=false;chatDirty=true;warnChatSave(e);controls();}
++            aborted.run();if(foreground)Toast.makeText(this,"Action cancelled · current draft preserved",Toast.LENGTH_LONG).show();
++        });}catch(Exception e){saving.dismiss();busy=false;chatDirty=true;warnChatSave(e);controls();aborted.run();}
+     }
+     private void newChat(){newChat(null);}
+     private void newChat(Runnable after){
+@@ -2167,7 +2237,11 @@
+         char[] password=backupPassword;backupPassword=null;
+         if(password==null)return;
+         if(result!=RESULT_OK||data==null||data.getData()==null||busy||libraryBusy||entityIndexRunning||MeetingService.active||!vaultReady){Arrays.fill(password,'\0');return;}
+-        boolean export=request==PICK_BACKUP_OUT;final boolean transferExport=export&&migrationExport;migrationExport=false;android.net.Uri uri=data.getData();saveChats();if(saveWarning){Arrays.fill(password,'\0');return;}
++        boolean export=request==PICK_BACKUP_OUT;final boolean transferExport=export&&migrationExport;migrationExport=false;android.net.Uri uri=data.getData();
++        // Retain only while the asynchronous durability barrier is outstanding; destruction wipes it.
++        backupPassword=password;saveBeforeAction(()->{backupPassword=null;runBackupPicker(export,transferExport,uri,password);},()->{Arrays.fill(password,'\0');backupPassword=null;},"Saving before encrypted backup or restore…");
++    }
++    private void runBackupPicker(boolean export,boolean transferExport,android.net.Uri uri,char[] password){
+         libraryBusy=true;backupBusy=true;controls();state(export?"Encrypting backup…":"Authenticating backup…",BrainView.LOAD);
+         imageWorker.execute(()->{
+             String report;boolean restored=false;JSONObject settings=null;
+@@ -3078,6 +3152,7 @@
+         tinyAsr.start();
+     }
+     private void dictate(){
++        if(pendingChatEdits!=null){Toast.makeText(this,"Wait for the encrypted chat edit",Toast.LENGTH_SHORT).show();return;}
+         if(listening){if(tinyAsr!=null){tinyAsr.stop();if(!busy)state("Finalizing locally…",BrainView.THINK);}else if(speech!=null)speech.stopListening();return;}
+         if(MeetingService.active){stopMeeting();return;}stopSpeech();
+         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},10);return;}
+--- a/app/src/main/java/ie/dory/pocket/PhoneSelfTest.java
++++ b/app/src/main/java/ie/dory/pocket/PhoneSelfTest.java
+@@ -215,7 +215,7 @@
+     private static final Map<String,Integer> FAULT_COUNTS;
+     static {
+         Map<String,Integer> faults=new LinkedHashMap<>();
+-        faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-007",2);faults.put("BAK-003",5);faults.put("UPD-004",3);
++        faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-007",2);faults.put("CHAT-009",2);faults.put("BAK-003",5);faults.put("UPD-004",3);
+         faults.put("LLM-004",6);faults.put("LLM-005",1);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",5);faults.put("ISO-004",7);
+         FAULT_COUNTS=Collections.unmodifiableMap(faults);
+     }
+@@ -398,6 +398,8 @@
+             require(!UpdateEvidence.matches(name,v,signer,name,v,signer,v),"same version accepted");
+             require(!UpdateEvidence.matches(name,v,signer,name,v-1,signer,v-1),"downgrade accepted");
+             require(!UpdateEvidence.matches(name,v,signer,name,v+1,signer,v+2),"wrong queued version accepted");
++            require(UpdateEvidence.stillCurrent(9,v+1,9,v+1,v+1),"unchanged verified download refused");
++            require(!UpdateEvidence.stillCurrent(9,v+1,10,v+2,v+2)&&!UpdateEvidence.stillCurrent(9,v+1,9,v+1,v+2)&&!UpdateEvidence.stillCurrent(9,v+1,-1,-1,v+1),"stale/removed verified download reached installer launch");
+             boolean rejected=false;try{UpdateEvidence.inspectCandidate(context,new File(context.getApplicationInfo().sourceDir),installed,v);}catch(SecurityException expected){rejected=true;}
+             require(rejected,"production archive preflight allowed reinstall of actual installed signed APK");
+         });
+@@ -1024,7 +1026,7 @@
+             StringBuilder allPass=new StringBuilder();for(String id:CHECK_IDS)allPass.append(id).append(" Synthetic receipt: PASS\n");
+             require(dashboard(allPass.toString(),true,false,false).requirementsPassed==REQUIREMENT_CHECKS.size(),"complete mapped test evidence not credited");
+             Dashboard faults=dashboard("RAG-001 Source: PASS (FAULTS 2/2: synthetic) · 1ms\nCHAT-010 Vault: PASS (FAULTS 1/2: incomplete) · 1ms\nBAK-003 Archive: FAIL (fixture) · 1ms\n",true,false,false);
+-            require(faults.faultsDetected==2&&faults.faultsExpected==38&&faults.faultsUnmeasured==36,"incomplete or failed fault case credited as detected");
++            require(faults.faultsDetected==2&&faults.faultsExpected==40&&faults.faultsUnmeasured==38,"incomplete or failed fault case credited as detected");
+             Dashboard stopped=dashboard("POL-004 Fourth: RUNNING\nPOL-005 Fifth: BLOCKED (cancelled)\n",true,false,true);
+             require(stopped.totals.running==0&&stopped.totals.blocked==0&&stopped.totals.pending==CHECK_IDS.size()&&stopped.noRuns.stream().allMatch(row->row.contains("run stopped")),"stopped run still advertises active or blocked test");
+             MainActivity activity=qaActivity();require(onMain(()->{
+@@ -1156,6 +1158,17 @@
+                 require(secondId.equals(reopened.active())&&reopened.read(id)!=null&&reopened.read(secondId).getString("draft").equals("Second selected chat"),"async selection lost prior chat or selected identity");
+                 java.util.concurrent.Future<Exception> rejected=writer.submitRequired(cv,chatFixture(id).toString(),()->false,e->{});
+                 require(rejected.get(5,java.util.concurrent.TimeUnit.SECONDS)!=null&&!writer.successful()&&secondId.equals(reopened.active()),"rejected commit incorrectly credited or replaced active chat");
++                JSONObject inactive=reopened.read(id);
++                inactive.getJSONArray("messages").getJSONObject(1).put("webSources",new JSONArray().put(new JSONObject().put("title","Synthetic retrieved source")));
++                require(writer.submitRequired(cv,inactive.toString(),false,()->true,e->{}).get(5,java.util.concurrent.TimeUnit.SECONDS)==null&&reopened.read(id).getJSONArray("messages").getJSONObject(1).has("webSources"),"isolated retrieved source not saved");
++                inactive.put("title","Renamed synthetic chat").put("titleEdited",true);inactive.getJSONArray("messages").getJSONObject(1).remove("webSources");
++                java.util.concurrent.Future<Exception> edit=onMain(()->writer.submitRequired(cv,inactive.toString(),false,()->true,e->{}));
++                require(edit.get(5,java.util.concurrent.TimeUnit.SECONDS)==null&&secondId.equals(reopened.active())&&!writer.successful(),"inactive edit changed active pointer or masked failed active commit");
++                JSONObject edited=ChatVault.isolatedAcceptance(context,false).read(id);
++                require("Renamed synthetic chat".equals(edited.optString("title"))&&edited.optBoolean("titleEdited")&&!edited.getJSONArray("messages").getJSONObject(1).has("webSources")&&edited.getJSONArray("messages").getJSONObject(3).getString("content").equals("Synthetic completed reply"),"non-selecting encrypted edit lost durable conversation");
++                require(writer.submitRequired(cv,inactive.put("title","Rejected synthetic rename").toString(),false,()->false,e->{}).get(5,java.util.concurrent.TimeUnit.SECONDS)!=null&&"Renamed synthetic chat".equals(reopened.read(id).optString("title")),"rejected edit changed durable record");
++                require(writer.submitRequired(cv,reopened.read(secondId).toString(),()->true,e->{}).get(5,java.util.concurrent.TimeUnit.SECONDS)==null&&writer.successful(),"successful active retry not acknowledged");
++                measured("FAULTS 2/2: inactive edit cannot conceal failed active commit; rejected edit preserves original record");
+             }finally{gate.countDown();writer.await();writer.close();cv.delete(id);cv.delete(secondId);}
+         });
+         check("CHAT-008","Pending deletion suppresses delayed background chat checkpoint",()->{
+--- a/app/src/main/java/ie/dory/pocket/UpdateEvidence.java
++++ b/app/src/main/java/ie/dory/pocket/UpdateEvidence.java
+@@ -20,6 +20,10 @@
+             &&candidateCode>installedCode&&installedSigners!=null&&installedSigners.length>0
+             &&candidateSigners!=null&&Arrays.equals(installedSigners,candidateSigners);
+     }
++    /** Revalidate after background archive inspection, before granting Android installer access. */
++    static boolean stillCurrent(long verifiedJob,long verifiedCode,long currentJob,long currentCode,long latestCode){
++        return verifiedJob>=0&&verifiedCode>0&&verifiedJob==currentJob&&verifiedCode==currentCode&&latestCode<=verifiedCode;
++    }
+     static boolean valid(PackageInfo installed,PackageInfo candidate,long expected){
+         return installed!=null&&candidate!=null&&installed.signingInfo!=null&&candidate.signingInfo!=null
+             &&matches(installed.packageName,installed.getLongVersionCode(),installed.signingInfo.getApkContentsSigners(),
+--- a/scripts/engineering-release-gate.py
++++ b/scripts/engineering-release-gate.py
+@@ -12,7 +12,7 @@
+ CONTRACT = ROOT / 'engineering/release-contract.json'
+ SOURCE = ROOT / 'app/src/main/java/ie/dory/pocket/PhoneSelfTest.java'
+ REVIEW = {'requirements','defects','adversarial','ai_quality','resilience','performance','privacy','usability','release','device_acceptance'}
+-FAULT_BASE = {'RAG-001':2,'CHAT-010':2,'CHAT-007':2,'BAK-003':5,'UPD-004':3,'DEF-010':1,'DEF-005':1,'DEF-006':5,'ISO-004':7,'LLM-004':6,'LLM-005':1,'RAG-004':3}
++FAULT_BASE = {'RAG-001':2,'CHAT-010':2,'CHAT-007':2,'CHAT-009':2,'BAK-003':5,'UPD-004':3,'DEF-010':1,'DEF-005':1,'DEF-006':5,'ISO-004':7,'LLM-004':6,'LLM-005':1,'RAG-004':3}
+ APK_NAMES = ('app-release.apk','orak-mobile.apk')
+ MAX_BYTES = 32_000_000
+ 
