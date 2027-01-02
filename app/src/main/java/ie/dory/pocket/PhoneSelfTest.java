@@ -427,6 +427,8 @@ final class PhoneSelfTest {
             require(!BackgroundUpdateWorker.headlessIdle(false,false,true,false,true,true)&&!BackgroundUpdateWorker.headlessIdle(false,false,false,true,true,true),"recording or scheduled backup did not exclude worker");
             require(!BackgroundUpdateWorker.headlessIdle(false,false,false,false,false,true)&&!BackgroundUpdateWorker.headlessIdle(false,false,false,false,true,false),"unsafe thermal or battery state did not exclude worker");
             require(AutoUpdateInstaller.permissionNoticeDue(117,118,-1)&&!AutoUpdateInstaller.permissionNoticeDue(117,118,118)&&!AutoUpdateInstaller.permissionNoticeDue(118,118,-1),"Android permission notice was stale or duplicated");
+            require(BackgroundUpdateWorker.retryDownload(android.app.DownloadManager.STATUS_PENDING,0)&&BackgroundUpdateWorker.retryDownload(android.app.DownloadManager.STATUS_RUNNING,3)&&BackgroundUpdateWorker.retryDownload(android.app.DownloadManager.STATUS_PAUSED,2),"queued transfer did not get prompt follow-up");
+            require(!BackgroundUpdateWorker.retryDownload(android.app.DownloadManager.STATUS_RUNNING,4)&&!BackgroundUpdateWorker.retryDownload(android.app.DownloadManager.STATUS_SUCCESSFUL,0)&&!BackgroundUpdateWorker.retryDownload(android.app.DownloadManager.STATUS_FAILED,0),"download follow-up unbounded or terminal job retried");
             require(BackgroundUpdateWorker.offerCurrent(117,118,117,117)&&!BackgroundUpdateWorker.offerCurrent(117,117,117,117)&&!BackgroundUpdateWorker.offerCurrent(117,118,119,117)&&!BackgroundUpdateWorker.offerCurrent(117,118,117,119),"headless updater accepted stale or non-newer release");
         });
         check("ISO-006","Bounded independent acceptance and asset retry",()->{

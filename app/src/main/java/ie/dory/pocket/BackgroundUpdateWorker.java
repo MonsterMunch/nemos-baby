@@ -26,8 +26,8 @@ public final class BackgroundUpdateWorker extends Worker {
     static void schedule(Context c,boolean immediate){
         Constraints constraints=new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build();
         WorkManager wm=WorkManager.getInstance(c);
-        wm.enqueueUniquePeriodicWork(PERIODIC,ExistingPeriodicWorkPolicy.KEEP,new PeriodicWorkRequest.Builder(BackgroundUpdateWorker.class,15,TimeUnit.MINUTES).setConstraints(constraints).build());
-        if(immediate)wm.enqueueUniqueWork(IMMEDIATE,ExistingWorkPolicy.KEEP,new OneTimeWorkRequest.Builder(BackgroundUpdateWorker.class).setConstraints(constraints).build());
+        wm.enqueueUniquePeriodicWork(PERIODIC,ExistingPeriodicWorkPolicy.KEEP,new PeriodicWorkRequest.Builder(BackgroundUpdateWorker.class,15,TimeUnit.MINUTES).setConstraints(constraints).setBackoffCriteria(BackoffPolicy.LINEAR,15,TimeUnit.SECONDS).build());
+        if(immediate)wm.enqueueUniqueWork(IMMEDIATE,ExistingWorkPolicy.KEEP,new OneTimeWorkRequest.Builder(BackgroundUpdateWorker.class).setConstraints(constraints).setBackoffCriteria(BackoffPolicy.LINEAR,15,TimeUnit.SECONDS).build());
     }
     public BackgroundUpdateWorker(@NonNull Context c,@NonNull WorkerParameters p){super(c,p);}
     static boolean idle(Context c){
@@ -35,6 +35,8 @@ public final class BackgroundUpdateWorker extends Worker {
         return headlessIdle(activityAlive,activityStaging||workerStaging,MeetingService.active||MeetingService.finishing,ScheduledBackup.running,pm!=null&&pm.getCurrentThermalStatus()<PowerManager.THERMAL_STATUS_SEVERE,bm!=null&&bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)>=20);
     }
     static boolean offerCurrent(long installed,long selected,long known,long queued){return selected>installed&&UpdateEvidence.nonRegressing(selected,known,queued);}
+    // A real queued download gets a bounded short follow-up, not a second 15-minute wait.
+    static boolean retryDownload(int status,int attempts){return attempts<4&&(status==DownloadManager.STATUS_PENDING||status==DownloadManager.STATUS_RUNNING||status==DownloadManager.STATUS_PAUSED);}
     private static MainActivity.ReleaseChoice newest(Context c)throws Exception{
         HttpURLConnection conn=(HttpURLConnection)new URL("https://api.github.com/repos/MonsterMunch/orak/releases?per_page=20").openConnection();
         conn.setConnectTimeout(8000);conn.setReadTimeout(10000);conn.setRequestProperty("User-Agent","ORAK-Android");conn.setRequestProperty("Accept","application/vnd.github+json");conn.setUseCaches(false);
@@ -77,9 +79,11 @@ public final class BackgroundUpdateWorker extends Worker {
                         if(apk.exists()&&!apk.delete())throw new IOException("Stale download cannot be removed");
                         long id=dm.enqueue(new DownloadManager.Request(Uri.parse(release.url)).setTitle("ORAK "+release.label).setMimeType("application/vnd.android.package-archive").setDestinationInExternalFilesDir(c,Environment.DIRECTORY_DOWNLOADS,fileName).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE).setAllowedOverMetered(true).setAllowedOverRoaming(true));
                         if(!p.edit().putLong("apk_job",id).putLong("apk_code",code).putString("apk_name",fileName).putString("apk_label",release.label).putString("apk_notes",release.notes).putBoolean("apk_auto",true).commit()){dm.remove(id);throw new IOException("Download checkpoint unavailable");}
-                        return Result.success();
+                        return retryDownload(DownloadManager.STATUS_PENDING,getRunAttemptCount())?Result.retry():Result.success();
                     }
-                    if(status(dm,old)!=DownloadManager.STATUS_SUCCESSFUL||!p.getBoolean("apk_auto",false)||!fileName.equals(p.getString("apk_name","")))return Result.success();
+                    if(!p.getBoolean("apk_auto",false)||!fileName.equals(p.getString("apk_name","")))return Result.success();
+                    int downloadStatus=status(dm,old);
+                    if(downloadStatus!=DownloadManager.STATUS_SUCCESSFUL)return retryDownload(downloadStatus,getRunAttemptCount())?Result.retry():Result.success();
                     job=old;workerStaging=true;
                 }
                 staged=AutoUpdateInstaller.stage(c,apk,code);

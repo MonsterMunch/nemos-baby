@@ -24,6 +24,7 @@ public final class AutoUpdateResultReceiver extends BroadcastReceiver {
         if(status==PackageInstaller.STATUS_PENDING_USER_ACTION){
             if("PENDING_USER_ACTION".equals(p.getString("status","")))return;
             p.edit().putString("status","PENDING_USER_ACTION").putBoolean("required_user_action",true).commit();AutoUpdateInstaller.notifyApproval(c,intent.getParcelableExtra(Intent.EXTRA_INTENT),session);
+            try{DefectReporter.recordLifecycle(AutoUpdateInstaller.activityState(c),Long.toString(UpdateEvidence.installed(c).getLongVersionCode()),DefectReporter.Lifecycle.UPDATE_APPROVAL_REQUIRED);BackgroundReceiptWorker.schedule(c,true);}catch(Exception ignored){}
         }else if(status==PackageInstaller.STATUS_SUCCESS){
             // The callback can precede package metadata visibility. Persist the correlated
             // success first; promote only after the actual matching signed package is observed.

@@ -177,7 +177,7 @@ final class DefectReporter {
         if(failures>0)throw new IOException("One or more QA receipts deferred");
     }
     /** Source-free intermediate evidence; never a completed acceptance or a PASS. */
-    enum Lifecycle { PACKAGE_REPLACED, INSTALLED_OBSERVED, HEADLESS_SMOKE_STARTED, HEADLESS_FULL_STARTED, HEADLESS_FOREGROUND_DEFERRED, UPDATE_PERMISSION_REQUIRED }
+    enum Lifecycle { PACKAGE_REPLACED, INSTALLED_OBSERVED, HEADLESS_SMOKE_STARTED, HEADLESS_FULL_STARTED, HEADLESS_FOREGROUND_DEFERRED, UPDATE_PERMISSION_REQUIRED, UPDATE_APPROVAL_REQUIRED }
     private static String lifecycleKey(String version,Lifecycle event){return "qa_lifecycle_"+version+"_"+event.name();}
     static boolean recordLifecycle(SharedPreferences state,String version,Lifecycle event){
         if(!version.matches("[0-9]{1,12}")||event==null)return false;

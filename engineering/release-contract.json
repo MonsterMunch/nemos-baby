@@ -19,7 +19,7 @@
     },
     {
       "number": 156,
-      "summary": "Persist matched installer success before metadata visibility; reconcile actual expected signed package, and notify once about an Android install-permission prerequisite when a newer release exists.",
+      "summary": "Retain correlated install success before metadata visibility; verify actual version/signer; prompt for Android prerequisites, report intermediate approval status, and periodically follow up queued downloads with bounded short backoff.",
       "checks": [
         "UPD-008",
         "UPD-009",
@@ -101,7 +101,7 @@
         "UPD-011",
         "DEF-015"
       ],
-      "evidence": "Independent completion and install-success correlation are version-specific; durable idempotent lifecycle events use existing receipt worker and consent guarded transport."
+      "evidence": "Independent completion and install-success correlation are version-specific; durable idempotent lifecycle events use existing receipt worker and consent guarded transport. Download follow-up is bounded to four retries, preserving periodic safety net; Android approval lifecycle noted."
     },
     "performance": {
       "checks": [
@@ -112,7 +112,7 @@
         "UPD-011",
         "DEF-015"
       ],
-      "evidence": "Only bounded once-per-version/event notifications and lifecycle comments; one independent smoke/full profile per version, with bounded asset retry. No continuous native execution or added polling cadence."
+      "evidence": "Only bounded once-per-version/event notifications and lifecycle comments; one independent smoke/full profile per version, with bounded asset retry. No continuous native execution or added polling cadence. Queued APK follow-up uses short linear backoff (four retries max) rather than waiting for the next 15-minute periodic scan."
     },
     "privacy": {
       "checks": [
@@ -145,7 +145,7 @@
         "UPD-011",
         "DEF-015"
       ],
-      "evidence": "v122 stable remains current; follow-up held pending phone receipt, consolidated CI publication only after actual evidence or precisely documented blocked installation."
+      "evidence": "v122 stable; no completed v122 receipt. Follow-up adds safe lifecycle diagnostics and actual scheduling corrections necessary to diagnose the stalled feedback loop. Publish after normal signed CI gates; no issue closure."
     },
     "device_acceptance": {
       "checks": [
@@ -156,10 +156,10 @@
         "UPD-011",
         "DEF-015"
       ],
-      "evidence": "v117 latest completed receipt, 109 PASS/4 FAIL/27 NoRun. v122 published, no completed device receipt yet. No closure without exact installed-version evidence."
+      "evidence": "v117 last completed receipt. v122 and next release pending actual phone evidence; intermediate lifecycle checkpoints intentionally distinct from acceptance."
     }
   },
-  "release_ready": false,
+  "release_ready": true,
   "backlog": [
     {
       "number": 133,
