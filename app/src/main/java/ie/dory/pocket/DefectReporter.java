@@ -124,6 +124,29 @@ final class DefectReporter {
         String encrypted=prefs.getString("token","");String credential=token();
         submitPendingWithTransport(journal,consentGuard(()->enabled()&&encrypted.equals(prefs.getString("token","")),(url,method,payload)->request(url,method,payload,credential)));
     }
+    /** One deduplicated, source-free acceptance receipt per distinct result, no issue state changes. */
+    void submitAcceptance(String version,boolean full,String report)throws Exception{
+        if(!enabled()||report.isEmpty())return;
+        String body=PhoneSelfTest.publicAcceptanceReceipt(version,full,report);
+        String marker=acceptanceMarker(version,full,body),key="qa_receipt_"+(full?"full":"smoke");
+        if(marker.equals(prefs.getString(key,"")))return;
+        String encrypted=prefs.getString("token",""),credential=token();
+        Transport guarded=consentGuard(()->enabled()&&encrypted.equals(prefs.getString("token","")),(url,method,payload)->request(url,method,payload,credential));
+        submitAcceptanceWithTransport(version,full,report,guarded);
+        if(!prefs.edit().putString(key,marker).commit())throw new IOException("QA receipt persistence failed");
+    }
+    private static String acceptanceMarker(String version,boolean full,String body)throws Exception{
+        byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(body.getBytes(StandardCharsets.UTF_8));
+        StringBuilder id=new StringBuilder();for(int i=0;i<12;i++)id.append(String.format(Locale.ROOT,"%02x",hash[i]&255));
+        return "ORAK-QA-"+version+"-"+(full?"FULL":"SMOKE")+"-"+id;
+    }
+    static void submitAcceptanceWithTransport(String version,boolean full,String report,Transport transport)throws Exception{
+        String body=PhoneSelfTest.publicAcceptanceReceipt(version,full,report),marker=acceptanceMarker(version,full,body),endpoint=REPO+"/issues/141/comments";
+        JSONArray comments=new JSONArray(transport.request(endpoint+"?per_page=100&sort=created&direction=desc","GET",null));
+        for(int i=0;i<comments.length();i++)if(marked(comments.getJSONObject(i),marker))return;
+        JSONObject receipt=new JSONObject(transport.request(endpoint,"POST",new JSONObject().put("body",marker+"\n\n"+body)));
+        if(receipt.optLong("id")<=0||!marked(receipt,marker))throw new IOException("QA receipt not confirmed");
+    }
     static void submitPendingWithTransport(DefectJournal journal,Transport transport)throws Exception{
         JSONArray rows=journal.entries();int size=rows.length(),start=0,attempts=0,failures=0;String cursor=journal.dispatchCursor();
         for(int i=0;i<size;i++)if(cursor.equals(rows.getJSONObject(i).optString("id"))){start=(i+1)%size;break;}

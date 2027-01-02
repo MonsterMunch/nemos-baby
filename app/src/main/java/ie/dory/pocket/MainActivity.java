@@ -48,7 +48,7 @@ public final class MainActivity extends Activity {
     private String updateState="Checking for updates…";
     private String releaseETag,cachedReleaseUrl,cachedReleaseLabel,cachedReleaseNotes="";
     private volatile long releaseBackoffUntil;
-    private long cachedReleaseCode=-1;
+    private long cachedReleaseCode=-1,releaseVerifiedAt=-1;
     private int BG=0xff0a101d,PANEL=0xff151f30,EDGE=0xff29374b;private static final int TEXT=0xffe6edf7,MUTED=0xff91a3bd,ACCENT=0xff65e6cf;
     private static final long LIMIT_MS=600000;
     private static final int DEFAULT_OUTPUT_TOKENS=2048,MAX_OUTPUT_TOKENS=3072;
@@ -313,7 +313,7 @@ public final class MainActivity extends Activity {
         if(busy||libraryBusy){Toast.makeText(this,"Finish the current operation, then share again",Toast.LENGTH_LONG).show();return;}
         ArrayList<android.net.Uri> files=selectedUris(intent);
         if(!files.isEmpty()){new AlertDialog.Builder(this).setTitle("Import shared documents?").setMessage(files.size()+" file(s) will be indexed in Nemo's encrypted offline library.").setNegativeButton("Cancel",null).setPositiveButton("Import",(d,w)->importLocalDocuments(files)).show();}
-        else if(type.startsWith("text/")){CharSequence shared=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);if(shared!=null){String value=shared.toString();if(value.length()>24000){Toast.makeText(this,"Shared text is too long; share as a document instead",Toast.LENGTH_LONG).show();}else{input.append((input.length()>0?"\n\n":"")+value);touchChat();saveRequiredChatAsync(null);}}}
+        else if(type.startsWith("text/")){if(!vaultReady){Toast.makeText(this,"Encrypted chat storage unavailable",Toast.LENGTH_LONG).show();return;}CharSequence shared=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);if(shared!=null){String value=shared.toString();if(value.length()>24000){Toast.makeText(this,"Shared text is too long; share as a document instead",Toast.LENGTH_LONG).show();}else{input.append((input.length()>0?"\n\n":"")+value);touchChat();saveRequiredChatAsync(null);}}}
         setIntent(new Intent(this,MainActivity.class));
     }
     private ArrayList<android.net.Uri> selectedUris(Intent intent){
@@ -361,6 +361,7 @@ public final class MainActivity extends Activity {
         screenshotRead.setEnabled(!imageImporting&&!ocrRunning&&!encoded.isEmpty());
     }
     private void attachScreenshot(android.net.Uri uri,Object permissionOwner){
+        if(!vaultReady){Toast.makeText(this,"Encrypted chat storage unavailable",Toast.LENGTH_LONG).show();return;}
         if(pendingChatEdits!=null){Toast.makeText(this,"Chat save in progress · share screenshot again after it finishes",Toast.LENGTH_SHORT).show();return;}
         if(uri==null||!"content".equals(uri.getScheme())||currentChat==null||closed){Toast.makeText(this,"Unsupported screenshot source",Toast.LENGTH_SHORT).show();return;}
         if(!vaultReady){Toast.makeText(this,"Secure chat storage unavailable",Toast.LENGTH_SHORT).show();return;}
@@ -504,7 +505,14 @@ public final class MainActivity extends Activity {
             long delay=5000;
             try{DefectReporter reporter=new DefectReporter(this);
                 if(!reporter.enabled())delay=30000;
-                else if(defects().summary().pending>0){reporter.submitPending(defects());delay=30000;}
+                else{
+                    try{if(defects().summary().pending>0)reporter.submitPending(defects());}
+                    finally{
+                        SharedPreferences p=getPreferences(MODE_PRIVATE);String current=getString(R.string.app_build_number);
+                        for(String profile:new String[]{"smoke","full"})if(current.equals(p.getString("selftest_last_version_"+profile,"")))try{reporter.submitAcceptance(current,"full".equals(profile),p.getString("selftest_last_"+profile,""));}catch(Exception failure){log("QA acceptance receipt deferred · "+failure.getClass().getSimpleName());}
+                    }
+                    delay=30000;
+                }
             }catch(Exception e){delay=120000;log("Automatic defect reporting deferred · "+e.getClass().getSimpleName());}
             finally{final long wait=delay;runOnUiThread(()->{if(closed)return;defectUploadRunning=false;nextDefectUpload=SystemClock.elapsedRealtime()+wait;refreshSelfTestDefectCounter();});}
         });
@@ -649,7 +657,7 @@ public final class MainActivity extends Activity {
     private void showDefectReportingSettings(){
         DefectReporter reporter=new DefectReporter(this);LinearLayout form=tutorialBody();form.addView(text("For direct submission, create a fine-grained GitHub token restricted to MonsterMunch/orak, Issues read/write only. The token is encrypted in Android Keystore. Automatic reporting is optional; only allowlisted operational events, resource measurements and app-code stack frames are added. No raw logs or personal source data.",14,TEXT));
         EditText token=new EditText(this);token.setSingleLine(true);token.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setHint(reporter.configured()?"Credential stored · enter only to replace":"Fine-grained GitHub token");form.addView(token);
-        CheckBox auto=new CheckBox(this);auto.setText("Automatically report failures, recurrences and recovery evidence");auto.setChecked(reporter.enabled());form.addView(auto);
+        CheckBox auto=new CheckBox(this);auto.setText("Automatically report failures, recovery and test status IDs (no source data)");auto.setChecked(reporter.enabled());form.addView(auto);
         new AlertDialog.Builder(this).setTitle("Defect reporting settings").setView(form).setNegativeButton("Cancel",(d,w)->showDefectInbox()).setNeutralButton("Remove token",(d,w)->{try{reporter.clear();}catch(Exception e){Toast.makeText(this,"Could not remove credential",Toast.LENGTH_SHORT).show();}showDefectInbox();}).setPositiveButton("Save",(d,w)->{try{String value=token.getText().toString().trim();if(!value.isEmpty())reporter.configure(value,auto.isChecked());else reporter.setEnabled(auto.isChecked());token.setText("");nextDefectUpload=0;maybeSubmitDefects();}catch(Exception e){Toast.makeText(this,"Could not save reporting settings",Toast.LENGTH_LONG).show();}showDefectInbox();}).show();
     }
     private void showDeviceSelfTests(){
@@ -816,7 +824,7 @@ public final class MainActivity extends Activity {
     private void cancelAppUpdate(){SharedPreferences p=getPreferences(MODE_PRIVATE);long id=p.getLong("apk_job",-1);if(id>=0&&p.getBoolean("apk_auto",false)){((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).remove(id);p.edit().remove("apk_job").remove("apk_name").remove("apk_code").apply();}}
     private void queueAppUpdate(String url,String label,long code,String notes,boolean automatic){
         SharedPreferences p=getPreferences(MODE_PRIVATE);DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
-        if(code<=installedCode()||dm==null)return;if(cachedReleaseCode>code){if(!automatic)checkUpdate(false);return;}long old=p.getLong("apk_job",-1);if(old>=0){if(p.getLong("apk_code",-1)>=code){if(p.getLong("apk_code",-1)==code)p.edit().putString("apk_label",label).putString("apk_notes",notes).apply();if(!automatic)pollAppUpdate(true);return;}dm.remove(old);}
+        if(code<=installedCode()||dm==null)return;if(!automatic&&!UpdateEvidence.fresh(releaseVerifiedAt,SystemClock.elapsedRealtime(),code,cachedReleaseCode,updateChecking)){checkUpdate(false);return;}if(cachedReleaseCode>code){if(!automatic)checkUpdate(false);return;}long old=p.getLong("apk_job",-1);if(old>=0){if(p.getLong("apk_code",-1)>=code){if(p.getLong("apk_code",-1)==code)p.edit().putString("apk_label",label).putString("apk_notes",notes).apply();if(!automatic)pollAppUpdate(true);return;}dm.remove(old);}
         try{String name="nemo-update-code"+code+".apk";File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);if(dir==null)throw new IOException("Download storage unavailable");File file=new File(dir,name);if(file.exists()&&!file.delete())throw new IOException("Cannot reset APK");
             DownloadManager.Request req=new DownloadManager.Request(android.net.Uri.parse(url)).setTitle("ORAK "+label).setDescription("Downloaded update — confirm installation").setMimeType("application/vnd.android.package-archive").setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,name).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setAllowedOverMetered(true).setAllowedOverRoaming(true);
             long id=dm.enqueue(req);p.edit().putLong("apk_job",id).putLong("apk_code",code).putString("apk_name",name).putString("apk_label",label).putString("apk_notes",notes).putBoolean("apk_auto",automatic).apply();shownUpdateId=-1;showUpdateState("Downloading "+label,true);log("App update download queued · code="+code);if(!automatic)Toast.makeText(this,"Downloading update…",Toast.LENGTH_SHORT).show();
@@ -846,6 +854,7 @@ public final class MainActivity extends Activity {
         log("User requested APK installation");SharedPreferences p=getPreferences(MODE_PRIVATE);
         final long code=p.getLong("apk_code",-1);final String name=p.getString("apk_name","");
         if(id!=p.getLong("apk_job",-1))return;
+        if(!UpdateEvidence.fresh(releaseVerifiedAt,SystemClock.elapsedRealtime(),code,cachedReleaseCode,updateChecking)){checkUpdate(false);return;}
         if(cachedReleaseCode>code){Toast.makeText(this,"A newer published update is available",Toast.LENGTH_SHORT).show();checkUpdate(false);return;}
         busy=true;controls();
         AlertDialog verifying=new AlertDialog.Builder(this).setTitle("Verifying signed update").setMessage("Checking the downloaded APK and encrypted continuity receipt…").setCancelable(false).show();
@@ -866,7 +875,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{
                 if(closed)return;verifying.dismiss();busy=false;controls();if(!foreground)return;
                 // A background release refresh may have replaced the queued download during archive/keystore inspection.
-                if(!UpdateEvidence.stillCurrent(id,code,p.getLong("apk_job",-1),p.getLong("apk_code",-1),cachedReleaseCode)){
+                if(!UpdateEvidence.stillCurrent(id,code,p.getLong("apk_job",-1),p.getLong("apk_code",-1),cachedReleaseCode)||!UpdateEvidence.fresh(releaseVerifiedAt,SystemClock.elapsedRealtime(),code,cachedReleaseCode,updateChecking)){
                     Toast.makeText(this,"A newer published update is available · checking again",Toast.LENGTH_SHORT).show();checkUpdate(false);return;
                 }
                 if(install==null){updateInstallRefused();return;}
@@ -931,23 +940,24 @@ public final class MainActivity extends Activity {
     }
     private boolean manualUpdateRequested;
     private void checkUpdate(boolean automatic){
-        if(updateChecking){if(!automatic){manualUpdateRequested=true;Toast.makeText(this,"Checking latest published version…",Toast.LENGTH_SHORT).show();}return;}updateChecking=true;lastAppCheckAt=SystemClock.elapsedRealtime();if(!automatic)Toast.makeText(this,"Checking GitHub releases…",Toast.LENGTH_SHORT).show();
+        if(updateChecking){if(!automatic){manualUpdateRequested=true;Toast.makeText(this,"Checking latest published version…",Toast.LENGTH_SHORT).show();}return;}updateChecking=true;lastAppCheckAt=SystemClock.elapsedRealtime();final long knownCode=Math.max(cachedReleaseCode,getPreferences(MODE_PRIVATE).getLong("latest_published_code",-1)),queuedCode=pVersionQueued();if(!automatic)Toast.makeText(this,"Checking GitHub releases…",Toast.LENGTH_SHORT).show();
         new Thread(()->{
             String url=null,version=null,notes="";long newest=-1;HttpURLConnection c=null;
             try{
-                c=(HttpURLConnection)new URL("https://api.github.com/repos/MonsterMunch/orak/releases?per_page=20").openConnection();c.setConnectTimeout(8000);c.setReadTimeout(10000);c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("User-Agent","ORAK-Android");
+                c=(HttpURLConnection)new URL("https://api.github.com/repos/MonsterMunch/orak/releases?per_page=20").openConnection();c.setConnectTimeout(8000);c.setReadTimeout(10000);c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("User-Agent","ORAK-Android");c.setUseCaches(false);c.setRequestProperty("Cache-Control","no-cache");
                 if(releaseETag!=null&&cachedReleaseUrl!=null)c.setRequestProperty("If-None-Match",releaseETag);
                 int http=c.getResponseCode();if(http==304){url=cachedReleaseUrl;version=cachedReleaseLabel;notes=cachedReleaseNotes;newest=cachedReleaseCode;}else if(http==200){
                 try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),java.nio.charset.StandardCharsets.UTF_8))){
                     StringBuilder json=new StringBuilder();String line;while((line=r.readLine())!=null)json.append(line);
                     ReleaseChoice selected=selectPublishedRelease(new JSONArray(json.toString()),"ie.orak.mobile".equals(getPackageName()));url=selected.url;version=selected.label;notes=selected.notes;newest=selected.code;
                 }
-            if(url!=null){cachedReleaseUrl=url;cachedReleaseLabel=version;cachedReleaseCode=newest;cachedReleaseNotes=notes;releaseETag=c.getHeaderField("ETag");}}else {if(http==403||http==429){long wait=60000L;try{String after=c.getHeaderField("Retry-After");String reset=c.getHeaderField("X-RateLimit-Reset");if(after!=null)wait=Math.max(wait,Long.parseLong(after)*1000L);else if(reset!=null)wait=Math.max(wait,Long.parseLong(reset)*1000L-System.currentTimeMillis());}catch(NumberFormatException ignored){}releaseBackoffUntil=System.currentTimeMillis()+Math.min(wait,3600000L);}throw new IOException("Release HTTP "+http);}
+            if(url!=null&&UpdateEvidence.nonRegressing(newest,knownCode,queuedCode)){cachedReleaseUrl=url;cachedReleaseLabel=version;cachedReleaseCode=newest;cachedReleaseNotes=notes;releaseETag=c.getHeaderField("ETag");}else{url=null;releaseETag=null;}}else {if(http==403||http==429){long wait=60000L;try{String after=c.getHeaderField("Retry-After");String reset=c.getHeaderField("X-RateLimit-Reset");if(after!=null)wait=Math.max(wait,Long.parseLong(after)*1000L);else if(reset!=null)wait=Math.max(wait,Long.parseLong(reset)*1000L-System.currentTimeMillis());}catch(NumberFormatException ignored){}releaseBackoffUntil=System.currentTimeMillis()+Math.min(wait,3600000L);}throw new IOException("Release HTTP "+http);}
             }catch(Exception e){log("Update check: "+e.getClass().getSimpleName());}finally{if(c!=null)c.disconnect();}
+            if(url!=null&&!UpdateEvidence.nonRegressing(newest,knownCode,queuedCode))url=null;
             String target=url,latest=version,changeNotes=notes;long code=newest;
             runOnUiThread(()->{
-                boolean interactive=!automatic||manualUpdateRequested;manualUpdateRequested=false;updateChecking=false;if(closed)return;if(target!=null&&code>pVersionQueued()&&pVersionQueued()>installedCode()){discardSupersededUpdate();}if(target==null){if(!pollAppUpdate(false))showUpdateState(System.currentTimeMillis()<releaseBackoffUntil?"GitHub rate limited · retry after "+new SimpleDateFormat("HH:mm",Locale.ROOT).format(new Date(releaseBackoffUntil)):"Could not check GitHub · retry in 60 seconds",cachedReleaseCode>installedCode());}else if(code>installedCode()){if(!pollAppUpdate(false))showUpdateState("Available: "+latest,true);}else if(!pollAppUpdate(false))showUpdateState("Up to date · last checked "+now(),false);if(!interactive){if(target!=null&&code>installedCode()&&getPreferences(MODE_PRIVATE).getBoolean("auto_app_updates",true))queueAppUpdate(target,latest,code,changeNotes,true);return;}AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("ORAK update").setNegativeButton("Close",null);
-                if(target==null){dialog.setMessage("Installed: "+versionDisplay()+"\nCould not check the latest release.").setPositiveButton("Releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/orak/releases"))));}
+                boolean interactive=!automatic||manualUpdateRequested;manualUpdateRequested=false;updateChecking=false;if(closed)return;releaseVerifiedAt=target==null?-1:SystemClock.elapsedRealtime();if(target!=null)getPreferences(MODE_PRIVATE).edit().putLong("latest_published_code",code).apply();if(target!=null&&code>pVersionQueued()&&pVersionQueued()>installedCode()){discardSupersededUpdate();}if(target==null){boolean downloaded=pollAppUpdate(false);showUpdateState(System.currentTimeMillis()<releaseBackoffUntil?"GitHub rate limited · retry after "+new SimpleDateFormat("HH:mm",Locale.ROOT).format(new Date(releaseBackoffUntil)):"Could not check GitHub · retry in 60 seconds",downloaded||cachedReleaseCode>installedCode());}else if(code>installedCode()){if(!pollAppUpdate(false))showUpdateState("Available: "+latest,true);}else if(!pollAppUpdate(false))showUpdateState("Up to date · last checked "+now(),false);if(!interactive){if(target!=null&&code>installedCode()&&getPreferences(MODE_PRIVATE).getBoolean("auto_app_updates",true))queueAppUpdate(target,latest,code,changeNotes,true);return;}AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("ORAK update").setNegativeButton("Close",null);
+                if(target==null){dialog.setMessage("Installed: "+versionDisplay()+"\nCould not verify the latest release. Cached downloads will not install until verified.").setPositiveButton("Releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/orak/releases"))));}
                 else if(code<=installedCode()){showReleaseDialog("Up to date","Installed: "+versionDisplay(),changeNotes,null,null);return;}
                 else{long pending=getPreferences(MODE_PRIVATE).getLong("apk_code",-1);if(pending==code&&pollAppUpdate(true))return;showReleaseDialog("Update available","Installed: "+versionDisplay()+"\nAvailable: "+latest,changeNotes,"Download",(d,w)->queueAppUpdate(target,latest,code,changeNotes,false));return;}
                 dialog.show();
@@ -1394,8 +1404,8 @@ public final class MainActivity extends Activity {
         if(modeChip!=null){boolean deep=dory(variant)&&getPreferences(MODE_PRIVATE).getBoolean("thinking_"+variant,false);modeChip.setText(deep?"Deep":"Quick");modeChip.setVisibility(listening?View.GONE:View.VISIBLE);modeChip.setEnabled(!busy&&!libraryBusy&&dory(variant));}
         if(voiceChip!=null){voiceChip.setText(activeVoiceEngine);voiceChip.setVisibility(listening?View.VISIBLE:View.GONE);}
         start.setVisibility(ready?View.GONE:View.VISIBLE);start.setEnabled(!busy);start.setText(busy?"Please wait…":installedModel(variant)?"Start model":(modelJob(variant)>=0||directMode(variant))?"Resume download":"Download & start");
-        send.change(generating?"stop":"send",generating?"Stop generation":"Send message");send.setEnabled(generating?!cancelRequested:ready&&!busy&&!listening);
-        reset.setEnabled(!busy&&!listening&&!libraryBusy);mic.setEnabled(true);modelPicker.setEnabled(!listening&&!libraryBusy&&(!busy||watchingDownload));downloadOptions.setVisibility(watchingDownload?View.VISIBLE:View.GONE);
+        send.change(generating?"stop":"send",generating?"Stop generation":"Send message");send.setEnabled(generating?!cancelRequested:vaultReady&&ready&&!busy&&!listening);
+        reset.setEnabled(vaultReady&&!busy&&!listening&&!libraryBusy);mic.setEnabled(true);modelPicker.setEnabled(!listening&&!libraryBusy&&(!busy||watchingDownload));downloadOptions.setVisibility(watchingDownload?View.VISIBLE:View.GONE);
         resumeModel.setVisibility(!ready&&!busy&&messages.getChildCount()>0?View.VISIBLE:View.GONE);resumeModel.setText(start.getText());
         if(!busy)progress.setVisibility(View.GONE);
     }});}
@@ -1749,7 +1759,7 @@ public final class MainActivity extends Activity {
         startRequest(q,null);
     }
     private void startRequest(String q,Bubble retry){
-        if(q.trim().isEmpty()||!ready||busy||libraryBusy)return;
+        if(!vaultReady||q.trim().isEmpty()||!ready||busy||libraryBusy)return;
         final boolean styleBenchmark=STYLE_BENCHMARK.equals(q)&&history.isEmpty();
         final String prompt=styleBenchmark?DEFAULT_PROMPT:getPreferences(MODE_PRIVATE).getString("prompt_"+variant,DEFAULT_PROMPT);
         final float temperature=styleBenchmark?0.8f:getPreferences(MODE_PRIVATE).getFloat("temp_"+variant,1.0f);
@@ -1934,7 +1944,7 @@ public final class MainActivity extends Activity {
                 if(closed)return;
                 try{if(error!=null)throw error;applyLoadedChats(opened,snapshot.records,snapshot.selected);}
                 catch(Exception e){chatRestoreFailed(e);}
-                finally{startupLoading=false;shell.removeView(overlay);input.setEnabled(true);}
+                finally{startupLoading=false;shell.removeView(overlay);input.setEnabled(vaultReady);}
                 logCurationSnapshot();while(!startupIntents.isEmpty()&&!closed){Intent intent=startupIntents.remove();if(!acceptPhoneResult(intent))receiveSharedContent(intent);}
                 controls();ui.post(ticker);if(installedModel(variant)||modelJob(variant)>=0||directMode(variant))boot();
             });
@@ -1942,12 +1952,17 @@ public final class MainActivity extends Activity {
     }
     private void chatRestoreFailed(Exception e){
         currentChat=null;vaultReady=false;unreadableChats=0;chats=new JSONArray();
-        log("Encrypted chat restore failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Chat storage unavailable. Existing files were kept; this session cannot be saved.",Toast.LENGTH_LONG).show();newChat();
+        log("Encrypted chat restore failed: "+e.getClass().getSimpleName());blockUnreadableChats();
+    }
+    private void blockUnreadableChats(){
+        currentChat=null;vaultReady=false;history.clear();messages.removeAllViews();offerRetry(null);
+        input.setText("");input.setEnabled(false);input.setHint("Encrypted chats unavailable · recovery required");
+        Toast.makeText(this,"Chat storage unavailable. Existing encrypted files are preserved.",Toast.LENGTH_LONG).show();controls();
     }
     private void applyLoadedChats(ChatVault storage,ChatVault.ReadableRecords restored,String selected){
         currentChat=null;vaultReady=false;vault=storage;chats=restored.records;unreadableChats=restored.unreadable;
-        if(restored.unreadable>0){log("Unreadable encrypted chat records · "+restored.unreadable);Toast.makeText(this,restored.unreadable+" encrypted chat(s) unreadable. Existing files preserved; backup requires recovery.",Toast.LENGTH_LONG).show();if(chats.length()==0){newChat();return;}}
-        vaultReady=true;JSONObject latest=null;for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c==null||chatDeletePending(c.optString("id")))continue;if(c.optString("id").equals(selected)){openChat(c);return;}if(latest==null||c.optLong("updated")>latest.optLong("updated"))latest=c;}if(latest!=null){openChat(latest);return;}newChat();
+        if(restored.unreadable>0){log("Unreadable encrypted chat records · "+restored.unreadable);Toast.makeText(this,restored.unreadable+" encrypted chat(s) unreadable. Existing files preserved; backup requires recovery.",Toast.LENGTH_LONG).show();if(restored.allUnreadable()){blockUnreadableChats();return;}}
+        vaultReady=true;input.setHint("Ask anything");input.setEnabled(true);JSONObject latest=null;for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c==null||chatDeletePending(c.optString("id")))continue;if(c.optString("id").equals(selected)){openChat(c);return;}if(latest==null||c.optLong("updated")>latest.optLong("updated"))latest=c;}if(latest!=null){openChat(latest);return;}newChat();
     }
     private void renameChat(JSONObject target,Button row,String date){
         if(!canClearWeb())return;
@@ -2032,6 +2047,7 @@ public final class MainActivity extends Activity {
     }
     private void newChat(){newChat(null);}
     private void newChat(Runnable after){
+        if(!vaultReady){Toast.makeText(this,"Encrypted chat storage unavailable",Toast.LENGTH_LONG).show();return;}
         saveBeforeChatSwitch(()->{JSONObject c=new JSONObject();put(c,"id",UUID.randomUUID().toString());put(c,"title","New chat");put(c,"messages",new JSONArray());put(c,"updated",System.currentTimeMillis());chats.put(c);openChat(c);if(after!=null)after.run();});
     }
     private static final int CHAT_PAGE_ROWS=8;
@@ -2391,7 +2407,8 @@ public final class MainActivity extends Activity {
     private void showSavedMeetings(){
         AlertDialog loading=navigationLoading("Opening saved meetings");
         navigationReader.execute(()->{ChatVault.ReadableRecords data=null;try{data=new ChatVault(this,true).loadReadable();}catch(Exception e){log("Meeting vault unavailable · "+e.getClass().getSimpleName());}
-            final JSONArray notes=data==null?null:data.records;final int unreadable=data==null?0:data.unreadable;runOnUiThread(()->{if(!loading.isShowing())return;loading.dismiss();if(closed||!foreground)return;if(notes==null){observeNavigation(GuidedUiReceipt.MEETINGS,false);Toast.makeText(this,"Meeting notes unavailable",Toast.LENGTH_LONG).show();return;}
+            final JSONArray notes=data==null?null:data.records;final int unreadable=data==null?0:data.unreadable;final boolean allUnreadable=data!=null&&data.allUnreadable();runOnUiThread(()->{if(!loading.isShowing())return;loading.dismiss();if(closed||!foreground)return;if(notes==null){observeNavigation(GuidedUiReceipt.MEETINGS,false);Toast.makeText(this,"Meeting notes unavailable",Toast.LENGTH_LONG).show();return;}
+                if(allUnreadable){observeNavigation(GuidedUiReceipt.MEETINGS,false);new AlertDialog.Builder(this).setTitle("Encrypted meetings unavailable").setMessage(unreadable+" encrypted meeting(s) require recovery. Existing files are preserved.").setPositiveButton("Close",null).setNeutralButton("Retry",(d,w)->showSavedMeetings()).show();return;}
                 ArrayList<JSONObject> rows=new ArrayList<>();int legacy=0;for(int i=0;i<notes.length();i++){JSONObject item=notes.optJSONObject(i);if(item==null)continue;if(isKnownDemo(item)){legacy++;continue;}rows.add(item);}final int legacyCount=legacy;rows.sort((a,b)->Long.compare(b.optLong("created",b.optLong("updated")),a.optLong("created",a.optLong("updated"))));
                 if(rows.isEmpty()&&legacyCount==0&&unreadable==0){AlertDialog empty=new AlertDialog.Builder(this).setTitle("Saved meetings").setMessage("No transcripts yet").setNeutralButton("Add demo",(d,w)->addDemoMeeting()).setPositiveButton("Close",null).show();observeNavigation(GuidedUiReceipt.MEETINGS,empty.isShowing());return;}
                 LinearLayout list=new LinearLayout(this);list.setOrientation(1);list.setPadding(dp(16),dp(8),dp(16),dp(8));list.setBackgroundColor(BG);ScrollView scroll=new ScrollView(this);scroll.addView(list);
@@ -3161,6 +3178,7 @@ public final class MainActivity extends Activity {
         tinyAsr.start();
     }
     private void dictate(){
+        if(!vaultReady&&!MeetingService.active){Toast.makeText(this,"Encrypted chat storage unavailable",Toast.LENGTH_LONG).show();return;}
         if(pendingChatEdits!=null){Toast.makeText(this,"Wait for the encrypted chat edit",Toast.LENGTH_SHORT).show();return;}
         if(listening){if(tinyAsr!=null){tinyAsr.stop();if(!busy)state("Finalizing locally…",BrainView.THINK);}else if(speech!=null)speech.stopListening();return;}
         if(MeetingService.active){stopMeeting();return;}stopSpeech();

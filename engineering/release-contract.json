@@ -1,103 +1,141 @@
 {
   "schema": 1,
-  "previous_release": "android-build-111",
+  "previous_release": "android-build-112",
   "issues": [
     {
-      "number": 151,
-      "summary": "Serialize all AtomicFile operations with shared chat/meeting vault locks, separate synthetic locks, and no new framework. Four deterministic staged-save versus read/delete checks cover both vault types; commit identity verification preserved. Physical results pending.",
+      "number": 135,
+      "summary": "Reject backwards release metadata against the known/queued version; refresh expired or in-flight confirmation before download/installer. Request uncached network revalidation and show explicit unavailable status rather than offer stale download.",
       "checks": [
-        "CHAT-011",
-        "CHAT-007",
-        "CHAT-010"
+        "UPD-002",
+        "UPD-005"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/UpdateEvidence.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+      ]
+    },
+    {
+      "number": 141,
+      "summary": "Under automatic reporting opt-in, send deduplicated source-free build/profile check status IDs and aggregate requirement/fault counts on the acceptance issue. No raw report, names, private context, user IDs or secrets. DEF-013 verifies privacy and ambiguous receipt retry.",
+      "checks": [
+        "DEF-013",
+        "ISO-004",
+        "UI-010"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/DefectReporter.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "scripts/engineering-release-gate.py",
+        "engineering/release-contract.json"
+      ]
+    },
+    {
+      "number": 147,
+      "summary": "Completely unreadable chat vault disables new conversation and composer persistence, displays recovery-required status, and preserves ciphertext. Completely unreadable meeting vault shows dedicated recovery screen, not empty list or Add demo. Healthy partial browsing unchanged.",
+      "checks": [
+        "CHAT-010",
+        "CHAT-011"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/ChatVault.java",
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+      ]
+    },
+    {
+      "number": 146,
+      "summary": "53 controlled fault scenarios, including two updater freshness/reversal faults and two aggregate acceptance receipt privacy/retry faults; exact receipts required.",
+      "checks": [
+        "UPD-005",
+        "DEF-013"
+      ],
+      "paths": [
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "scripts/engineering-release-gate.py",
-        "engineering/release-contract.json"
+        "scripts/engineering-release-gate.py"
       ]
     }
   ],
   "review": {
     "requirements": {
       "checks": [
-        "CHAT-011",
-        "CHAT-007",
+        "DEF-013",
+        "UPD-005",
         "CHAT-010"
       ],
-      "evidence": "42 requirements, 135 distinct checks, 111 smoke and 24 full-only, 187 links. CHAT-011 maps to chat/meeting persistence, deletion and local encryption."
+      "evidence": "42 requirements, 136 unique checks, 112 smoke and 24 full-only, 190 links; automatic check status evidence now available under opt-in."
     },
     "defects": {
       "checks": [
-        "CHAT-011",
-        "CHAT-007",
+        "DEF-013",
+        "UPD-005",
         "CHAT-010"
       ],
-      "evidence": "P0 #151 source race identified and implemented; 17 live issues remain open for device acceptance."
+      "evidence": "17 live device-pending issues; address remaining source gaps #135, #141, #147 rather than closing on build evidence."
     },
     "adversarial": {
       "checks": [
-        "CHAT-011",
-        "CHAT-007",
+        "DEF-013",
+        "UPD-005",
         "CHAT-010"
       ],
-      "evidence": "49 controlled faults, including four real staged ciphertext contention scenarios. Require exact 4/4 receipt for CHAT-011."
+      "evidence": "53 controlled scenarios: two newly measured updater freshness/reversal cases and two source-free acceptance receipt privacy/deduplication cases."
     },
     "ai_quality": {
       "checks": [
-        "CHAT-011",
         "RAG-001",
-        "RAG-004"
+        "CHAT-010"
       ],
-      "evidence": "No inference or retrieval algorithms changed. Protect durable conversation and meeting evidence from concurrent file access; existing source retrieval tests remain mapped."
+      "evidence": "Model and retrieval semantics unchanged; do not start nonpersistable chat when entire vault is unreadable."
     },
     "resilience": {
       "checks": [
-        "CHAT-011",
-        "CHAT-007",
+        "DEF-013",
+        "UPD-005",
         "CHAT-010"
       ],
-      "evidence": "Shared reentrant lock across instances protects AtomicFile staging, migration, reads, deletion and cleanup. Commit identity verification remains in production."
+      "evidence": "Fail closed on expired/regressing release metadata and unreadable vault. Retain safe QA receipt retry with deterministic deduplication."
     },
     "performance": {
       "checks": [
-        "CHAT-011",
-        "CHAT-007",
+        "DEF-013",
+        "UPD-005",
         "CHAT-010"
       ],
-      "evidence": "Separate chat and meeting production locks and separate synthetic locks; bounded fixture waits, no additional worker infrastructure in production. Contention of existing synchronous foreground reads remains a physical measurement."
+      "evidence": "Status projection and transport on defect uploader, no network on main; no added worker framework. Physical latency still pending."
     },
     "privacy": {
       "checks": [
-        "CHAT-011",
-        "CHAT-007",
+        "DEF-013",
+        "UPD-005",
         "CHAT-010"
       ],
-      "evidence": "Test hook is restricted to synthetic acceptance scope; no personal records, logs or credentials exported. Deletion verifies no staged ciphertext remains."
+      "evidence": "Public QA receipt consists exclusively of fixed check IDs, aggregate numbers and version/profile; no raw names, messages, failure text or personal data. Existing automatic consent and credential guard per request."
     },
     "usability": {
       "checks": [
-        "CHAT-011",
-        "CHAT-007",
+        "DEF-013",
+        "UPD-005",
         "CHAT-010"
       ],
-      "evidence": "Existing UX unchanged; serialized reads no longer discard staged ciphertext. Physical tap and wait latency not established."
+      "evidence": "Unreadable vault visibly fails closed, and stale download cannot proceed from expired confirmation. Existing healthy records remain accessible."
     },
     "release": {
       "checks": [
-        "CHAT-011",
-        "CHAT-007",
+        "DEF-013",
+        "UPD-005",
         "CHAT-010"
       ],
-      "evidence": "Anchor to published v111; release is eligible only after existing independent signer and evidence gates; no scope or package identity change."
+      "evidence": "Anchor to exact v112 release; existing CI signing and independent publication gates unchanged."
     },
     "device_acceptance": {
       "checks": [
-        "CHAT-011",
-        "CHAT-007",
+        "DEF-013",
+        "UPD-005",
         "CHAT-010"
       ],
-      "evidence": "CHAT-011 is an executable phone fixture, not a measured pass. Keep #151 and prior device-pending defects open until actual receipts."
+      "evidence": "Completed device profile receipts provide explicit PASS/FAIL/NORUN and controlled fault count. New fixtures are executable on installed phone, no pass claimed before device evidence."
     }
   },
   "release_ready": true,
@@ -110,7 +148,7 @@
     {
       "number": 135,
       "state": "DEVICE_PENDING",
-      "evidence": "Revalidate queued APK job, expected code and latest known release after background archive and signer inspection, immediately before launching the installer. Refuse stale or unreadable-storage transitions. Real signed upgrade and continuity still require phone evidence."
+      "evidence": "Reject backwards release metadata against the known/queued version; refresh expired or in-flight confirmation before download/installer. Request uncached network revalidation and show explicit unavailable status rather than offer stale download. Physical device still pending."
     },
     {
       "number": 136,
@@ -140,7 +178,7 @@
     {
       "number": 141,
       "state": "DEVICE_PENDING",
-      "evidence": "Prepare verified voice packs for smoke and full, semantic packs for opted-in full, and selected model for explicit manual runs. Bound preparation wait and persist one readiness retry per version/profile; respect explicit stop, opt-in, charging and real hardware NoRun. 42 requirements, 134 checks, 182 links."
+      "evidence": "Under automatic reporting opt-in, send deduplicated source-free build/profile check status IDs and aggregate requirement/fault counts on the acceptance issue. No raw report, names, private context, user IDs or secrets. DEF-013 verifies privacy and ambiguous receipt retry. Physical device still pending."
     },
     {
       "number": 142,
@@ -165,12 +203,12 @@
     {
       "number": 146,
       "state": "DEVICE_PENDING",
-      "evidence": "45 controlled fault cases (39 smoke, 6 full-only); add two ordered encrypted write faults, two reporting consent faults and three prerequisite scheduling scenarios. Exact detection receipts required; no device pass claimed."
+      "evidence": "53 controlled fault scenarios, including two updater freshness/reversal faults and two aggregate acceptance receipt privacy/retry faults; exact receipts required. Physical device still pending."
     },
     {
       "number": 147,
       "state": "DEVICE_PENDING",
-      "evidence": "Missing-key and unreadable ciphertext isolation and strict backup rejection implemented; actual device fixtures pending."
+      "evidence": "Completely unreadable chat vault disables new conversation and composer persistence, displays recovery-required status, and preserves ciphertext. Completely unreadable meeting vault shows dedicated recovery screen, not empty list or Add demo. Healthy partial browsing unchanged. Physical device still pending."
     },
     {
       "number": 149,

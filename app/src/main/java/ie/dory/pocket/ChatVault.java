@@ -113,6 +113,7 @@ final class ChatVault {
     static final class ReadableRecords {
         final JSONArray records;final int unreadable;
         ReadableRecords(JSONArray records,int unreadable){this.records=records;this.unreadable=unreadable;}
+        boolean allUnreadable(){return unreadable>0&&records.length()==0;}
     }
     /** Strict by default for backups, migrations and reconciliation. */
     JSONArray load()throws Exception{return loadRecords(false).records;}

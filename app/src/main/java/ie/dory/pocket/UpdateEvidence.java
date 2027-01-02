@@ -20,6 +20,11 @@ final class UpdateEvidence {
             &&candidateCode>installedCode&&installedSigners!=null&&installedSigners.length>0
             &&candidateSigners!=null&&Arrays.equals(installedSigners,candidateSigners);
     }
+    /** An older cached GitHub response must not replace a known newer release. */
+    static boolean nonRegressing(long candidate,long known,long queued){return candidate>0&&candidate>=Math.max(known,queued);}
+    static boolean fresh(long verifiedAt,long now,long expected,long latest,boolean checking){
+        return !checking&&verifiedAt>=0&&now>=verifiedAt&&now-verifiedAt<=60000&&expected>0&&expected==latest;
+    }
     /** Revalidate after background archive inspection, before granting Android installer access. */
     static boolean stillCurrent(long verifiedJob,long verifiedCode,long currentJob,long currentCode,long latestCode){
         return verifiedJob>=0&&verifiedCode>0&&verifiedJob==currentJob&&verifiedCode==currentCode&&latestCode<=verifiedCode;

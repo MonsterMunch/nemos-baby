@@ -62,6 +62,7 @@ final class PhoneSelfTest {
         names.put("DEF-010","Automatic outbound payload filters persisted diagnostic fields");
         names.put("DEF-011","Manual approved payload filters optional diagnostic attachment");
         names.put("DEF-012","Concurrent reopened journals preserve failures and receipts");
+        names.put("DEF-013","Public acceptance receipt reports only stable check results and retries safely");
         names.put("DEV-001","Android native engine executable starts and returns build metadata");
         names.put("DEV-002","TinyASR native load and silent-audio rejection");
         names.put("DOC-001","Actual Android content-provider UTF-8 document import");
@@ -203,11 +204,11 @@ final class PhoneSelfTest {
         requirements.put("REQ-033","MIG-001 UPD-001 UPD-006 MIG-002".split(" "));
         requirements.put("REQ-034","UPD-002 UPD-003 UPD-004 UPD-005".split(" "));
         requirements.put("REQ-035","UPD-001 UPD-004 UPD-005 UPD-006 UPD-007".split(" "));
-        requirements.put("REQ-036","ISO-001 ISO-004 ISO-005 UI-010".split(" "));
+        requirements.put("REQ-036","ISO-001 ISO-004 ISO-005 UI-010 DEF-013".split(" "));
         requirements.put("REQ-037","DEF-001 DEF-007 DEF-012".split(" "));
-        requirements.put("REQ-038","DEF-004 DEF-005 DEF-006 UPD-007 DEF-009".split(" "));
+        requirements.put("REQ-038","DEF-004 DEF-005 DEF-006 UPD-007 DEF-009 DEF-013".split(" "));
         requirements.put("REQ-039","DEF-003 DEF-008 DEF-009 DEF-011".split(" "));
-        requirements.put("REQ-040","DEF-002 DEF-010 DEF-011".split(" "));
+        requirements.put("REQ-040","DEF-002 DEF-010 DEF-011 DEF-013".split(" "));
         requirements.put("REQ-041","TTS-001 TTS-002 TTS-003".split(" "));
         requirements.put("REQ-042","UI-007 UI-008 UI-009 UI-001".split(" "));
         REQUIREMENT_CHECKS=Collections.unmodifiableMap(requirements);
@@ -216,8 +217,8 @@ final class PhoneSelfTest {
     private static final Map<String,Integer> FAULT_COUNTS;
     static {
         Map<String,Integer> faults=new LinkedHashMap<>();
-        faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-011",4);faults.put("CHAT-007",2);faults.put("CHAT-009",2);faults.put("BAK-003",5);faults.put("UPD-004",3);
-        faults.put("LLM-004",6);faults.put("LLM-005",1);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",7);faults.put("ISO-004",10);
+        faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-011",4);faults.put("CHAT-007",2);faults.put("CHAT-009",2);faults.put("BAK-003",5);faults.put("UPD-004",3);faults.put("UPD-005",2);
+        faults.put("LLM-004",6);faults.put("LLM-005",1);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",7);faults.put("DEF-013",2);faults.put("ISO-004",10);
         FAULT_COUNTS=Collections.unmodifiableMap(faults);
     }
     private static boolean validFaultMetric(String metric,int expected){return metric.startsWith("FAULTS "+expected+"/"+expected+": ");}
@@ -262,6 +263,22 @@ final class PhoneSelfTest {
         }
         String faultLabel(){return "Controlled faults: "+faultsDetected+"/"+faultsExpected+" detected · "+faultsUnmeasured+" unmeasured";}
         List<String> filtered(int filter){return filter==1?passes:filter==2?failures:filter==3?noRuns:filter==4?requirements:rows;}
+    }
+    /** Public QA evidence contains only catalogue IDs, statuses and aggregate counts. */
+    static String publicAcceptanceReceipt(String version,boolean full,String report)throws IOException{
+        if(!version.matches("[0-9]{1,12}"))throw new IOException("Invalid QA version");
+        Dashboard dashboard=dashboard(report,full,false,false);
+        StringBuilder out=new StringBuilder("ORAK device acceptance · version ").append(version).append(" · ").append(full?"full":"smoke");
+        out.append("\nPass: ").append(dashboard.totals.pass).append(" · Fail: ").append(dashboard.totals.fail).append(" · NoRun: ").append(dashboard.totals.noRun).append(" · Harness failures: ").append(dashboard.totals.harnessFailures);
+        out.append("\nRequirements fully passed: ").append(dashboard.requirementsPassed).append("/").append(REQUIREMENT_CHECKS.size());
+        out.append("\nControlled faults detected: ").append(dashboard.faultsDetected).append("/").append(dashboard.faultsExpected);
+        for(int group=0;group<3;group++){
+            List<String> rows=group==0?dashboard.passes:group==1?dashboard.failures:dashboard.noRuns;
+            int count=0;out.append("\n").append(group==0?"PASS":group==1?"FAIL":"NORUN").append(":");
+            for(String row:rows){String id=row.split(" ",2)[0];if(CHECK_IDS.contains(id)||Arrays.asList("SYS-001","SYS-003","ISO-002","ISO-003","SEM-003").contains(id)){out.append(count++==0?" ":", ").append(id);}}
+            if(count==0)out.append(" none");
+        }
+        return out.toString();
     }
     static Totals totals(String report){return new Dashboard(report,true,true,false).totals;}
     static Dashboard dashboard(String report,boolean full,boolean active,boolean stopped){return new Dashboard(report,full,active,stopped);}
@@ -400,9 +417,13 @@ final class PhoneSelfTest {
             require(!UpdateEvidence.matches(name,v,signer,name,v-1,signer,v-1),"downgrade accepted");
             require(!UpdateEvidence.matches(name,v,signer,name,v+1,signer,v+2),"wrong queued version accepted");
             require(UpdateEvidence.stillCurrent(9,v+1,9,v+1,v+1),"unchanged verified download refused");
+            require(UpdateEvidence.nonRegressing(v+2,v+1,v+1)&&!UpdateEvidence.nonRegressing(v+1,v+2,v+1)&&!UpdateEvidence.nonRegressing(v+1,-1,v+2),"stale release metadata displaced known or queued newer version");
+            require(UpdateEvidence.fresh(1000,61000,v+2,v+2,false)&&!UpdateEvidence.fresh(1000,61001,v+2,v+2,false)&&!UpdateEvidence.fresh(1000,2000,v+2,v+2,true)&&!UpdateEvidence.fresh(-1,2000,v+2,v+2,false)&&!UpdateEvidence.fresh(1000,2000,v+1,v+2,false),"expired, in-flight or mismatched release proof permitted install");
+
             require(!UpdateEvidence.stillCurrent(9,v+1,10,v+2,v+2)&&!UpdateEvidence.stillCurrent(9,v+1,9,v+1,v+2)&&!UpdateEvidence.stillCurrent(9,v+1,-1,-1,v+1),"stale/removed verified download reached installer launch");
             boolean rejected=false;try{UpdateEvidence.inspectCandidate(context,new File(context.getApplicationInfo().sourceDir),installed,v);}catch(SecurityException expected){rejected=true;}
             require(rejected,"production archive preflight allowed reinstall of actual installed signed APK");
+            measured("FAULTS 2/2: backwards release metadata and expired or mismatched freshness proof rejected");
         });
         check("UPD-001","Real signed in-place upgrade receipt",()->{
             android.content.pm.PackageInfo installed=UpdateEvidence.installed(context);
@@ -1094,11 +1115,11 @@ final class PhoneSelfTest {
             byte[] damagedA=originalA.clone(),damagedB=originalB.clone();damagedA[damagedA.length-1]^=1;damagedB[damagedB.length-1]^=1;
             try(FileOutputStream out=new FileOutputStream(first)){out.write(damagedA);out.getFD().sync();}
             ChatVault reopened=ChatVault.isolatedAcceptance(context,meetings);MainActivity.StartupChatSnapshot startup=MainActivity.readStartupVault(reopened);ChatVault.ReadableRecords partial=startup.records;require(onMain(()->{try{MainActivity.readStartupVault(reopened);return false;}catch(IllegalStateException expected){return true;}}),"startup vault read allowed on main thread");
-            require(partial.unreadable==1&&partial.records.length()==1&&b.equals(partial.records.getJSONObject(0).getString("id")),"corrupt record hid healthy record or was not flagged");
+            require(!partial.allUnreadable()&&partial.unreadable==1&&partial.records.length()==1&&b.equals(partial.records.getJSONObject(0).getString("id")),"corrupt record hid healthy record or was not flagged");
             try{reopened.load();throw new Assertion("incomplete strict vault load accepted");}catch(javax.crypto.AEADBadTagException expected){}
             require(Arrays.equals(damagedA,readBounded(new FileInputStream(first),1024*1024)),"damaged ciphertext silently modified");
             try(FileOutputStream out=new FileOutputStream(second)){out.write(damagedB);out.getFD().sync();}
-            ChatVault.ReadableRecords allDamaged=reopened.loadReadable();require(allDamaged.unreadable==2&&allDamaged.records.length()==0,"all-unreadable vault not distinguished from healthy empty vault");
+            ChatVault.ReadableRecords allDamaged=reopened.loadReadable();require(allDamaged.allUnreadable()&&allDamaged.unreadable==2&&allDamaged.records.length()==0,"all-unreadable vault not distinguished from healthy empty vault");
             try(FileOutputStream out=new FileOutputStream(first)){out.write(originalA);out.getFD().sync();}
             try(FileOutputStream out=new FileOutputStream(second)){out.write(originalB);out.getFD().sync();}
             require(reopened.load().length()==2&&reopened.loadReadable().unreadable==0&&reopened.read(a)!=null&&reopened.read(b)!=null,"original encrypted fixture not recovered or key lost");
@@ -1480,6 +1501,25 @@ final class PhoneSelfTest {
             check("DEF-004","Automatic report creation and receipt deduplication",()->reporterFixture(0));
             check("DEF-005","Automatic report retries ambiguous submission",()->reporterFixture(1));
             check("DEF-006","Automatic recurrence and recovery submission",()->reporterFixture(2));
+            check("DEF-013","Public acceptance receipt reports only stable check results and retries safely",()->{
+                String report="RAG-001 Synthetic: PASS (FAULTS 2/2: PRIVATE_MARKER) · 1ms\nCHAT-011 Synthetic: BLOCKED (PRIVATE_MARKER) · 1ms\nUI-003 Synthetic: FAIL (PRIVATE_MARKER) · 2ms\nSYS-003 Harness: FAIL (PRIVATE_MARKER) · 3ms\n";
+                String safe=publicAcceptanceReceipt("112",false,report);
+                require(!safe.contains("PRIVATE_MARKER")&&safe.contains("PASS: RAG-001")&&safe.contains("UI-003")&&safe.contains("CHAT-011")&&safe.contains("SYS-003")&&safe.contains("Controlled faults detected: 2/"),"public QA projection lost status or exposed raw details");
+                JSONArray comments=new JSONArray();final int[] posts={0};
+                DefectReporter.Transport remote=(url,method,payload)->{
+                    require(url.startsWith("https://api.github.com/repos/MonsterMunch/orak/issues/141/comments"),"QA receipt used unintended endpoint");
+                    if(method.equals("GET"))return comments.toString();
+                    require(method.equals("POST")&&!payload.toString().contains("PRIVATE_MARKER"),"QA receipt disclosed raw report");
+                    posts[0]++;JSONObject response=new JSONObject().put("id",123).put("body",payload.getString("body"));comments.put(response);
+                    if(posts[0]==1)throw new IOException("synthetic lost response");return response.toString();
+                };
+                try{DefectReporter.submitAcceptanceWithTransport("112",false,report,remote);throw new Assertion("missing receipt treated as success");}catch(IOException expected){}
+                DefectReporter.submitAcceptanceWithTransport("112",false,report,remote);
+                require(posts[0]==1,"ambiguous receipt generated duplicate comment");
+                DefectReporter.submitAcceptanceWithTransport("112",false,report.replace("FAIL (PRIVATE_MARKER)","PASS"),remote);
+                require(posts[0]==2,"changed result not submitted");
+                measured("FAULTS 2/2: raw diagnostic marker excluded; ambiguous public receipt deduplicated");
+            });
             check("DEF-007","Defect journal retains expanded suite failures",()->{
                 SharedPreferences isolated=context.getSharedPreferences("orak-qa-defect-volume",Context.MODE_PRIVATE);isolated.edit().clear().commit();
                 try{DefectJournal journal=new DefectJournal(isolated);StringBuilder report=new StringBuilder();
