@@ -319,3 +319,55 @@ Android CI [53228295279](https://github.com/MonsterMunch/orak/actions/runs/53228
 - Real-time follow-up: a queued DownloadManager APK no longer waits for the next 15-minute interval. Short linear WorkManager retry (15s base, maximum four pending-transfer retries), periodic fallback and existing signed artifact/foreground exclusion retained. UPD-010 checks pending/running/paused versus terminal/bounded retry.
 - Android system confirmation requirement now has a distinct sanitized lifecycle event, separate from completed acceptance; existing permission/notification opt-in and Android authorization retained.
 - Since v122 has produced no current-version report and cannot emit the new intermediate lifecycle checkpoints, publish the consolidated diagnostic/scheduling fix through normal CI instead of waiting indefinitely for an indistinguishable state. A v122 → next-version actual Android session and subsequent acceptance is the desired unattended demonstration. No claim of device pass or closures; 23 open, 148 checks, 42 requirements, 213 mappings.
+
+
+## Session handover — 2 January 2027: v123 automatic physical-phone feedback
+
+**Start here in the next session.** Use the ORAK skill. Repository MonsterMunch/orak, main only. Main observed before this handover: `1fae78efe50ddb29758b37332c2a69ce232f99bc` (prompt background update follow-up). Latest phone version evidenced by GitHub is **123**, not merely the latest published release. Re-query live GitHub and CI immediately on resumption; do not assume this snapshot is still current.
+
+### Verified automatic device results
+
+GitHub received the installed-version lifecycle checkpoint at 15:13:25 Zurich time on 2 January, the complete smoke receipt at 15:15:36, and complete full regression at 15:47:29. Both profiles completed and automatically reported source-free results to #141. This demonstrates real phone execution and reporting, but not an unattended signed installation or Activity-independent run.
+
+| v123 result | Smoke | Full |
+|---|---:|---:|
+| Passed | 116 | 132 |
+| Failed | 0 | 5 |
+| NoRun | 32 | 11 |
+| Harness failures | 0 | 0 |
+| Fully passed requirements | 19/42 | 27/42 |
+| Controlled faults detected | 56/56 | 62/62 |
+
+Evidence:
+- [Installed lifecycle](https://github.com/MonsterMunch/orak/issues/141#issuecomment-8308768198)
+- [Smoke receipt](https://github.com/MonsterMunch/orak/issues/141#issuecomment-8308808665)
+- [Full receipt](https://github.com/MonsterMunch/orak/issues/141#issuecomment-8309405661)
+
+All 42 requirements have structural test mappings (148 checks, 124 smoke-eligible, 24 full-only, 213 mappings). That is not the same as 100% verified functionality: only 27 requirements fully passed in the full receipt. 11 check IDs remain NoRun: ASR-001/003/004/005, MIG-002, UI-001, UPD-001/006/007/009/011. In particular UPD-009 and UPD-011 did not run, so do not claim that unattended installation/independent worker acceptance has been proven. No user testing instructions.
+
+### Five fresh defects from actual v123 acceptance
+
+| Issue | Check | Observed failure | Investigation priority |
+|---|---|---|---|
+| [#157](https://github.com/MonsterMunch/orak/issues/157) | RAG-009 | Cross-scope competition hid demo source (17.8s) | Inspect scoped candidate selection under competing fixture load and AI-derived vs original evidence. Preserve scope and top-result assertions. |
+| [#158](https://github.com/MonsterMunch/orak/issues/158) | UI-011 | ExecutionException caused by NullPointerException (338ms) | Inspect main-thread native composer rendering in isolated indexing workload, including detached themed context, view lifecycle and real responsiveness. |
+| [#159](https://github.com/MonsterMunch/orak/issues/159) | TUT-008 | FileNotFoundException, 0ms, GuidedDemo.audio | Inspect actual release fixture packaging/preparation, asset paths and verified local speech pack readiness. |
+| [#160](https://github.com/MonsterMunch/orak/issues/160) | LLM-003 | Real local model confused proposed and finally approved price (11s) | Improve source-grounded temporal/superseded-claim retrieval and inference behavior; do not hardcode the fixture answer or relax the assertion. |
+| [#161](https://github.com/MonsterMunch/orak/issues/161) | ASR-002 | FileNotFoundException, 0ms | Investigate two-speaker fixture availability with #159; dependent ASR-003/004/005 did not run. |
+
+The investigation priorities are hypotheses, not confirmed root causes. The five issues have source-free diagnostic context (exception classes, allowlisted stack frames, engine/resource states and operational event history). Use those actual issue bodies and source before editing. Do not send raw logs or personal content. No code fixes or new release were made in this handover-only session.
+
+### Open issues and verification
+
+28 open issues at this snapshot (23 previous plus five new). The previously failed v117 checks LLM-001 (#133), UI-010 (#152), RAG-004 (#154), and TUT-009 (#155) all PASS in both v123 profiles, with individual automatic recovery receipts on the issues. This supports review against full issue acceptance criteria; record precise evidence before closing, especially related retrieval issues while RAG-009 fails and intermittent LLM behavior. No issue closures performed in this handover.
+
+### Next session actions
+
+1. Immediately read live #141, all open issues, recovery/recurrence comments, current main, engineering/release-contract.json and CI/published APK state; check concurrent maintenance changes before edits.
+2. Diagnose #157–161 as a coherent batch, including shared missing fixture root cause if verified. Add or strengthen adverse/recovery tests with stable IDs and update REQUIREMENTS-TRACEABILITY.md. Never weaken existing assertions merely to obtain green results.
+3. Review older issue acceptance against v123 exact-version evidence. Close only where criteria are actually satisfied; the remaining NoRun cases and background/update lifecycle are first-class work, not passes.
+4. Prioritize #153/#156: prove independent background execution and signed automatic update via exact-version session and worker receipts. Use Android-supported install path and respect OS-required approval, private data, opt-in, battery/thermal and foreground workload. Phone may be used normally; no routine interaction required.
+5. Integrate one consolidated fix batch on main using existing release gates, verify actual signed CI publication, monitor GitHub automatic device results, iterate without waiting for another user request. No developer-run app/device tests. No feature creep. Keep foreground interaction fast.
+6. The existing hourly ORAK Autonomous Maintenance task continues this work. Do not duplicate it. David wants unattended recursive improvement, not a status announcement after each commit.
+
+Canonical requirements: [REQUIREMENTS-TRACEABILITY.md](https://github.com/MonsterMunch/orak/blob/main/REQUIREMENTS-TRACEABILITY.md). Canonical feedback: [#141](https://github.com/MonsterMunch/orak/issues/141). The calendar is a reference snapshot only.
