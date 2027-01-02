@@ -19,7 +19,7 @@
     },
     {
       "number": 136,
-      "summary": "Dirty navigation and routine drafts use ordered asynchronous commits; startup reads and paged native history are bounded. Diagnostic summary and automatic dispatch no longer acquire journal locks or perform network IO on the UI/knowledge reader. Screenshot previews and OCR decode run on background workers, rejecting stale pages and oversized images.",
+      "summary": "Ordered inactive edits acknowledge only durable writes; backup/install checkpoints and verification are asynchronous, restored chats are read off-main. Local handler acknowledgement and queued-input latency complement existing inference metrics. Dirty lifecycle durability remains synchronous; physical latency pending.",
       "checks": [
         "CHAT-009",
         "CHAT-007",
@@ -80,20 +80,24 @@
     },
     {
       "number": 146,
-      "summary": "38 controlled fault scenarios include real native child termination after synthetic output, active transport cancellation, rejected response, old-child exit, same cached model restart and arithmetic. Exact fault receipts required. Actual installed-device measurement remains pending.",
+      "summary": "45 controlled fault cases (39 smoke, 6 full-only); add two ordered encrypted write faults, two reporting consent faults and three prerequisite scheduling scenarios. Exact detection receipts required; no device pass claimed.",
       "checks": [
         "CHAT-007",
         "CHAT-010",
         "ISO-004",
         "UI-010",
         "UPD-004",
-        "LLM-005"
+        "LLM-005",
+        "CHAT-009",
+        "DEF-006"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
         "scripts/engineering-release-gate.py",
         "app/src/main/java/ie/dory/pocket/UpdateEvidence.java",
-        "app/src/main/java/ie/dory/pocket/MainActivity.java"
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/DefectReporter.java",
+        "app/src/main/java/ie/dory/pocket/SelfTestSchedule.java"
       ]
     },
     {
@@ -111,7 +115,7 @@
     },
     {
       "number": 137,
-      "summary": "Production updater, voice commands, main-looper responsiveness, encrypted native long-history rendering and full-only competing source load checks implemented. Installer preflight now also rejects an actual malformed APK and actual installed APK reinstall without launching an installer.",
+      "summary": "Extend existing updater, rendering and storage checks with isolated ordered inactive-record edits, active selection preservation, rejected writes, durable retry and superseded APK receipts. Physical touch and upgrade still pending.",
       "checks": [
         "UI-012",
         "UI-003",
@@ -121,27 +125,57 @@
         "DEF-003",
         "RAG-009",
         "DOC-006",
-        "UI-011"
+        "UI-011",
+        "CHAT-009"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
         "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/UpdateEvidence.java"
+        "app/src/main/java/ie/dory/pocket/UpdateEvidence.java",
+        "app/src/main/java/ie/dory/pocket/ChatCheckpointWriter.java"
       ]
     },
     {
       "number": 141,
-      "summary": "Add full-profile real native engine restart to the onboard acceptance programme; 42 requirements, 134 distinct checks, 182 requirement links. No device pass credited until actual installed-build execution.",
+      "summary": "Prepare verified voice packs for smoke and full, semantic packs for opted-in full, and selected model for explicit manual runs. Bound preparation wait and persist one readiness retry per version/profile; respect explicit stop, opt-in, charging and real hardware NoRun. 42 requirements, 134 checks, 182 links.",
       "checks": [
         "LLM-005",
         "UI-012",
-        "DEF-012"
+        "DEF-012",
+        "ISO-004",
+        "ISO-005",
+        "ASR-002",
+        "SEM-001"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/MainActivity.java",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "scripts/engineering-release-gate.py"
+        "scripts/engineering-release-gate.py",
+        "app/src/main/java/ie/dory/pocket/SelfTestSchedule.java"
       ]
+    },
+    {
+      "number": 135,
+      "checks": [
+        "UPD-005"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/UpdateEvidence.java",
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+      ],
+      "summary": "Revalidate queued APK job, expected code and latest known release after background archive and signer inspection, immediately before launching the installer. Refuse stale or unreadable-storage transitions. Real signed upgrade and continuity still require phone evidence."
+    },
+    {
+      "number": 144,
+      "checks": [
+        "DEF-006"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/DefectReporter.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+      ],
+      "summary": "Gate each automated transport request on current consent and unchanged provisioned credential. Revocation stops dispatch without discarding pending evidence; resuming uses existing deduplication. Manual reviewed reports remain independent. Isolated DEF-006 covers mid-dispatch and pre-dispatch opt-out."
     }
   ],
   "review": {
@@ -158,9 +192,11 @@
       "checks": [
         "UI-010",
         "RAG-004",
-        "LLM-004"
+        "LLM-004",
+        "DEF-006",
+        "CHAT-009"
       ],
-      "evidence": "Preflight enumerates all open GitHub issues and requires explicit disposition and evidence for each; no implementation-open backlog may publish."
+      "evidence": "Reconciled live 16 issues; six scoped changes now implemented and all 16 device pending. No closures without evidence."
     },
     "adversarial": {
       "checks": [
@@ -171,9 +207,11 @@
         "LLM-004",
         "UI-010",
         "UPD-004",
-        "LLM-005"
+        "LLM-005",
+        "CHAT-009",
+        "DEF-006"
       ],
-      "evidence": "38 explicit controlled faults: real native child killed after synthetic output and actual transport cancelled; reject incomplete output; wait for termination, launch exact cached model through shared production startup and verify arithmetic. Controlled test not a public synthetic failure."
+      "evidence": "45 controlled fault scenarios; added real isolated inactive-write rejection, consent revocation and verified asset scheduling faults with exact receipts. Device results pending."
     },
     "ai_quality": {
       "checks": [
@@ -189,9 +227,10 @@
         "CHAT-009",
         "CHAT-010",
         "ISO-004",
-        "LLM-005"
+        "LLM-005",
+        "DEF-006"
       ],
-      "evidence": "Real native launch waits for the prior process to exit before allocating weights again. Full synthetic recovery uses shared boot path, bounded deadlines and no concurrent second model; original LLM-001 has v88 historical actual PASS, new installed-build results pending."
+      "evidence": "Persist bounded per-profile verified asset retries, keep previous blocked receipt, preserve active write failure and stop dispatch when consent changes; full retry respects charging and opt-in."
     },
     "performance": {
       "checks": [
@@ -201,7 +240,7 @@
         "UI-012",
         "DEF-012"
       ],
-      "evidence": "Diagnostic counter and auto dispatch use separate reader/uploader workers. Screenshot previews/OCR decode reject main-thread execution, limit decoded dimensions, and discard obsolete timeline work. Actual isolated lock-contention and bitmap checks, native pages and ordered encrypted writes are acceptance paths."
+      "evidence": "Ordered writes and off-main restore/preflight; local numeric handler acknowledgement and queue latency added to existing first-answer/total/throughput metrics. Dirty lifecycle checkpoint remains a deliberate synchronous durability barrier; physical latency pending."
     },
     "privacy": {
       "checks": [
@@ -209,17 +248,19 @@
         "CHAT-010",
         "DEF-010",
         "RAG-004",
-        "DEF-012"
+        "DEF-012",
+        "DEF-006"
       ],
-      "evidence": "Only immutable aggregate journal counts delivered to recurring dashboard. Existing bounded allowlist and reporting opt-in retained. Screenshot decode works on local fixtures only, never exports source or image bytes. Storage faults stay in acceptance vault."
+      "evidence": "Automatic consent and credential identity checked immediately before every outbound request. Opt-out retains pending evidence and blocks later requests; already in-flight requests cannot be recalled. Manual reviewed reports are separate."
     },
     "usability": {
       "checks": [
         "UI-010",
         "ISO-004",
-        "UI-012"
+        "UI-012",
+        "UPD-005"
       ],
-      "evidence": "Navigation shows immediate saving acknowledgement and proceeds only after a current durable receipt. Failed/superseded writes preserve the draft; timeline prepends history with anchor. Actual tap timing still requires phone evidence."
+      "evidence": "Stale APK confirmation fails closed after worker inspection; explicit edit and archive progress acknowledge before durable IO. Smoke and full prepare required assets before execution; physical interaction unverified."
     },
     "release": {
       "checks": [
@@ -234,12 +275,16 @@
         "TUT-009",
         "RAG-004",
         "LLM-001",
-        "LLM-005"
+        "LLM-005",
+        "ISO-004",
+        "DEF-006",
+        "CHAT-009",
+        "UPD-005"
       ],
-      "evidence": "Actual phone v88 LLM-001 recovery receipt supports closure of the observed arithmetic defect only. New real native interruption and restart, all current-version smoke/full, signed upgrade and guided hardware receipts still required. No developer app tests."
+      "evidence": "All implementation backlog dispositions reviewed; eligible for signed publication, not closure. Current phone smoke/full, guided hardware and upgrade acceptance still required. No developer-run app or device tests."
     }
   },
-  "release_ready": false,
+  "release_ready": true,
   "backlog": [
     {
       "number": 134,
@@ -249,17 +294,17 @@
     {
       "number": 135,
       "state": "DEVICE_PENDING",
-      "evidence": "Explicit update refresh, signer checks and stale queued update handling implemented; signed real upgrade acceptance outstanding."
+      "evidence": "Revalidate queued APK job, expected code and latest known release after background archive and signer inspection, immediately before launching the installer. Refuse stale or unreadable-storage transitions. Real signed upgrade and continuity still require phone evidence."
     },
     {
       "number": 136,
-      "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Startup, navigation, routine draft writes, diagnostic journal reads and screenshot previews/OCR decode moved off main. Clean lifecycle commits skip rewriting; explicit rename/retrieved-web removal and dirty lifecycle/backup/update safety barriers remain to review plus genuine physical latency acceptance."
+      "state": "DEVICE_PENDING",
+      "evidence": "Ordered inactive edits acknowledge only durable writes; backup/install checkpoints and verification are asynchronous, restored chats are read off-main. Local handler acknowledgement and queued-input latency complement existing inference metrics. Dirty lifecycle durability remains synchronous; physical latency pending."
     },
     {
       "number": 137,
       "state": "DEVICE_PENDING",
-      "evidence": "Scope reviewed: production release selector UPD-002, real archive preflight UPD-004/005, voice router DEF-003, latency UI-003/011/012 and full-only 70 contradictory records RAG-009 and 25-file DOC-006; physical smoke/full receipts required before closure."
+      "evidence": "Extend existing updater, rendering and storage checks with isolated ordered inactive-record edits, active selection preservation, rejected writes, durable retry and superseded APK receipts. Physical touch and upgrade still pending."
     },
     {
       "number": 138,
@@ -278,8 +323,8 @@
     },
     {
       "number": 141,
-      "state": "IMPLEMENTATION_OPEN",
-      "evidence": "134 real executable checks and 182 requirement mappings; added real native restart. Guided hardware and installed release evidence, automatic readiness and avoidable NoRun analysis remain outstanding."
+      "state": "DEVICE_PENDING",
+      "evidence": "Prepare verified voice packs for smoke and full, semantic packs for opted-in full, and selected model for explicit manual runs. Bound preparation wait and persist one readiness retry per version/profile; respect explicit stop, opt-in, charging and real hardware NoRun. 42 requirements, 134 checks, 182 links."
     },
     {
       "number": 142,
@@ -294,7 +339,7 @@
     {
       "number": 144,
       "state": "DEVICE_PENDING",
-      "evidence": "Persistent fair dispatch, closed-issue reopening and ambiguous-response dedup implemented; device reporting receipt pending."
+      "evidence": "Gate each automated transport request on current consent and unchanged provisioned credential. Revocation stops dispatch without discarding pending evidence; resuming uses existing deduplication. Manual reviewed reports remain independent. Isolated DEF-006 covers mid-dispatch and pre-dispatch opt-out."
     },
     {
       "number": 145,
@@ -304,7 +349,7 @@
     {
       "number": 146,
       "state": "DEVICE_PENDING",
-      "evidence": "38 explicit controlled faults across retrieval, encrypted storage/deletion, APK preflight, privacy, reporting and recovery. Real full-profile native child kill/cancel/restart check now implemented alongside real secondary-process death and persisted scheduler checks. Physical detected/total receipts outstanding."
+      "evidence": "45 controlled fault cases (39 smoke, 6 full-only); add two ordered encrypted write faults, two reporting consent faults and three prerequisite scheduling scenarios. Exact detection receipts required; no device pass claimed."
     },
     {
       "number": 147,

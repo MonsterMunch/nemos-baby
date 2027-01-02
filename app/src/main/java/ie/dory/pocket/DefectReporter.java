@@ -27,7 +27,7 @@ final class DefectReporter {
     }
     void disable(){prefs.edit().putBoolean("enabled",false).apply();}
     void setEnabled(boolean enable){prefs.edit().putBoolean("enabled",enable&&configured()).apply();}
-    void clear()throws Exception{KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);ks.deleteEntry(ALIAS);prefs.edit().clear().commit();}
+    void clear()throws Exception{disable();KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);ks.deleteEntry(ALIAS);prefs.edit().clear().commit();}
     private SecretKey key(boolean create)throws Exception{KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);SecretKey result=(SecretKey)ks.getKey(ALIAS,null);if(result!=null||!create)return result;KeyGenerator kg=KeyGenerator.getInstance("AES","AndroidKeyStore");kg.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT).setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());return kg.generateKey();}
     void configure(String token,boolean automatic)throws Exception{
         if(!token.startsWith("github_pat_")||token.length()<30||token.length()>250)throw new IOException("Use a fine-grained GitHub token");
@@ -115,14 +115,22 @@ final class DefectReporter {
         String body=marker+"\n\nUser-reviewed in-app defect report\nApp version: "+version+"\n\n"+description+(diagnostics==null?"":"\n\n"+DefectDiagnostics.format(diagnostics));
         JSONObject issue=new JSONObject(transport.request(REPO+"/issues","POST",new JSONObject().put("title",title).put("body",body)));return issue.getInt("number");
     }
-    void submitPending(DefectJournal journal)throws Exception{if(!enabled())return;String credential=token();submitPendingWithTransport(journal,(url,method,payload)->request(url,method,payload,credential));}
+    private static final class ConsentRevoked extends IOException {}
+    static Transport consentGuard(java.util.function.BooleanSupplier allowed,Transport underlying){
+        return (url,method,payload)->{if(!allowed.getAsBoolean())throw new ConsentRevoked();return underlying.request(url,method,payload);};
+    }
+    void submitPending(DefectJournal journal)throws Exception{
+        if(!enabled())return;
+        String encrypted=prefs.getString("token","");String credential=token();
+        submitPendingWithTransport(journal,consentGuard(()->enabled()&&encrypted.equals(prefs.getString("token","")),(url,method,payload)->request(url,method,payload,credential)));
+    }
     static void submitPendingWithTransport(DefectJournal journal,Transport transport)throws Exception{
         JSONArray rows=journal.entries();int size=rows.length(),start=0,attempts=0,failures=0;String cursor=journal.dispatchCursor();
         for(int i=0;i<size;i++)if(cursor.equals(rows.getJSONObject(i).optString("id"))){start=(i+1)%size;break;}
         for(int offset=0;offset<size&&attempts<5;offset++){
             JSONObject row=rows.getJSONObject((start+offset)%size);if(!DefectJournal.pending(row))continue;
             attempts++;journal.advanceDispatch(row.getString("id"));
-            try{submitWithTransport(row,journal,transport);}catch(Exception failure){failures++;}
+            try{submitWithTransport(row,journal,transport);}catch(ConsentRevoked stopped){return;}catch(Exception failure){failures++;}
         }
         if(failures>0)throw new IOException("One or more defect reports deferred");
     }

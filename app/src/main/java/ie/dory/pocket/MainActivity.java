@@ -138,7 +138,7 @@ public final class MainActivity extends Activity {
         if(foreground&&pendingMeetingDelete!=null)runPendingMeetingDelete();
         if(foreground&&pendingDemoCleanup!=null)runPendingDemoCleanup();
         if(foreground&&!busy&&!libraryBusy&&!ready&&!listening&&!pendingForegroundQuestion.isEmpty()&&installedModel(variant)&&SystemClock.elapsedRealtime()>=nextCurationBoot){nextCurationBoot=SystemClock.elapsedRealtime()+30000;boot();}
-        if(foreground&&!busy&&!libraryBusy&&ready&&!listening&&!pendingForegroundQuestion.isEmpty()){String question=pendingForegroundQuestion,chat=pendingForegroundChat;pendingForegroundQuestion="";pendingForegroundChat="";if(currentChat!=null&&chat.equals(currentChat.optString("id"))&&input.getText().toString().trim().equals(question)){ask();ui.postDelayed(this,250);return;}}
+        if(foreground&&!busy&&!libraryBusy&&ready&&!listening&&!pendingForegroundQuestion.isEmpty()){String question=pendingForegroundQuestion,chat=pendingForegroundChat;pendingForegroundQuestion="";pendingForegroundChat="";if(currentChat!=null&&chat.equals(currentChat.optString("id"))&&input.getText().toString().trim().equals(question)){log("Foreground queue delay ms="+Math.max(0,SystemClock.elapsedRealtime()-pendingForegroundAt));ask();ui.postDelayed(this,250);return;}}
         if(foreground&&pendingKnowledgeAction!=null){if(canRunKnowledgeAction()){Runnable action=pendingKnowledgeAction;pendingKnowledgeAction=null;action.run();}else if(!ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&SystemClock.elapsedRealtime()>=nextCurationBoot){nextCurationBoot=SystemClock.elapsedRealtime()+30000;boot();}}
         if(foreground)maybeSubmitDefects();
         if(foreground&&SystemClock.elapsedRealtime()>=diagnosticSyncAt){diagnosticSyncAt=SystemClock.elapsedRealtime()+120000;syncCurationReport(false);}
@@ -155,7 +155,7 @@ public final class MainActivity extends Activity {
         if(foreground&&ready&&!busy&&!libraryBusy&&!listening&&!MeetingService.active&&!entityIndexRunning&&idleForBackground()&&SystemClock.elapsedRealtime()>=nextModelEvidence&&getPreferences(MODE_PRIVATE).getBoolean("model_evidence_enabled",true)&&!hasDueCuration("meeting-curation")&&!hasDueCuration("chat-curation")&&!hasDueCuration("web-curation")&&(input==null||input.length()==0)){nextModelEvidence=SystemClock.elapsedRealtime()+90000;runModelEvidence(false);}
         if(chatDirty&&!backupBusy&&!chatDeletionRunning&&SystemClock.elapsedRealtime()-chatSavedAt>=1000)checkpointChat();
         if(foreground){if(SystemClock.elapsedRealtime()-updatePollAt>=5000){updatePollAt=SystemClock.elapsedRealtime();pollAppUpdate(false);}checkAutomaticUpdates();}
-        if(foreground&&SystemClock.elapsedRealtime()>=voicePackPollAt){voicePackPollAt=SystemClock.elapsedRealtime()+15000;maintainVoicePacks();if(getPreferences(MODE_PRIVATE).getBoolean("auto_selftest",true)&&getPreferences(MODE_PRIVATE).getBoolean("auto_full_selftest",true)&&!deviceSelfTestRunning)prepareQaAssets();}
+        if(foreground&&SystemClock.elapsedRealtime()>=voicePackPollAt){voicePackPollAt=SystemClock.elapsedRealtime()+15000;maintainVoicePacks();if(getPreferences(MODE_PRIVATE).getBoolean("auto_selftest",true)&&!deviceSelfTestRunning)prepareQaAssets(getPreferences(MODE_PRIVATE).getBoolean("auto_full_selftest",true));}
         if(foreground&&!busy&&!libraryBusy&&!ready&&autoResumeAt>0&&SystemClock.elapsedRealtime()>=autoResumeAt){autoResumeAt=0;if(networkAvailable())boot();else autoResumeAt=SystemClock.elapsedRealtime()+15000;}
         if(foreground&&!busy&&!libraryBusy&&!ready&&!listening&&!MeetingService.active&&installedModel(variant)&&SystemClock.elapsedRealtime()>=nextCurationBoot&&(hasDueCuration("chat-curation")||hasDueCuration("web-curation"))){nextCurationBoot=SystemClock.elapsedRealtime()+30000;boot();}
         if(foreground&&!busy&&!libraryBusy&&ready&&(engine==null||!engine.isAlive())&&SystemClock.elapsedRealtime()-idleRecoveryAt>=15000){idleRecoveryAt=SystemClock.elapsedRealtime();ready=false;log("Idle engine exited · recovering");controls();boot();}
@@ -361,6 +361,7 @@ public final class MainActivity extends Activity {
         screenshotRead.setEnabled(!imageImporting&&!ocrRunning&&!encoded.isEmpty());
     }
     private void attachScreenshot(android.net.Uri uri,Object permissionOwner){
+        if(pendingChatEdits!=null){Toast.makeText(this,"Chat save in progress · share screenshot again after it finishes",Toast.LENGTH_SHORT).show();return;}
         if(uri==null||!"content".equals(uri.getScheme())||currentChat==null||closed){Toast.makeText(this,"Unsupported screenshot source",Toast.LENGTH_SHORT).show();return;}
         if(!vaultReady){Toast.makeText(this,"Secure chat storage unavailable",Toast.LENGTH_SHORT).show();return;}
         final JSONObject target=currentChat;final int epoch=++screenshotEpoch;imageImporting=true;ocrRunning=false;refreshScreenshotStrip();
@@ -483,17 +484,17 @@ public final class MainActivity extends Activity {
     private synchronized DefectJournal defects(){if(defectJournal==null)defectJournal=new DefectJournal(this);return defectJournal;}
     private boolean autoFullDue(){SharedPreferences p=getPreferences(MODE_PRIVATE);android.os.BatteryManager battery=(android.os.BatteryManager)getSystemService(BATTERY_SERVICE);return SelfTestSchedule.fullDue(p,getString(R.string.app_build_number),ready,battery!=null&&battery.isCharging(),input==null||input.length()==0);}
     private boolean semanticQaEnabled(){return getSharedPreferences("semantic-model",MODE_PRIVATE).getBoolean("enabled",true);}
-    private void prepareQaAssets(){
+    private void prepareQaAssets(boolean full){
         boolean online=networkAvailable();TinyAsr.preparePacks(this,online,false);
-        if(semanticQaEnabled())SemanticEncoder.prefetch(this,online);
+        if(full&&semanticQaEnabled())SemanticEncoder.prefetch(this,online);
         SharedPreferences p=getPreferences(MODE_PRIVATE);String version=getString(R.string.app_build_number);
-        if(version.equals(p.getString("selftest_asset_retry_version",""))){
-            boolean voice=p.getBoolean("selftest_wait_voice",false),semantic=p.getBoolean("selftest_wait_semantic",false);
-            if((voice&&TinyAsr.packsReady(this))||(semantic&&SemanticEncoder.ready(this))){
-                p.edit().putString("selftest_attempted_full_version","").putBoolean("selftest_wait_voice",voice&&!TinyAsr.packsReady(this)).putBoolean("selftest_wait_semantic",semantic&&!SemanticEncoder.ready(this)).apply();
-            }
-        }
+        int available=(TinyAsr.packsReady(this)?1:0)|(semanticQaEnabled()&&SemanticEncoder.ready(this)?2:0);
+        SelfTestSchedule.releaseAssetRetry(p,version,false,available);
+        android.os.BatteryManager battery=(android.os.BatteryManager)getSystemService(BATTERY_SERVICE);
+        if(battery!=null&&battery.isCharging())SelfTestSchedule.releaseAssetRetry(p,version,true,available);
     }
+    private long qaPrepareUntil;
+    private boolean qaBootAttempted;
     private long nextDefectUpload;private boolean defectUploadRunning;
     private void maybeSubmitDefects(){
         if(closed||defectUploadRunning||SystemClock.elapsedRealtime()<nextDefectUpload)return;
@@ -510,9 +511,17 @@ public final class MainActivity extends Activity {
     }
     private void runDeviceSelfTest(){
         final boolean full=(deviceSelfTestRequested&&deviceSelfTestFull)||(!deviceSelfTestRequested&&autoFullDue());
-        if(full){prepareQaAssets();if((SemanticEncoder.downloading()||TinyAsrPacks.preparing())&&networkAvailable()){
-            if(deviceSelfTestRequested)refreshSelfTestDashboard();return;}}
-        if(full&&deviceSelfTestRequested&&!ready&&(installedModel(variant)||networkAvailable())&&SystemClock.elapsedRealtime()>=nextCurationBoot){nextCurationBoot=SystemClock.elapsedRealtime()+120000;boot();return;}
+        prepareQaAssets(full);
+        if(full&&!deviceSelfTestRequested&&!autoFullDue())return;
+        long now=SystemClock.elapsedRealtime();
+        if(qaPrepareUntil==0)qaPrepareUntil=now+120000;
+        if(now<qaPrepareUntil&&networkAvailable()&&(TinyAsrPacks.preparing()||full&&semanticQaEnabled()&&SemanticEncoder.downloading())){
+            if(deviceSelfTestRequested)refreshSelfTestDashboard();return;
+        }
+        if(deviceSelfTestRequested&&!ready&&!qaBootAttempted&&(installedModel(variant)||networkAvailable())){
+            qaBootAttempted=true;boot();return;
+        }
+        qaPrepareUntil=0;qaBootAttempted=false;
         if(!SELF_TEST_PROCESS_ACTIVE.compareAndSet(false,true))return;
         deviceSelfTestRunning=true;deviceSelfTestRequested=false;deviceSelfTestFull=false;deviceSelfTestCancel=false;selfTestForegroundYield=false;liveSelfTestReport="";libraryBusy=true;controls();state("Device self-tests · "+(full?"full regression":"smoke"),BrainView.THINK);
         final String version=getString(R.string.app_build_number);final int model=variant;final SharedPreferences prefs=getPreferences(MODE_PRIVATE);final String runId=UUID.randomUUID().toString();
@@ -533,7 +542,7 @@ public final class MainActivity extends Activity {
             String profile=full?"full":"smoke";String previous=prefs.getString("selftest_last_"+profile,"");SharedPreferences.Editor receipt=prefs.edit();if(!cancelled){receipt.putString("selftest_previous_"+profile,previous).putString("selftest_last_"+profile,report).putString("selftest_last_version_"+profile,version);}
             if(cancelled&&selfTestForegroundYield&&!closed){SelfTestSchedule.allowRetryAfterYield(prefs,receipt,version,full);}
             if(!cancelled&&inference!=null&&!ready)SelfTestSchedule.armEngineRetry(prefs,receipt,version,full);
-            if(full&&!cancelled){receipt.putString("selftest_asset_retry_version",version).putBoolean("selftest_wait_voice",report.contains("BLOCKED (verified offline voice packs required)")).putBoolean("selftest_wait_semantic",report.contains("BLOCKED (downloaded verified MiniLM required)"));}
+            if(!cancelled){int missing=(report.contains("BLOCKED (verified offline voice packs required)")?1:0)|(full&&semanticQaEnabled()&&report.contains("BLOCKED (downloaded verified MiniLM required)")?2:0);SelfTestSchedule.recordBlockedAssets(prefs,receipt,version,full,missing);}
             if(interrupted){SelfTestSchedule.markAbandoned(receipt);receipt.putString("selftest_partial",report).commit();return;}
             receipt.putString("selftest_version",version).putString("selftest_report",report).putLong("selftest_time",System.currentTimeMillis()).putBoolean("selftest_interrupted",false).putBoolean("selftest_cancelled",cancelled).remove("selftest_partial").commit();
             runOnUiThread(()->{
@@ -591,7 +600,7 @@ public final class MainActivity extends Activity {
     private String selfTestStatus(){
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);String version=getString(R.string.app_build_number),profile=selfTestFullProfile(prefs)?"Full regression":"Smoke";
         if(deviceSelfTestRunning)return "Running · "+profile+" · version "+version+(deviceSelfTestRequested?" · "+(deviceSelfTestFull?"full":"smoke")+" queued":"");
-        if(deviceSelfTestRequested)return (deviceSelfTestFull&&(SemanticEncoder.downloading()||TinyAsrPacks.preparing())?"Preparing verified QA packs · ":"Queued until idle · ")+profile+" · version "+version;
+        if(deviceSelfTestRequested)return ((TinyAsrPacks.preparing()||deviceSelfTestFull&&SemanticEncoder.downloading())?"Preparing verified QA packs · ":"Queued until idle · ")+profile+" · version "+version;
         if(!selfTestCurrentReceipt(prefs))return "No results for version "+version;
         if(SelfTestSchedule.engineRetryDue(prefs,version,false)||SelfTestSchedule.engineRetryDue(prefs,version,true))return "Last "+profile+" · engine recovery retry queued · version "+version;
         if(prefs.getBoolean("selftest_interrupted",false)){int retries=SelfTestSchedule.interruptionRetries(prefs);return "Interrupted · "+profile+" · version "+version+" · "+(prefs.getBoolean("selftest_stop_requested",false)?"stopped; manual restart":retries>=SelfTestSchedule.MAX_INTERRUPTION_RETRIES?"retry limit; manual restart":"automatic retries "+retries+"/"+SelfTestSchedule.MAX_INTERRUPTION_RETRIES);}
@@ -649,7 +658,7 @@ public final class MainActivity extends Activity {
         selfTestSummary=text("",16,TEXT);body.addView(selfTestSummary);
         CheckBox auto=new CheckBox(this);auto.setText("Run smoke checks automatically once per version");auto.setChecked(prefs.getBoolean("auto_selftest",true));auto.setOnCheckedChangeListener((b,value)->prefs.edit().putBoolean("auto_selftest",value).apply());body.addView(auto);
         CheckBox regression=new CheckBox(this);regression.setText("Run full regression once per version while charging");regression.setChecked(prefs.getBoolean("auto_full_selftest",true));regression.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("auto_full_selftest",on).apply());body.addView(regression);
-        LinearLayout runs=new LinearLayout(this);Button smoke=button("Smoke",PANEL,ACCENT),full=button("Full regression",PANEL,ACCENT),cancel=button("Stop",PANEL,MEETING_DEFERRED);runs.addView(smoke,new LinearLayout.LayoutParams(0,dp(44),1));runs.addView(full,new LinearLayout.LayoutParams(0,dp(44),1));runs.addView(cancel,new LinearLayout.LayoutParams(0,dp(44),1));body.addView(runs);smoke.setOnClickListener(v->{if(!deviceSelfTestRunning){deviceSelfTestFull=false;deviceSelfTestRequested=true;refreshSelfTestDashboard();}});full.setOnClickListener(v->{if(deviceSelfTestRunning&&"Full regression".equals(prefs.getString("selftest_mode","")))return;deviceSelfTestFull=true;deviceSelfTestRequested=true;refreshSelfTestDashboard();if(deviceSelfTestRunning)Toast.makeText(this,"Full regression queued after smoke",Toast.LENGTH_SHORT).show();});cancel.setOnClickListener(v->{if(deviceSelfTestRunning){deviceSelfTestRequested=false;deviceSelfTestFull=false;if(!SelfTestSchedule.requestStop(prefs))log("Self-test stop checkpoint unavailable");deviceSelfTestCancel=true;selfTestForegroundYield=false;cancelCurationCall();Toast.makeText(this,"Stopping after current check; fixture cleanup follows",Toast.LENGTH_SHORT).show();}else{deviceSelfTestRequested=false;deviceSelfTestFull=false;if(SelfTestSchedule.engineRetryDue(prefs,getString(R.string.app_build_number),false)||SelfTestSchedule.engineRetryDue(prefs,getString(R.string.app_build_number),true))SelfTestSchedule.requestStop(prefs);refreshSelfTestDashboard();}});
+        LinearLayout runs=new LinearLayout(this);Button smoke=button("Smoke",PANEL,ACCENT),full=button("Full regression",PANEL,ACCENT),cancel=button("Stop",PANEL,MEETING_DEFERRED);runs.addView(smoke,new LinearLayout.LayoutParams(0,dp(44),1));runs.addView(full,new LinearLayout.LayoutParams(0,dp(44),1));runs.addView(cancel,new LinearLayout.LayoutParams(0,dp(44),1));body.addView(runs);smoke.setOnClickListener(v->{if(!deviceSelfTestRunning){deviceSelfTestFull=false;deviceSelfTestRequested=true;refreshSelfTestDashboard();}});full.setOnClickListener(v->{if(deviceSelfTestRunning&&"Full regression".equals(prefs.getString("selftest_mode","")))return;deviceSelfTestFull=true;deviceSelfTestRequested=true;refreshSelfTestDashboard();if(deviceSelfTestRunning)Toast.makeText(this,"Full regression queued after smoke",Toast.LENGTH_SHORT).show();});cancel.setOnClickListener(v->{if(deviceSelfTestRunning){deviceSelfTestRequested=false;deviceSelfTestFull=false;if(!SelfTestSchedule.requestStop(prefs))log("Self-test stop checkpoint unavailable");deviceSelfTestCancel=true;selfTestForegroundYield=false;cancelCurationCall();Toast.makeText(this,"Stopping after current check; fixture cleanup follows",Toast.LENGTH_SHORT).show();}else{deviceSelfTestRequested=false;deviceSelfTestFull=false;qaPrepareUntil=0;qaBootAttempted=false;SelfTestSchedule.requestStop(prefs,getString(R.string.app_build_number));refreshSelfTestDashboard();}});
         Button guidedMic=button("Microphone",PANEL,ACCENT),guidedUi=button("Navigation",PANEL,ACCENT),guidedTransfer=button("Transfer",PANEL,ACCENT);
         guidedMic.setContentDescription("Guided microphone acceptance");guidedUi.setContentDescription("Guided navigation acceptance");guidedTransfer.setContentDescription("Cross-package synthetic transfer");
         LinearLayout guidedActions=new LinearLayout(this);for(Button guided:new Button[]{guidedMic,guidedUi,guidedTransfer})guidedActions.addView(guided,new LinearLayout.LayoutParams(0,dp(44),1));body.addView(text("Guided acceptance",12,MUTED));body.addView(guidedActions);
@@ -830,14 +839,43 @@ public final class MainActivity extends Activity {
         }catch(Exception e){log("APK status failed: "+e.getClass().getSimpleName());return false;}
     }
     private void installDownloadedUpdate(long id){
-        if(closed||!foreground||busy||generating||libraryBusy||listening||MeetingService.active){Toast.makeText(this,"Finish the current operation before installing",Toast.LENGTH_SHORT).show();return;}saveChats();if(saveWarning){Toast.makeText(this,"Save failed · update cancelled to protect chat",Toast.LENGTH_LONG).show();return;}log("User requested APK installation");
-        SharedPreferences p=getPreferences(MODE_PRIVATE);try{
-            if(id!=p.getLong("apk_job",-1))return;if(cachedReleaseCode>p.getLong("apk_code",-1)){Toast.makeText(this,"A newer published update is available",Toast.LENGTH_SHORT).show();checkUpdate(false);return;}File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);String name=p.getString("apk_name","");if(dir==null||!name.matches("nemo-update-code[0-9]+\\.apk"))throw new SecurityException("Invalid update path");
-            File apk=new File(dir,name);android.content.pm.PackageInfo installed=UpdateEvidence.installed(this);
-            android.content.pm.PackageInfo candidate=UpdateEvidence.inspectCandidate(this,apk,installed,p.getLong("apk_code",-1));
-            if(!getPackageManager().canRequestPackageInstalls()){shownUpdateId=-1;startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName())));return;}
-            DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);android.net.Uri uri=dm.getUriForDownloadedFile(id);if(uri==null)throw new IOException("Update URI missing");UpdateEvidence.prepare(this,installed,candidate);Intent install=new Intent(Intent.ACTION_VIEW);install.setDataAndType(uri,"application/vnd.android.package-archive");install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(install);
-        }catch(Exception e){log("APK install refused: "+e.getClass().getSimpleName());new AlertDialog.Builder(this).setTitle("Update not installed").setMessage("Could not verify or open this update. Use the official GitHub release instead.").setPositiveButton("Open releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/orak/releases")))).setNegativeButton("Close",null).show();}
+        if(closed||!foreground||busy||generating||libraryBusy||listening||MeetingService.active||!vaultReady||unreadableChats>0){Toast.makeText(this,"Finish the current operation and resolve unreadable chat storage before installing",Toast.LENGTH_SHORT).show();return;}
+        saveBeforeAction(()->verifyDownloadedUpdate(id),()->{},"Saving before installing the signed update…");
+    }
+    private void verifyDownloadedUpdate(long id){
+        log("User requested APK installation");SharedPreferences p=getPreferences(MODE_PRIVATE);
+        final long code=p.getLong("apk_code",-1);final String name=p.getString("apk_name","");
+        if(id!=p.getLong("apk_job",-1))return;
+        if(cachedReleaseCode>code){Toast.makeText(this,"A newer published update is available",Toast.LENGTH_SHORT).show();checkUpdate(false);return;}
+        busy=true;controls();
+        AlertDialog verifying=new AlertDialog.Builder(this).setTitle("Verifying signed update").setMessage("Checking the downloaded APK and encrypted continuity receipt…").setCancelable(false).show();
+        navigationReader.execute(()->{
+            Intent next=null;boolean needsPermission=false;
+            try{
+                File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);if(dir==null||!name.matches("nemo-update-code[0-9]+\\.apk"))throw new SecurityException("Invalid update path");
+                File apk=new File(dir,name);android.content.pm.PackageInfo installed=UpdateEvidence.installed(this);
+                android.content.pm.PackageInfo candidate=UpdateEvidence.inspectCandidate(this,apk,installed,code);
+                if(!getPackageManager().canRequestPackageInstalls()){
+                    needsPermission=true;next=new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName()));
+                }else{
+                    DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);android.net.Uri uri=dm.getUriForDownloadedFile(id);if(uri==null)throw new IOException("Update URI missing");
+                    UpdateEvidence.prepare(this,installed,candidate);next=new Intent(Intent.ACTION_VIEW);next.setDataAndType(uri,"application/vnd.android.package-archive");next.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                }
+            }catch(Exception e){log("APK install refused: "+e.getClass().getSimpleName());}
+            final Intent install=next;final boolean permission=needsPermission;
+            runOnUiThread(()->{
+                if(closed)return;verifying.dismiss();busy=false;controls();if(!foreground)return;
+                // A background release refresh may have replaced the queued download during archive/keystore inspection.
+                if(!UpdateEvidence.stillCurrent(id,code,p.getLong("apk_job",-1),p.getLong("apk_code",-1),cachedReleaseCode)){
+                    Toast.makeText(this,"A newer published update is available · checking again",Toast.LENGTH_SHORT).show();checkUpdate(false);return;
+                }
+                if(install==null){updateInstallRefused();return;}
+                try{if(permission)shownUpdateId=-1;startActivity(install);}catch(Exception e){log("APK install refused: "+e.getClass().getSimpleName());updateInstallRefused();}
+            });
+        });
+    }
+    private void updateInstallRefused(){
+        new AlertDialog.Builder(this).setTitle("Update not installed").setMessage("Could not verify or open this update. Use the official GitHub release instead.").setPositiveButton("Open releases",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/MonsterMunch/orak/releases")))).setNegativeButton("Close",null).show();
     }
     private void cancelAutoModelJobs(){
         DownloadManager dm=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);if(dm==null)return;for(int which=0;which<MODEL_FILES.length;which++){long id=modelJob(which);if(id>=0&&getPreferences(MODE_PRIVATE).getBoolean("auto_model_job_"+modelStorageKey(which),false)){dm.remove(id);saveJob(which,-1);getPreferences(MODE_PRIVATE).edit().remove("auto_model_job_"+modelStorageKey(which)).apply();}}
@@ -1568,18 +1606,46 @@ public final class MainActivity extends Activity {
         bubble.sources.setText(links);bubble.sources.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());bubble.sources.setVisibility(View.VISIBLE);
     }
     private boolean canClearWeb(){
-        if(libraryBusy)return false;
+        if(libraryBusy||backupBusy||chatDeletionRunning||pendingChatEdits!=null)return false;
         if(busy||listening||imageImporting||ocrRunning||!vaultReady){Toast.makeText(this,"Finish the current operation first; chat storage must be available",Toast.LENGTH_SHORT).show();return false;}
         return true;
     }
-    private int clearStoredWeb(JSONObject chat,JSONObject only)throws Exception{
-        JSONArray rows=chat.optJSONArray("messages");if(rows==null)return 0;
-        IdentityHashMap<JSONObject,Object> removed=new IdentityHashMap<>();
-        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&(only==null||row==only)&&row.has("webSources")){removed.put(row,row.remove("webSources"));}}
-        if(removed.isEmpty())return 0;
-        try{chatCheckpoints.await();chatSaveEpoch++;if(chat==currentChat)put(chat,"draft",input.getText().toString());vault.save(chat,false);}
-        catch(Exception e){for(Map.Entry<JSONObject,Object> entry:removed.entrySet())put(entry.getKey(),"webSources",entry.getValue());throw e;}
-        return removed.size();
+    // Immutable edit snapshot; live UI objects are updated only after the actual ordered durable save succeeds.
+    private static final class ChatEdit {
+        final String id,snapshot;final int count;final Runnable apply;volatile Exception error;volatile boolean done;
+        ChatEdit(String id,String snapshot,int count,Runnable apply){this.id=id;this.snapshot=snapshot;this.count=count;this.apply=apply;}
+    }
+    private List<ChatEdit> pendingChatEdits;private Runnable pendingChatEditCompletion;
+    private JSONObject editSnapshot(JSONObject chat)throws JSONException{
+        JSONObject snapshot=new JSONObject(chat.toString());
+        if(chat==currentChat)snapshot.put("draft",input.getText().toString());return snapshot;
+    }
+    private ChatEdit clearStoredWebEdit(JSONObject chat,JSONObject only)throws Exception{
+        JSONArray rows=chat.optJSONArray("messages");if(rows==null)return null;
+        ArrayList<JSONObject> removed=new ArrayList<>();ArrayList<Integer> positions=new ArrayList<>();
+        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&(only==null||row==only)&&row.has("webSources")){removed.add(row);positions.add(i);}}
+        if(removed.isEmpty())return null;
+        JSONObject snapshot=editSnapshot(chat);JSONArray copy=snapshot.getJSONArray("messages");
+        for(int position:positions)copy.getJSONObject(position).remove("webSources");
+        return new ChatEdit(chat.optString("id"),snapshot.toString(),removed.size(),()->{for(JSONObject row:removed)row.remove("webSources");});
+    }
+    private void startChatEdits(List<ChatEdit> edits,Runnable completion){
+        if(edits.isEmpty()){completion.run();return;}
+        if(pendingChatEdits!=null)throw new IllegalStateException("Chat edit already running");
+        pendingChatEdits=edits;pendingChatEditCompletion=completion;busy=true;input.setEnabled(false);controls();final ChatVault storage=vault;
+        for(ChatEdit edit:edits){
+            try{chatCheckpoints.submitRequired(storage,edit.snapshot,false,()->!chatDeletePending(edit.id),error->{
+                edit.error=error;edit.done=true;ui.post(this::finishChatEditsIfReady);
+            });}catch(Exception error){edit.error=error;edit.done=true;}
+        }
+        finishChatEditsIfReady();
+    }
+    private void finishChatEditsIfReady(){
+        List<ChatEdit> edits=pendingChatEdits;if(edits==null)return;
+        for(ChatEdit edit:edits)if(!edit.done)return;
+        Runnable completion=pendingChatEditCompletion;pendingChatEdits=null;pendingChatEditCompletion=null;
+        for(ChatEdit edit:edits)if(edit.error==null)edit.apply.run();else log("Encrypted chat edit failed · "+edit.error.getClass().getSimpleName());
+        busy=false;input.setEnabled(true);controls();if(!closed&&completion!=null)completion.run();
     }
     private void refreshVisibleWebSources(){
         if(messages==null)return;
@@ -1592,17 +1658,26 @@ public final class MainActivity extends Activity {
         JSONObject chat=currentChat,row=bubble.record;
         new AlertDialog.Builder(this).setTitle("Clear retrieved sources?").setMessage("Removes saved web excerpts and links from this reply. Your generated answer stays, including any information or links it quoted. To remove the entire conversation, use Delete chat.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,w)->{
             if(!canClearWeb())return;
-            try{clearStoredWeb(chat,row);refreshVisibleWebSources();Toast.makeText(this,"Retrieved sources cleared",Toast.LENGTH_SHORT).show();}
-            catch(Exception e){log("Clear web sources failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Could not save the change",Toast.LENGTH_LONG).show();}
+            try{
+                ChatEdit edit=clearStoredWebEdit(chat,row);if(edit==null)return;
+                AlertDialog saving=new AlertDialog.Builder(this).setTitle("Clearing retrieved sources").setMessage("Saving encrypted conversation…").setCancelable(false).show();
+                startChatEdits(Collections.singletonList(edit),()->{saving.dismiss();refreshVisibleWebSources();if(foreground)Toast.makeText(this,edit.error==null?"Retrieved sources cleared":"Could not save the change",Toast.LENGTH_LONG).show();});
+            }catch(Exception e){log("Clear web sources failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Could not save the change",Toast.LENGTH_LONG).show();}
         }).show();
     }
     private void confirmClearAllWeb(){
         if(!canClearWeb())return;
         new AlertDialog.Builder(this).setTitle("Clear all retrieved web data?").setMessage("Removes saved web excerpts and source lists from every chat, plus web research entries from the local encyclopaedia. Messages, generated answers and downloaded models stay. Search-provider records and links quoted in answers are not cleared.").setNegativeButton("Cancel",null).setPositiveButton("Clear all",(d,w)->{
             if(!canClearWeb())return;
-            int cleared=0,failed=0;
-            for(int i=0;i<chats.length();i++){JSONObject chat=chats.optJSONObject(i);if(chat==null)continue;try{cleared+=clearStoredWeb(chat,null);}catch(Exception e){failed++;log("Clear web data failed: "+e.getClass().getSimpleName());}}
-            refreshVisibleWebSources();Toast.makeText(this,failed==0?"Cleared web data from "+cleared+" replies":"Cleared "+cleared+" replies; "+failed+" chats could not be saved",Toast.LENGTH_LONG).show();libraryBusy=true;controls();imageWorker.execute(()->{int n=-1;try{n=new LocalDocuments(this).clearWebEntries();}catch(Exception e){log("Clear encyclopaedia web entries failed");}final int total=n;runOnUiThread(()->{if(!closed){libraryBusy=false;controls();Toast.makeText(this,total>=0?"Cleared "+total+" encyclopaedia web entries":"Could not clear encyclopaedia web entries",Toast.LENGTH_LONG).show();}});});
+            ArrayList<ChatEdit> edits=new ArrayList<>();int failedPreparation=0;
+            for(int i=0;i<chats.length();i++){JSONObject chat=chats.optJSONObject(i);if(chat==null)continue;try{ChatEdit edit=clearStoredWebEdit(chat,null);if(edit!=null)edits.add(edit);}catch(Exception e){failedPreparation++;log("Clear web data preparation failed: "+e.getClass().getSimpleName());}}
+            final int preparationFailures=failedPreparation;
+            AlertDialog saving=new AlertDialog.Builder(this).setTitle("Clearing retrieved web data").setMessage("Saving encrypted conversations…").setCancelable(false).show();
+            startChatEdits(edits,()->{
+                saving.dismiss();int cleared=0,failed=preparationFailures;
+                for(ChatEdit edit:edits)if(edit.error==null)cleared+=edit.count;else failed++;
+                refreshVisibleWebSources();if(foreground)Toast.makeText(this,failed==0?"Cleared web data from "+cleared+" replies":"Cleared "+cleared+" replies; "+failed+" chats could not be saved",Toast.LENGTH_LONG).show();libraryBusy=true;controls();imageWorker.execute(()->{int n=-1;try{n=new LocalDocuments(this).clearWebEntries();}catch(Exception e){log("Clear encyclopaedia web entries failed");}final int total=n;runOnUiThread(()->{if(!closed){libraryBusy=false;controls();Toast.makeText(this,total>=0?"Cleared "+total+" encyclopaedia web entries":"Could not clear encyclopaedia web entries",Toast.LENGTH_LONG).show();}});});
+            });
         }).show();
     }
     private Bubble bubble(boolean user,String value){
@@ -1661,11 +1736,12 @@ public final class MainActivity extends Activity {
         cancelCurationCall();HttpURLConnection c=active;if(c!=null)new Thread(c::disconnect,"cancel-http").start();
     }
     private void ask(){
+        final long handlerAt=SystemClock.elapsedRealtime();ui.post(()->log("Send handler acknowledgement ms="+Math.max(0,SystemClock.elapsedRealtime()-handlerAt)));
         if(listening)return;
         if(imageImporting){Toast.makeText(this,"Wait for the screenshot to load",Toast.LENGTH_SHORT).show();return;}
         String q=input.getText().toString().trim();
         if(voiceDefectCommand(q,""))return;
-        if(libraryBusy&&!q.isEmpty()&&currentChat!=null){pendingForegroundQuestion=q;pendingForegroundChat=currentChat.optString("id");if(deviceSelfTestRunning){selfTestForegroundYield=true;deviceSelfTestCancel=true;cancelCurationCall();}else if(!curationTask.isEmpty()){foregroundYield=true;cancelCurationCall();}else if(semanticIndexRunning){semanticYield=true;}Toast.makeText(this,"Message queued · background work yielding",Toast.LENGTH_SHORT).show();return;}
+        if(libraryBusy&&!q.isEmpty()&&currentChat!=null){pendingForegroundAt=SystemClock.elapsedRealtime();pendingForegroundQuestion=q;pendingForegroundChat=currentChat.optString("id");if(deviceSelfTestRunning){selfTestForegroundYield=true;deviceSelfTestCancel=true;cancelCurationCall();}else if(!curationTask.isEmpty()){foregroundYield=true;cancelCurationCall();}else if(semanticIndexRunning){semanticYield=true;}Toast.makeText(this,"Message queued · background work yielding",Toast.LENGTH_SHORT).show();return;}
         if(currentChat!=null&&!currentChat.optString("draftScreenshot","").isEmpty()&&!currentChat.optBoolean("screenshotTextInserted")){
             AlertDialog.Builder d=new AlertDialog.Builder(this).setTitle("Screenshot attached").setMessage("Dory receives text, not image pixels. Extract the screenshot text before sending, or send only your typed text and keep the screenshot as a local reference.").setNegativeButton("Cancel",null).setPositiveButton("Extract text",(a,b)->extractScreenshotText());
             if(!q.isEmpty())d.setNeutralButton("Send text only",(a,b)->startRequest(input.getText().toString().trim(),null));d.show();return;
@@ -1796,7 +1872,7 @@ public final class MainActivity extends Activity {
     private static void put(JSONObject obj,String key,Object value){try{obj.put(key,value);}catch(JSONException e){throw new IllegalStateException(e);}}
     private void touchChat(){if(currentChat!=null)put(currentChat,"updated",System.currentTimeMillis());chatDirty=true;}
     private void checkpointChat(){
-        if(currentChat==null||!vaultReady||!chatCheckpoints.available()||chatDeletePending(currentChat.optString("id")))return;
+        if(currentChat==null||!vaultReady||pendingChatEdits!=null||!chatCheckpoints.available()||chatDeletePending(currentChat.optString("id")))return;
         final String id=currentChat.optString("id");final ChatVault storage=vault;final long epoch=chatSaveEpoch+1;
         try{
             put(currentChat,"draft",input.getText().toString());String snapshot=currentChat.toString();
@@ -1827,9 +1903,12 @@ public final class MainActivity extends Activity {
     }
     private void warnChatSave(Exception e){log("Encrypted chat save failed: "+e.getClass().getSimpleName());chatSavedAt=SystemClock.elapsedRealtime();if(!saveWarning){saveWarning=true;Toast.makeText(this,"Chat could not be saved securely. Keep the app open.",Toast.LENGTH_LONG).show();}}
     private void saveChats(){
+        if(backupBusy)return; // The archive operation owns the vault after a durable pre-operation checkpoint.
+        // Lifecycle safety: settle an outstanding explicit edit before taking a later snapshot; never overwrite its successful result.
+        if(pendingChatEdits!=null)try{chatCheckpoints.await();finishChatEditsIfReady();}catch(Exception e){warnChatSave(e);return;}
         if(currentChat==null||!vaultReady||chatDeletePending(currentChat.optString("id")))return;
         if(!chatDirty&&!saveWarning&&chatCheckpoints.successful()&&currentChat.optString("draft","").equals(input.getText().toString()))return;
-        try{chatSaveEpoch++;chatCheckpoints.await();put(currentChat,"draft",input.getText().toString());vault.save(currentChat,true);chatDirty=false;chatSavedAt=SystemClock.elapsedRealtime();saveWarning=false;}
+        try{chatSaveEpoch++;chatCheckpoints.await();put(currentChat,"draft",input.getText().toString());vault.save(currentChat,true);chatCheckpoints.acknowledgeSynchronousSave();chatDirty=false;chatSavedAt=SystemClock.elapsedRealtime();saveWarning=false;}
         catch(Exception e){chatDirty=true;warnChatSave(e);}
     }
     static final class StartupChatSnapshot {
@@ -1861,10 +1940,6 @@ public final class MainActivity extends Activity {
             });
         });
     }
-    private void loadChats(){
-        try{ChatVault storage=vault==null?new ChatVault(this):vault;applyLoadedChats(storage,storage.loadReadable(),storage.active());}
-        catch(Exception e){chatRestoreFailed(e);}
-    }
     private void chatRestoreFailed(Exception e){
         currentChat=null;vaultReady=false;unreadableChats=0;chats=new JSONArray();
         log("Encrypted chat restore failed: "+e.getClass().getSimpleName());Toast.makeText(this,"Chat storage unavailable. Existing files were kept; this session cannot be saved.",Toast.LENGTH_LONG).show();newChat();
@@ -1875,24 +1950,24 @@ public final class MainActivity extends Activity {
         vaultReady=true;JSONObject latest=null;for(int i=0;i<chats.length();i++){JSONObject c=chats.optJSONObject(i);if(c==null||chatDeletePending(c.optString("id")))continue;if(c.optString("id").equals(selected)){openChat(c);return;}if(latest==null||c.optLong("updated")>latest.optLong("updated"))latest=c;}if(latest!=null){openChat(latest);return;}newChat();
     }
     private void renameChat(JSONObject target,Button row,String date){
-        if(!vaultReady){Toast.makeText(this,"Chat storage unavailable",Toast.LENGTH_SHORT).show();return;}
+        if(!canClearWeb())return;
         LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(24),dp(8),dp(24),0);
         EditText name=new EditText(this);name.setSingleLine(true);name.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(100)});name.setText(target.optString("title","New chat"));name.setSelectAllOnFocus(true);form.addView(name,new LinearLayout.LayoutParams(-1,-2));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Rename chat").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
         dialog.setOnShowListener(d->{name.requestFocus();dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String title=name.getText().toString().trim();
             if(title.isEmpty()){name.setError("Enter a chat name");return;}
-            if(!vaultReady||chatDeletePending(target.optString("id"))){name.setError("Chat storage unavailable or deletion pending");return;}
-            Object oldTitle=target.opt("title"),oldEdited=target.opt("titleEdited");
+            if(!canClearWeb()||chatDeletePending(target.optString("id"))){name.setError("Chat storage unavailable or deletion pending");return;}
             try{
-                chatCheckpoints.await();chatSaveEpoch++;
-                if(target==currentChat)put(target,"draft",input.getText().toString());
-                put(target,"title",title);put(target,"titleEdited",true);vault.save(target,false);
-                row.setText(title+"\n"+date);dialog.dismiss();Toast.makeText(this,"Chat renamed",Toast.LENGTH_SHORT).show();
-            }catch(Exception e){
-                put(target,"title",oldTitle);put(target,"titleEdited",oldEdited);
-                log("Chat rename failed: "+e.getClass().getSimpleName());name.setError("Could not save chat name. Try again.");
-            }
+                JSONObject snapshot=editSnapshot(target).put("title",title).put("titleEdited",true);
+                ChatEdit edit=new ChatEdit(target.optString("id"),snapshot.toString(),1,()->{put(target,"title",title);put(target,"titleEdited",true);});
+                dialog.setCancelable(false);name.setEnabled(false);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+                startChatEdits(Collections.singletonList(edit),()->{
+                    if(edit.error==null){row.setText(title+"\n"+date);dialog.dismiss();if(foreground)Toast.makeText(this,"Chat renamed",Toast.LENGTH_SHORT).show();}
+                    else{dialog.setCancelable(true);name.setEnabled(true);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);name.setError("Could not save chat name. Try again.");}
+                });
+            }catch(Exception e){log("Chat rename failed: "+e.getClass().getSimpleName());name.setError("Could not save chat name. Try again.");}
+
         });});
         if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         dialog.show();
@@ -1935,24 +2010,25 @@ public final class MainActivity extends Activity {
             }else{nextChatDeletion=SystemClock.elapsedRealtime()+60000;Toast.makeText(this,"Deletion pending · storage cleanup will retry",Toast.LENGTH_LONG).show();}controls();
         });});
     }
-    private void saveBeforeChatSwitch(Runnable transition){
+    private void saveBeforeChatSwitch(Runnable transition){saveBeforeAction(transition,()->{},"Saving before switching conversations…");}
+    private void saveBeforeAction(Runnable transition,Runnable aborted,String message){
         if(currentChat==null){transition.run();return;}
         if(busy||libraryBusy||listening||imageImporting||ocrRunning||backupBusy||chatDeletionRunning){
-            Toast.makeText(this,"Finish the current operation before switching chats",Toast.LENGTH_SHORT).show();return;
+            Toast.makeText(this,"Finish the current operation before continuing",Toast.LENGTH_SHORT).show();aborted.run();return;
         }
         if(!vaultReady||chatDeletePending(currentChat.optString("id"))){transition.run();return;}
         // Do not rewrite an unchanged encrypted record merely to navigate.
         if(!chatDirty&&!saveWarning&&chatCheckpoints.successful()&&currentChat.optString("draft","").equals(input.getText().toString())){transition.run();return;}
         final JSONObject selected=currentChat;busy=true;controls();
         // Acknowledge immediately; never wait for keystore, encryption or disk on the main looper.
-        AlertDialog saving=new AlertDialog.Builder(this).setTitle("Saving encrypted chat").setMessage("Saving before switching conversations…").setCancelable(false).show();
+        AlertDialog saving=new AlertDialog.Builder(this).setTitle("Saving encrypted chat").setMessage(message).setCancelable(false).show();
         try{saveRequiredChatAsync(null,error->{
             if(closed)return;
             saving.dismiss();busy=false;controls();
             if(error==null&&foreground&&currentChat==selected&&!chatDirty&&!imageImporting&&!ocrRunning&&!listening&&!chatDeletePending(selected.optString("id"))
                 &&selected.optString("draft","").equals(input.getText().toString())){transition.run();return;}
-            if(foreground)Toast.makeText(this,"Chat not switched · current draft preserved",Toast.LENGTH_LONG).show();
-        });}catch(Exception e){saving.dismiss();busy=false;chatDirty=true;warnChatSave(e);controls();}
+            aborted.run();if(foreground)Toast.makeText(this,"Action cancelled · current draft preserved",Toast.LENGTH_LONG).show();
+        });}catch(Exception e){saving.dismiss();busy=false;chatDirty=true;warnChatSave(e);controls();aborted.run();}
     }
     private void newChat(){newChat(null);}
     private void newChat(Runnable after){
@@ -2167,8 +2243,12 @@ public final class MainActivity extends Activity {
         char[] password=backupPassword;backupPassword=null;
         if(password==null)return;
         if(result!=RESULT_OK||data==null||data.getData()==null||busy||libraryBusy||entityIndexRunning||MeetingService.active||!vaultReady){Arrays.fill(password,'\0');return;}
-        boolean export=request==PICK_BACKUP_OUT;final boolean transferExport=export&&migrationExport;migrationExport=false;android.net.Uri uri=data.getData();saveChats();if(saveWarning){Arrays.fill(password,'\0');return;}
-        libraryBusy=true;backupBusy=true;controls();state(export?"Encrypting backup…":"Authenticating backup…",BrainView.LOAD);
+        boolean export=request==PICK_BACKUP_OUT;final boolean transferExport=export&&migrationExport;migrationExport=false;android.net.Uri uri=data.getData();
+        // Retain only while the asynchronous durability barrier is outstanding; destruction wipes it.
+        backupPassword=password;saveBeforeAction(()->{backupPassword=null;runBackupPicker(export,transferExport,uri,password);},()->{Arrays.fill(password,'\0');backupPassword=null;},"Saving before encrypted backup or restore…");
+    }
+    private void runBackupPicker(boolean export,boolean transferExport,android.net.Uri uri,char[] password){
+        libraryBusy=true;backupBusy=true;input.setEnabled(false);controls();state(export?"Encrypting backup…":"Authenticating backup…",BrainView.LOAD);
         imageWorker.execute(()->{
             String report;boolean restored=false;JSONObject settings=null;
             try{
@@ -2196,8 +2276,11 @@ public final class MainActivity extends Activity {
             }catch(javax.crypto.AEADBadTagException e){report="Wrong password or damaged backup. Nothing was restored.";}
             catch(Exception e){report="Backup operation failed: "+(e instanceof IOException?e.getMessage():e.getClass().getSimpleName())+(restored?" · some items may have been imported":"");}
             finally{Arrays.fill(password,'\0');}
+            StartupChatSnapshot loaded=null;Exception loadFailure=null;
+            if(restored)try{loaded=readStartupVault(vault);}catch(Exception e){loadFailure=e;}
+            final StartupChatSnapshot restoredChats=loaded;final Exception restoreFailure=loadFailure;
             final String resultText=report;final boolean refresh=restored;final JSONObject settingsData=settings;
-            runOnUiThread(()->{if(closed)return;libraryBusy=false;backupBusy=false;if(refresh){if(settingsData!=null)restoreSettings(settingsData);loadChats();if(ready&&activeThreads!=configuredThreads(variant)){stopEngine();boot();}}controls();state(ready?"Ready · offline":"Backup operation finished",BrainView.IDLE);if(foreground)new AlertDialog.Builder(this).setTitle("Backup & restore").setMessage(resultText).setPositiveButton("OK",null).show();else Toast.makeText(this,resultText,Toast.LENGTH_LONG).show();});
+            runOnUiThread(()->{if(closed)return;libraryBusy=false;backupBusy=false;input.setEnabled(true);if(refresh){if(settingsData!=null)restoreSettings(settingsData);if(restoreFailure!=null)chatRestoreFailed(restoreFailure);else applyLoadedChats(vault,restoredChats.records,restoredChats.selected);if(ready&&activeThreads!=configuredThreads(variant)){stopEngine();boot();}}controls();state(ready?"Ready · offline":"Backup operation finished",BrainView.IDLE);if(foreground)new AlertDialog.Builder(this).setTitle("Backup & restore").setMessage(resultText).setPositiveButton("OK",null).show();else Toast.makeText(this,resultText,Toast.LENGTH_LONG).show();});
         });
     }
     private void showMeetingControls(){
@@ -2267,7 +2350,7 @@ public final class MainActivity extends Activity {
         }catch(Exception e){log("Legacy demo cleanup incomplete · "+e.getClass().getSimpleName());}
         final int count=removed;final boolean success=ok;runOnUiThread(()->{if(closed)return;demoCleanupRunning=false;libraryBusy=false;controls();if(foreground){Toast.makeText(this,count+" legacy sample(s) removed"+(success?"":" · cleanup incomplete, retry"),Toast.LENGTH_LONG).show();parent.dismiss();showSavedMeetings();}});});
     }
-    private Runnable pendingMeetingDelete;private String pendingForegroundQuestion="",pendingForegroundChat="";
+    private Runnable pendingMeetingDelete;private String pendingForegroundQuestion="",pendingForegroundChat="";private long pendingForegroundAt;
     private void confirmMeetingDelete(String id,AlertDialog parent){
         if(pendingMeetingDelete!=null){Toast.makeText(this,"A meeting deletion is already queued",Toast.LENGTH_SHORT).show();return;}
         new AlertDialog.Builder(this).setTitle("Delete meeting?").setMessage("Deletes the encrypted transcript, notes and indexed evidence. Previously exported copies may remain.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{
@@ -3078,6 +3161,7 @@ public final class MainActivity extends Activity {
         tinyAsr.start();
     }
     private void dictate(){
+        if(pendingChatEdits!=null){Toast.makeText(this,"Wait for the encrypted chat edit",Toast.LENGTH_SHORT).show();return;}
         if(listening){if(tinyAsr!=null){tinyAsr.stop();if(!busy)state("Finalizing locally…",BrainView.THINK);}else if(speech!=null)speech.stopListening();return;}
         if(MeetingService.active){stopMeeting();return;}stopSpeech();
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},10);return;}

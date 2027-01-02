@@ -215,8 +215,8 @@ final class PhoneSelfTest {
     private static final Map<String,Integer> FAULT_COUNTS;
     static {
         Map<String,Integer> faults=new LinkedHashMap<>();
-        faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-007",2);faults.put("BAK-003",5);faults.put("UPD-004",3);
-        faults.put("LLM-004",6);faults.put("LLM-005",1);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",5);faults.put("ISO-004",7);
+        faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-007",2);faults.put("CHAT-009",2);faults.put("BAK-003",5);faults.put("UPD-004",3);
+        faults.put("LLM-004",6);faults.put("LLM-005",1);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",7);faults.put("ISO-004",10);
         FAULT_COUNTS=Collections.unmodifiableMap(faults);
     }
     private static boolean validFaultMetric(String metric,int expected){return metric.startsWith("FAULTS "+expected+"/"+expected+": ");}
@@ -398,6 +398,8 @@ final class PhoneSelfTest {
             require(!UpdateEvidence.matches(name,v,signer,name,v,signer,v),"same version accepted");
             require(!UpdateEvidence.matches(name,v,signer,name,v-1,signer,v-1),"downgrade accepted");
             require(!UpdateEvidence.matches(name,v,signer,name,v+1,signer,v+2),"wrong queued version accepted");
+            require(UpdateEvidence.stillCurrent(9,v+1,9,v+1,v+1),"unchanged verified download refused");
+            require(!UpdateEvidence.stillCurrent(9,v+1,10,v+2,v+2)&&!UpdateEvidence.stillCurrent(9,v+1,9,v+1,v+2)&&!UpdateEvidence.stillCurrent(9,v+1,-1,-1,v+1),"stale/removed verified download reached installer launch");
             boolean rejected=false;try{UpdateEvidence.inspectCandidate(context,new File(context.getApplicationInfo().sourceDir),installed,v);}catch(SecurityException expected){rejected=true;}
             require(rejected,"production archive preflight allowed reinstall of actual installed signed APK");
         });
@@ -989,7 +991,20 @@ final class PhoneSelfTest {
                 SharedPreferences.Editor fullRecovery=reopened.edit().putBoolean("selftest_interrupted",false);
                 require(SelfTestSchedule.armEngineRetry(reopened,fullRecovery,"101",true)&&fullRecovery.commit()&&SelfTestSchedule.fullDue(reopened,"101",true,true,true)&&!SelfTestSchedule.fullDue(reopened,"101",true,false,true),"full engine retry ignored charging or was not scheduled");
                 require(SelfTestSchedule.requestStop(reopened)&&!SelfTestSchedule.fullDue(reopened,"101",true,true,true),"explicit stop did not suppress engine retry");
-                measured("FAULTS 7/7: interruption/stop, engine readiness, retry cap and full charging scenarios detected");
+                require(reopened.edit().clear().commit()&&SelfTestSchedule.begin(reopened,"102",false),"asset schedule reset failed");
+                SharedPreferences.Editor assets=reopened.edit().putBoolean("selftest_interrupted",false);
+                SelfTestSchedule.recordBlockedAssets(reopened,assets,"102",false,1);require(assets.commit(),"voice blocker receipt not durable");
+                require(!SelfTestSchedule.releaseAssetRetry(reopened,"102",false,0)&&!SelfTestSchedule.releaseAssetRetry(reopened,"103",false,1)&&!SelfTestSchedule.smokeDue(reopened,"102",true),"unverified or wrong-version asset retried");
+                require(SelfTestSchedule.releaseAssetRetry(reopened,"102",false,1)&&SelfTestSchedule.smokeDue(reopened,"102",true)&&!SelfTestSchedule.fullDue(reopened,"102",true,true,true),"verified voice did not rearm smoke first");
+                require(SelfTestSchedule.begin(reopened,"102",false),"asset retry begin failed");
+                SharedPreferences.Editor repeated=reopened.edit().putBoolean("selftest_interrupted",false);SelfTestSchedule.recordBlockedAssets(reopened,repeated,"102",false,1);require(repeated.commit()&&!SelfTestSchedule.releaseAssetRetry(reopened,"102",false,1)&&!SelfTestSchedule.smokeDue(reopened,"102",true),"asset retry loop");
+                require(SelfTestSchedule.begin(reopened,"102",true),"full asset begin failed");
+                SharedPreferences.Editor both=reopened.edit().putBoolean("selftest_interrupted",false);SelfTestSchedule.recordBlockedAssets(reopened,both,"102",true,3);require(both.commit(),"full blockers receipt failed");
+                require(!SelfTestSchedule.releaseAssetRetry(reopened,"102",true,1),"partial assets rearmed full");
+                require(reopened.edit().putBoolean("auto_full_selftest",false).commit()&&!SelfTestSchedule.releaseAssetRetry(reopened,"102",true,3),"full opt-out ignored");
+                require(reopened.edit().putBoolean("auto_full_selftest",true).commit()&&SelfTestSchedule.releaseAssetRetry(reopened,"102",true,3)&&!SelfTestSchedule.fullDue(reopened,"102",true,false,true)&&SelfTestSchedule.fullDue(reopened,"102",true,true,true),"full asset readiness ignored charging");
+                require(SelfTestSchedule.requestStop(reopened,"102")&&!SelfTestSchedule.fullDue(reopened,"102",true,true,true)&&SelfTestSchedule.smokeDue(reopened,"103",true),"asset stop or version rollover failed");
+                measured("FAULTS 10/10: interruption, engine and verified asset retry caps, opt-out, stop and full charging scenarios detected");
             }finally{isolated.edit().clear().commit();}
         });
         check("ISO-005","Foreground yield preserves full and smoke retry eligibility",()->{
@@ -1024,7 +1039,7 @@ final class PhoneSelfTest {
             StringBuilder allPass=new StringBuilder();for(String id:CHECK_IDS)allPass.append(id).append(" Synthetic receipt: PASS\n");
             require(dashboard(allPass.toString(),true,false,false).requirementsPassed==REQUIREMENT_CHECKS.size(),"complete mapped test evidence not credited");
             Dashboard faults=dashboard("RAG-001 Source: PASS (FAULTS 2/2: synthetic) · 1ms\nCHAT-010 Vault: PASS (FAULTS 1/2: incomplete) · 1ms\nBAK-003 Archive: FAIL (fixture) · 1ms\n",true,false,false);
-            require(faults.faultsDetected==2&&faults.faultsExpected==38&&faults.faultsUnmeasured==36,"incomplete or failed fault case credited as detected");
+            require(faults.faultsDetected==2&&faults.faultsExpected==40&&faults.faultsUnmeasured==38,"incomplete or failed fault case credited as detected");
             Dashboard stopped=dashboard("POL-004 Fourth: RUNNING\nPOL-005 Fifth: BLOCKED (cancelled)\n",true,false,true);
             require(stopped.totals.running==0&&stopped.totals.blocked==0&&stopped.totals.pending==CHECK_IDS.size()&&stopped.noRuns.stream().allMatch(row->row.contains("run stopped")),"stopped run still advertises active or blocked test");
             MainActivity activity=qaActivity();require(onMain(()->{
@@ -1156,6 +1171,17 @@ final class PhoneSelfTest {
                 require(secondId.equals(reopened.active())&&reopened.read(id)!=null&&reopened.read(secondId).getString("draft").equals("Second selected chat"),"async selection lost prior chat or selected identity");
                 java.util.concurrent.Future<Exception> rejected=writer.submitRequired(cv,chatFixture(id).toString(),()->false,e->{});
                 require(rejected.get(5,java.util.concurrent.TimeUnit.SECONDS)!=null&&!writer.successful()&&secondId.equals(reopened.active()),"rejected commit incorrectly credited or replaced active chat");
+                JSONObject inactive=reopened.read(id);
+                inactive.getJSONArray("messages").getJSONObject(1).put("webSources",new JSONArray().put(new JSONObject().put("title","Synthetic retrieved source")));
+                require(writer.submitRequired(cv,inactive.toString(),false,()->true,e->{}).get(5,java.util.concurrent.TimeUnit.SECONDS)==null&&reopened.read(id).getJSONArray("messages").getJSONObject(1).has("webSources"),"isolated retrieved source not saved");
+                inactive.put("title","Renamed synthetic chat").put("titleEdited",true);inactive.getJSONArray("messages").getJSONObject(1).remove("webSources");
+                java.util.concurrent.Future<Exception> edit=onMain(()->writer.submitRequired(cv,inactive.toString(),false,()->true,e->{}));
+                require(edit.get(5,java.util.concurrent.TimeUnit.SECONDS)==null&&secondId.equals(reopened.active())&&!writer.successful(),"inactive edit changed active pointer or masked failed active commit");
+                JSONObject edited=ChatVault.isolatedAcceptance(context,false).read(id);
+                require("Renamed synthetic chat".equals(edited.optString("title"))&&edited.optBoolean("titleEdited")&&!edited.getJSONArray("messages").getJSONObject(1).has("webSources")&&edited.getJSONArray("messages").getJSONObject(3).getString("content").equals("Synthetic completed reply"),"non-selecting encrypted edit lost durable conversation");
+                require(writer.submitRequired(cv,inactive.put("title","Rejected synthetic rename").toString(),false,()->false,e->{}).get(5,java.util.concurrent.TimeUnit.SECONDS)!=null&&"Renamed synthetic chat".equals(reopened.read(id).optString("title")),"rejected edit changed durable record");
+                require(writer.submitRequired(cv,reopened.read(secondId).toString(),()->true,e->{}).get(5,java.util.concurrent.TimeUnit.SECONDS)==null&&writer.successful(),"successful active retry not acknowledged");
+                measured("FAULTS 2/2: inactive edit cannot conceal failed active commit; rejected edit preserves original record");
             }finally{gate.countDown();writer.await();writer.close();cv.delete(id);cv.delete(secondId);}
         });
         check("CHAT-008","Pending deletion suppresses delayed background chat checkpoint",()->{
@@ -1572,7 +1598,18 @@ final class PhoneSelfTest {
                 };
                 try{DefectReporter.submitPendingWithTransport(journal,queue);throw new Assertion("partial queue failure not surfaced");}catch(IOException expected){JSONArray outstanding=journal.entries();require(DefectJournal.pending(outstanding.getJSONObject(0))&&!DefectJournal.pending(outstanding.getJSONObject(1))&&independentCreates[0]==1,"first failed report starved independent report");}
                 require("QA-902".equals(new DefectJournal(isolated).dispatchCursor()),"dispatch fairness checkpoint not durable");
-                measured("FAULTS 5/5: reopen response, comment response, closed recovery, wrong identity, independent queue");
+                require(isolated.edit().clear().commit(),"consent fixture reset failed");
+                DefectJournal consentJournal=new DefectJournal(isolated);consentJournal.capture("consent","103","smoke",fail,700);
+                ReportFixture consentRemote=new ReportFixture();final boolean[] allowed={true};
+                DefectReporter.Transport guarded=DefectReporter.consentGuard(()->allowed[0],(url,method,payload)->{String response=consentRemote.request(url,method,payload);allowed[0]=false;return response;});
+                DefectReporter.submitPendingWithTransport(consentJournal,guarded);
+                require(consentRemote.requests==1&&consentRemote.creates==0&&DefectJournal.pending(consentJournal.entries().getJSONObject(0)),"mid-dispatch opt-out leaked create or lost receipt");
+                allowed[0]=true;DefectReporter.submitPendingWithTransport(consentJournal,DefectReporter.consentGuard(()->allowed[0],consentRemote));
+                require(consentRemote.creates==1&&!DefectJournal.pending(consentJournal.entries().getJSONObject(0)),"consent resume failed");
+                consentJournal.capture("again","104","smoke",fail,800);allowed[0]=false;int before=consentRemote.requests;
+                DefectReporter.submitPendingWithTransport(consentJournal,DefectReporter.consentGuard(()->allowed[0],consentRemote));
+                require(consentRemote.requests==before&&DefectJournal.pending(consentJournal.entries().getJSONObject(0)),"opt-out before dispatch lost receipt or contacted remote");
+                measured("FAULTS 7/7: reopen response, comment response, closed recovery, wrong identity, independent queue, revoked and disabled consent");
             }
         }finally{isolated.edit().clear().commit();}
     }

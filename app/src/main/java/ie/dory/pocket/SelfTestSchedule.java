@@ -24,24 +24,39 @@ final class SelfTestSchedule {
         if(p.getBoolean("selftest_stop_requested",false)||version.equals(p.getString(engineKey(full,"used"),"")))return false;
         receipt.putString(engineKey(full,"used"),version).putString(engineKey(full,"pending"),version);return true;
     }
+    private static String assetKey(boolean full,String suffix){return "selftest_assets_"+(full?"full":"smoke")+"_"+suffix;}
+    static void recordBlockedAssets(SharedPreferences p,SharedPreferences.Editor e,String version,boolean full,int missing){
+        if(missing!=0&&!version.equals(p.getString(assetKey(full,"used"),"")))e.putString(assetKey(full,"version"),version).putInt(assetKey(full,"missing"),missing);
+        else e.remove(assetKey(full,"version")).remove(assetKey(full,"missing"));
+    }
+    static boolean releaseAssetRetry(SharedPreferences p,String version,boolean full,int available){
+        int missing=p.getInt(assetKey(full,"missing"),0);
+        if(!version.equals(p.getString(assetKey(full,"version"),""))||missing==0||(missing&available)!=missing||stoppedHere(p,version)||!p.getBoolean("auto_selftest",true)||full&&!p.getBoolean("auto_full_selftest",true))return false;
+        if(version.equals(p.getString(assetKey(full,"used"),"")))return false;
+        SharedPreferences.Editor e=p.edit().putString(assetKey(full,"used"),version).remove(assetKey(full,"version")).remove(assetKey(full,"missing"));
+        e.putString(assetKey(full,"pending"),version);
+        return e.commit();
+    }
+    private static boolean assetRetryDue(SharedPreferences p,String version,boolean full){return version.equals(p.getString(assetKey(full,"pending"),""));}
     static boolean smokeDue(SharedPreferences p,String version,boolean ready){
         if(!ready||!p.getBoolean("auto_selftest",true)||stoppedHere(p,version))return false;
-        return !version.equals(p.getString("selftest_attempted_version",p.getString("selftest_version","")))||retryDue(p,version,false)||engineRetryDue(p,version,false);
+        return !version.equals(p.getString("selftest_attempted_version",p.getString("selftest_version","")))||retryDue(p,version,false)||engineRetryDue(p,version,false)||assetRetryDue(p,version,false);
     }
     static boolean fullDue(SharedPreferences p,String version,boolean ready,boolean charging,boolean emptyDraft){
         if(!ready||!charging||!emptyDraft||!p.getBoolean("auto_selftest",true)||!p.getBoolean("auto_full_selftest",true)||stoppedHere(p,version))return false;
         // Resume an abandoned smoke first; running full would repeat the same potentially crashing path.
-        if(engineRetryDue(p,version,false)||(abandoned(p,version)||version.equals(p.getString("selftest_attempted_version",""))&&p.getBoolean("selftest_cancelled",false))&&!fullProfile(p))return false;
-        return !version.equals(p.getString("selftest_attempted_full_version",""))||retryDue(p,version,true)||engineRetryDue(p,version,true);
+        if(assetRetryDue(p,version,false)||engineRetryDue(p,version,false)||(abandoned(p,version)||version.equals(p.getString("selftest_attempted_version",""))&&p.getBoolean("selftest_cancelled",false))&&!fullProfile(p))return false;
+        return !version.equals(p.getString("selftest_attempted_full_version",""))||retryDue(p,version,true)||engineRetryDue(p,version,true)||assetRetryDue(p,version,true);
     }
     static boolean begin(SharedPreferences p,String version,boolean full){
         int retries=interruptedHere(p,version)&&fullProfile(p)==full?Math.min(MAX_INTERRUPTION_RETRIES,interruptionRetries(p)+1):0;
-        SharedPreferences.Editor e=p.edit().putString("selftest_attempted_version",version).putBoolean("selftest_interrupted",true).putBoolean("selftest_cancelled",false).putBoolean("selftest_stop_requested",false).putString("selftest_mode",full?"Full regression":"Smoke").putString("selftest_partial","").putString("selftest_owner_process",PROCESS).putInt("selftest_interruption_retries",retries);
-        e.remove(engineKey(full,"pending"));if(full)e.putString("selftest_attempted_full_version",version).remove(engineKey(false,"pending"));
+        SharedPreferences.Editor e=p.edit().putString("selftest_attempted_version",version).putBoolean("selftest_interrupted",true).putBoolean("selftest_cancelled",false).putBoolean("selftest_stop_requested",false).remove("selftest_stop_version").putString("selftest_mode",full?"Full regression":"Smoke").putString("selftest_partial","").putString("selftest_owner_process",PROCESS).putInt("selftest_interruption_retries",retries);
+        e.remove(engineKey(full,"pending")).remove(assetKey(full,"pending"));if(full)e.putString("selftest_attempted_full_version",version).remove(engineKey(false,"pending")).remove(assetKey(false,"pending"));
         return e.commit();
     }
-    private static boolean stoppedHere(SharedPreferences p,String version){return version.equals(p.getString("selftest_attempted_version",""))&&p.getBoolean("selftest_stop_requested",false);}
-    static boolean requestStop(SharedPreferences p){return p.edit().putBoolean("selftest_stop_requested",true).commit();}
+    private static boolean stoppedHere(SharedPreferences p,String version){return version.equals(p.getString("selftest_attempted_version",""))&&(p.getBoolean("selftest_stop_requested",false))||version.equals(p.getString("selftest_stop_version",""));}
+    static boolean requestStop(SharedPreferences p){return requestStop(p,p.getString("selftest_attempted_version",""));}
+    static boolean requestStop(SharedPreferences p,String version){return p.edit().putString("selftest_stop_version",version).putBoolean("selftest_stop_requested",true).commit();}
     static void markAbandoned(SharedPreferences.Editor receipt){receipt.putBoolean("selftest_interrupted",true).putString("selftest_owner_process","");}
     static void allowRetryAfterYield(SharedPreferences p,SharedPreferences.Editor e,String version,boolean full){
         // Do not invalidate a previously completed smoke when the full run yields.

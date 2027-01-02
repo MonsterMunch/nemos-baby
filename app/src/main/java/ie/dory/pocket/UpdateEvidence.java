@@ -20,6 +20,10 @@ final class UpdateEvidence {
             &&candidateCode>installedCode&&installedSigners!=null&&installedSigners.length>0
             &&candidateSigners!=null&&Arrays.equals(installedSigners,candidateSigners);
     }
+    /** Revalidate after background archive inspection, before granting Android installer access. */
+    static boolean stillCurrent(long verifiedJob,long verifiedCode,long currentJob,long currentCode,long latestCode){
+        return verifiedJob>=0&&verifiedCode>0&&verifiedJob==currentJob&&verifiedCode==currentCode&&latestCode<=verifiedCode;
+    }
     static boolean valid(PackageInfo installed,PackageInfo candidate,long expected){
         return installed!=null&&candidate!=null&&installed.signingInfo!=null&&candidate.signingInfo!=null
             &&matches(installed.packageName,installed.getLongVersionCode(),installed.signingInfo.getApkContentsSigners(),
