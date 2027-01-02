@@ -21,10 +21,11 @@ public final class GenerationService extends Service {
             nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Local AI response", NotificationManager.IMPORTANCE_LOW));
             Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             PendingIntent tap = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            boolean qa=intent!=null&&intent.getBooleanExtra("qa",false);
             Notification n = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
-                .setContentTitle("Nemo's Baby is responding")
-                .setContentText("Local generation in progress")
+                .setContentTitle(qa?"ORAK automatic device tests":"ORAK is responding")
+                .setContentText(qa?"Local acceptance in progress":"Local generation in progress")
                 .setContentIntent(tap)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)

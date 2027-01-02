@@ -87,6 +87,7 @@ final class PhoneSelfTest {
         names.put("LLM-002","Long fictional meeting fact extraction");
         names.put("LLM-003","Real local model resolves superseded price from original evidence");
         names.put("LLM-006","Local inference before isolated regression workload");
+        names.put("LLM-007","Consecutive independent native requests after workload");
         names.put("LLM-005","Real native model interruption and cached restart");
         names.put("LLM-004","Real inference transport cancellation, deadline and terminal fault rejection");
         names.put("MIG-001","Logical migration preserves documents and decisions");
@@ -179,7 +180,7 @@ final class PhoneSelfTest {
     private static final Map<String,String[]> REQUIREMENT_CHECKS;
     static {
         Map<String,String[]> requirements=new LinkedHashMap<>();
-        requirements.put("REQ-001","DEV-001 LLM-001 LLM-002 LLM-003 LLM-005 LLM-006".split(" "));
+        requirements.put("REQ-001","DEV-001 LLM-001 LLM-002 LLM-003 LLM-005 LLM-006 LLM-007".split(" "));
         requirements.put("REQ-002","POL-001 POL-002 LLM-004 LLM-005".split(" "));
         requirements.put("REQ-003","UI-003 ISO-005 UI-010 LLM-004 UI-011 CHAT-007 SEM-006 UI-012 DEF-012 LLM-005".split(" "));
         requirements.put("REQ-004","POL-003 POL-004 MOD-003".split(" "));
@@ -1529,6 +1530,8 @@ final class PhoneSelfTest {
                     for(int i=0;i<real.length();i++){JSONObject hit=real.getJSONObject(i),doc=reopened.detail(hit.getString("id"));require(!doc.optBoolean("demo"),"fictional wording overrode explicit real scope");realFound|=hit.getString("excerpt").contains("Real Workshop");}
                     for(int i=0;i<sample.length();i++){JSONObject hit=sample.getJSONObject(i),doc=reopened.detail(hit.getString("id"));require(doc.optBoolean("demo"),"real source leaked into selected demo scope");sampleFound|=hit.getString("excerpt").contains("Imagined Workshop");}
                     require(realFound,"real original source lost from production top three");require(sampleFound,"demo original source lost from production top three");
+                    JSONArray single=reopened.searchAnswerEvidence("fictional demo Xyqmarn",1,phase->{},true);
+                    sourceHits(reopened,single);require(single.length()==1&&demoOrigin.equals(reopened.detail(single.getJSONObject(0).getString("id")).optString("origin")),"scope wording or graph path displaced exact unique original source");
                     JSONArray lexical=reopened.search(q,3,false);for(int i=0;i<lexical.length();i++)require(!reopened.detail(lexical.getJSONObject(i).getString("id")).optBoolean("demo"),"keyword fallback switched selected scope");
                     reopened.recordRetrievalGap(q,true,false);boolean realGap=false;
                     JSONArray realGaps=reopened.knowledgeGaps(false,false),demoGaps=reopened.knowledgeGaps(true,false);
@@ -1577,6 +1580,8 @@ final class PhoneSelfTest {
                 String q="Where do we get coffee beans from?";JSONArray hits=LocalDocuments.isolatedAcceptance(context).searchAnswerEvidence(q,3,phase->{},true);sourceHits(vault,hits);boolean meetingFound=false;
                 for(int i=0;i<hits.length();i++){JSONObject hit=hits.getJSONObject(i);JSONObject doc=vault.detail(hit.getString("id"));if(doc.optString("origin").equals("meeting:"+GuidedDemo.meetingId(3))&&hit.getString("excerpt").contains("Ember Beans"))meetingFound=true;}
                 require(meetingFound,"coffee supplier meeting evidence missing from production three-result budget");require(LocalDocuments.citationMetadata(hits).length()==hits.length(),"citation metadata lost tutorial evidence");
+                JSONArray direct=LocalDocuments.isolatedAcceptance(context).searchAnswerEvidence("Ember Beans supplies coffee beans",1,phase->{},true);
+                sourceHits(vault,direct);require(direct.length()==1&&direct.getJSONObject(0).getString("excerpt").contains("Ember Beans"),"single-result budget lost direct coffee supplier evidence");
                 JSONArray paraphrase=LocalDocuments.isolatedAcceptance(context).searchAnswerEvidence("Who supplies our coffee beans?",3,phase->{},true);sourceHits(vault,paraphrase);boolean paraphraseFound=false;
                 for(int i=0;i<paraphrase.length();i++){JSONObject hit=paraphrase.getJSONObject(i);JSONObject doc=vault.detail(hit.getString("id"));paraphraseFound|=doc.optString("origin").equals("meeting:"+GuidedDemo.meetingId(3))&&hit.getString("excerpt").contains("Ember Beans");}
                 require(paraphraseFound,"paraphrased coffee question lost source meeting from production top three");require(noHits(vault,"Ember Beans"),"fictional coffee supplier leaked into personal scope");
@@ -1672,6 +1677,12 @@ final class PhoneSelfTest {
                     require(reopened.edit().putString("qa_pending_117_smoke","PRIVATE_MARKER").commit(),"corrupt fixture failed");
                     try{DefectReporter.flushAcceptanceOutbox(reopened,remote);throw new Assertion("unsafe persisted body accepted");}catch(IOException expected){}
                     require(posts[0]==2&&reopened.contains("qa_pending_117_smoke"),"unsafe body sent or silently discarded");
+                    require(reopened.edit().remove("qa_pending_117_smoke").commit(),"invalid fixture cleanup failed");
+                    require(DefectReporter.commitHeadlessAcceptance(reopened,reopened.edit(),"118",false,old+"UPD-011 Synthetic: PASS · 1ms\n"),"headless receipt not durable");
+                    require(DefectReporter.commitAcceptance(reopened,reopened.edit(),"118",false,newer),"interactive receipt not durable");
+                    require(reopened.contains("qa_pending_118_smoke_headless")&&reopened.contains("qa_pending_118_smoke"),"interactive receipt erased independent execution evidence");
+                    DefectReporter.flushAcceptanceOutbox(reopened,remote);
+                    require(posts[0]==4&&!reopened.contains("qa_pending_118_smoke_headless")&&!reopened.contains("qa_pending_118_smoke"),"same-version independent and interactive receipts not both delivered");
                     measured("FAULTS 3/3: upgrade retention, ambiguous retry, unsafe persisted body; consent guarded");
                 }finally{pending.edit().clear().commit();}
             });
@@ -1708,6 +1719,11 @@ final class PhoneSelfTest {
             long started=SystemClock.elapsedRealtime();try{boolean ok=true;if(lib!=null){lib.clear();ok=lib.count()==0;}if(chat!=null)ok=chat.deleteAll()&&ok;if(meetings!=null)ok=meetings.deleteAll()&&ok;ok=queue.edit().clear().commit()&&ok;record("ISO-003","Fixture cleanup",ok?"PASS":"FAIL (fixture remains)",started);}catch(Exception e){record("ISO-003","Fixture cleanup","FAIL ("+e.getClass().getSimpleName()+")",started,e);}
         }
         check("LLM-001","Local inference exact arithmetic",()->{needs(inference!=null,"loaded model required");require(inference.run("What is 7 times 8?","Reply only with the number.",16,30000).trim().matches("56[.\\s]*"),"expected 56");});
+        check("LLM-007","Consecutive independent native requests after workload",()->{
+            needs(inference!=null,"loaded model required");
+            require(inference.run("What is 9 plus 8?","Reply only with the number.",16,30000).trim().matches("17[.\\s]*"),"first post-workload request incorrect");
+            require(inference.run("What is 12 minus 4?","Reply only with the number.",16,30000).trim().matches("8[.\\s]*"),"consecutive native request incorrect");
+        });
         if(full){
             check("TUT-008","Maison Ridicule synthetic voice fixture",()->{needs(TinyAsr.packsReady(context),"verified offline voice packs required");JSONObject decoded=GuidedDemo.transcribe(context);String transcript=decoded.getString("transcript");require(!transcript.trim().isEmpty(),"empty tutorial transcription");double error=wer(GuidedDemo.AUDIO_REFERENCE,transcript);measured(String.format(Locale.ROOT,"WER %.1f%%",error*100));require(error<.55,"tutorial transcription exceeds 55% WER");});
             check("LLM-002","Long fictional meeting fact extraction",()->{needs(inference!=null,"loaded model required");String answer=inference.run(DemoMeeting.TRANSCRIPT,"Read source data. Return the approved budget in euro as digits only, no commas or currency sign.",24,90000);require(answer.replaceAll("[,€\\s.]","").equals("4800"),"expected source-backed 4800");});

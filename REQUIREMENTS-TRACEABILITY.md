@@ -13,14 +13,14 @@ ORAK is a fast, private, cumulative, offline-first Android knowledge vault. Reco
 | Baseline product/operational requirements | 42 |
 | Requirements with at least one executable onboard check | 42 (100.0%) |
 | Requirements without an executable corresponding check | 0 (0.0%) |
-| Distinct executable check IDs | 146 |
-| Smoke-eligible check IDs (also in full) | 122 |
+| Distinct executable check IDs | 147 |
+| Smoke-eligible check IDs (also in full) | 123 |
 | Additional full-only check IDs | 24 |
-| Distinct requirement-to-check links (many-to-many) | 209 |
+| Distinct requirement-to-check links (many-to-many) | 210 |
 | Always-blocked placeholder IDs (not counted as tests) | 0 |
 | Full end-to-end device verification demonstrated by this audit | Not established |
 
-This is **structural coverage, not pass rate or evidence of completed requirements**. Counts were extracted from the actual `check(id, name, ...)` calls in [PhoneSelfTest.java](https://github.com/MonsterMunch/orak/blob/main/app/src/main/java/ie/dory/pocket/PhoneSelfTest.java), main big-bang source. Smoke/full eligibility follows the source branches. Model, voice packs, MiniLM, cancellation or dependent fixture failures can cause eligible checks to be blocked; even smoke need not execute every check. One of the 146 checks is fixture reset ISO-001; 145 exercise product or operational behavior. Some checks exercise more than one requirement; each ID counts once per requirement and once in the global distinct count. Cleanup/reporting status IDs ISO-002, ISO-003 and SEM-003 are harness setup/cleanup records, not additional executable product checks. No unconditional blocked-only placeholders remain. Conditional acceptance may legitimately be BLOCKED, not PASS. ASR-001 requires a fresh user-confirmed synthetic microphone attempt on the installed version; no audio or recognized text persisted. UPD-001/006/007 are conditional actual in-place upgrade evidence; they cannot establish continuity without a prior build that prepares an acceptance receipt and a genuine update. The audit read source and historical issue titles/handover, not the phone's current execution report. No developer tests were run.
+This is **structural coverage, not pass rate or evidence of completed requirements**. Counts were extracted from the actual `check(id, name, ...)` calls in [PhoneSelfTest.java](https://github.com/MonsterMunch/orak/blob/main/app/src/main/java/ie/dory/pocket/PhoneSelfTest.java), main big-bang source. Smoke/full eligibility follows the source branches. Model, voice packs, MiniLM, cancellation or dependent fixture failures can cause eligible checks to be blocked; even smoke need not execute every check. One of the 147 checks is fixture reset ISO-001; 146 exercise product or operational behavior. Some checks exercise more than one requirement; each ID counts once per requirement and once in the global distinct count. Cleanup/reporting status IDs ISO-002, ISO-003 and SEM-003 are harness setup/cleanup records, not additional executable product checks. No unconditional blocked-only placeholders remain. Conditional acceptance may legitimately be BLOCKED, not PASS. ASR-001 requires a fresh user-confirmed synthetic microphone attempt on the installed version; no audio or recognized text persisted. UPD-001/006/007 are conditional actual in-place upgrade evidence; they cannot establish continuity without a prior build that prepares an acceptance receipt and a genuine update. The audit read source and historical issue titles/handover, not the phone's current execution report. No developer tests were run.
 
 ## Standing minimum coverage mandate (David, 1 January 2027)
 
@@ -34,7 +34,7 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 
 | Requirement | Acceptance intent | Phone checks | Existing IDs | Missing verification / next test |
 |---|---|---:|---|---|
-| REQ-001 | Local inference — Answer questions locally, offline; load and run a usable model with source-specific reasoning. | 6 | `DEV-001`, `LLM-001`, `LLM-002`, `LLM-003`, `LLM-005`, `LLM-006` | Native payload and limited prompt fixtures; verify airplane mode, streaming and varied model quality. |
+| REQ-001 | Local inference — Answer questions locally, offline; load and run a usable model with source-specific reasoning. | 7 | `DEV-001`, `LLM-001`, `LLM-002`, `LLM-003`, `LLM-005`, `LLM-006`, `LLM-007` | Native payload and limited prompt fixtures; verify airplane mode, streaming and varied model quality. |
 | REQ-002 | Inference bounds and recovery — Respect context/output limits, timeouts and cancellation; visibly recover from stalls. | 4 | `POL-001`, `POL-002`, `LLM-004`, `LLM-005` | Actual in-flight isolated loopback cancellation, hard deadline, and streamed terminal fault rejection through production transport and policy boundaries; native engine reset/retry and real interrupted reply unverified. |
 | REQ-003 | Interaction responsiveness — Keep composer, scrolling, navigation and foreground requests responsive during curation, indexing and tests. | 10 | `UI-003`, `ISO-005`, `UI-010`, `LLM-004`, `UI-011`, `CHAT-007`, `SEM-006`, `UI-012`, `DEF-012`, `LLM-005` | Background periodic immutable encrypted checkpoints and bounded waits at explicit save/deletion, native detached composer layout and dashboard reuse, semantic passage yield, local HTTP cancellation. Required request/completion checkpoints now ordered off-main. Actual foreground tap-to-paint/first-token, explicit save/rename/export latency and competing real workload unverified. |
 | REQ-004 | Model downloads and selection — Download and resume safely across lifecycle/network changes; rank compatible models and manage disk space. | 3 | `POL-003`, `POL-004`, `MOD-003` | Range/storage policy and custom catalogue validation; actual background transfer, checksum, switch and resume untested. |
@@ -185,6 +185,7 @@ Each requirement has a stable ID, acceptance intent, the number of distinct impl
 | ISO-001 | Reset isolated fixture stores | Smoke + full | REQ-036 |
 | LLM-001 | Local inference exact arithmetic | Smoke + full | REQ-001 |
 | LLM-006 | Local inference before isolated regression workload | Smoke + full | REQ-001 |
+| LLM-007 | Consecutive independent native requests after workload | Smoke + full | REQ-001 |
 | LLM-002 | Long fictional meeting fact extraction | Full only | REQ-001 |
 | LLM-003 | Temporal update in second meeting | Full only | REQ-001, REQ-027 |
 | LLM-005 | Real native model interruption and cached restart | Full only | REQ-001, REQ-002, REQ-003 |

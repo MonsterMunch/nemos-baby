@@ -505,7 +505,10 @@ final class LocalDocuments {
     JSONArray search(String query,int limit,boolean demo)throws Exception{return search(query,limit,demo,false);}
     private JSONArray search(String query,int limit,boolean demo,boolean primary)throws Exception{
         String scopeTable=primary?"answer_scopes":"source_scopes";
-        Map<String,Integer> terms=tokens(query);if(terms.isEmpty())throw new IOException("Use a more specific document question");
+        Map<String,Integer> terms=tokens(query);
+        // Explicit scope is a filter, not evidence that every fictional passage answers this question.
+        if(primary){terms.remove("demo");terms.remove("fictional");}
+        if(terms.isEmpty())throw new IOException("Use a more specific document question");
         PriorityQueue<Match> top=new PriorityQueue<>(Comparator.comparingDouble(m->m.score));
         try(SQLiteDatabase db=database()){
             Mac mac=termMac();List<String> tags=new ArrayList<>();for(String term:new TreeSet<>(terms.keySet())){tags.add(hash(mac,term));if(tags.size()==48)break;}
@@ -1003,7 +1006,14 @@ final class LocalDocuments {
         if(lexical.length()>0&&semantic.length()>0||graph.length()>0)stage.accept("Hybrid retrieval · reciprocal rank fusion");
         Map<String,Double> scores=new HashMap<>();Map<String,JSONObject> entries=new HashMap<>();
         for(JSONArray list:new JSONArray[]{lexical,semantic,graph})for(int i=0;i<list.length();i++){JSONObject h=list.getJSONObject(i);String k=h.getString("id")+":"+h.optInt("part");scores.merge(k,(list==graph?.8:1.0)/(20+i),Double::sum);entries.put(k,h);}
-        ArrayList<String> ranking=new ArrayList<>(scores.keySet());ranking.sort((a,b)->Double.compare(scores.get(b),scores.get(a)));JSONArray merged=new JSONArray();Set<String> unique=new HashSet<>();int cap=Math.max(1,Math.min(30,limit));for(String k:ranking){JSONObject hit=entries.get(k);if(unique.add(hit.getString("excerpt")))merged.put(hit);if(merged.length()==cap-1&&cap>=3&&graph.length()>0){for(int i=0;i<graph.length();i++){JSONObject extra=graph.getJSONObject(i);if(extra.optInt("graphDepth")>0&&unique.add(extra.getString("excerpt"))){merged.put(extra);break;}}}if(merged.length()>=cap)break;}return limitHits(merged,limit);
+        ArrayList<String> ranking=new ArrayList<>(scores.keySet());ranking.sort((a,b)->{int cmp=Double.compare(scores.get(b),scores.get(a));return cmp==0?a.compareTo(b):cmp;});
+        JSONArray merged=new JSONArray();Set<String> unique=new HashSet<>();int cap=Math.max(1,Math.min(30,limit));
+        // For answers, a direct scoped lexical match must not be crowded out by loosely related graph paths.
+        // Keep the strongest direct hit; fuse the remaining candidates normally. Browsing retains graph discovery.
+        if(primary&&lexical.length()>0){JSONObject first=lexical.getJSONObject(0);String key=first.getString("id")+":"+first.optInt("part");JSONObject hit=entries.get(key);if(unique.add(hit.getString("excerpt")))merged.put(hit);}
+        for(String k:ranking){if(merged.length()>=cap)break;JSONObject hit=entries.get(k);if(unique.add(hit.getString("excerpt")))merged.put(hit);
+            if(!primary&&merged.length()==cap-1&&cap>=3&&graph.length()>0){for(int i=0;i<graph.length();i++){JSONObject extra=graph.getJSONObject(i);if(extra.optInt("graphDepth")>0&&unique.add(extra.getString("excerpt"))){merged.put(extra);break;}}}}
+        return limitHits(merged,limit);
     }
     private static final int VECTOR_LIMIT=20000;
     int[] semanticCounts()throws Exception{try(SQLiteDatabase db=database();Cursor c=db.rawQuery("SELECT (SELECT COUNT(*) FROM semantic_vectors),(SELECT COUNT(*) FROM chunks)",null)){return c.moveToFirst()?new int[]{c.getInt(0),c.getInt(1)}:new int[]{0,0};}}

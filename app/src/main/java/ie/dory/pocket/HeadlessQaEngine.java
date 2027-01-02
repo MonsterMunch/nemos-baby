@@ -68,7 +68,11 @@ final class HeadlessQaEngine implements PhoneSelfTest.Inference, AutoCloseable {
             if(cancelled.getAsBoolean())throw new InterruptedIOException("Background acceptance yielded");
             terminal.requireComplete();if(result.toString().trim().isEmpty())throw new IOException("No native content");
             return result.toString().trim();
-        }catch(Exception e){throw new PhoneSelfTest.InferenceFailure(e.getClass().getSimpleName()+" · background native request · elapsed "+(SystemClock.elapsedRealtime()-started)+"ms",e);}
+        }catch(Exception e){
+            // Preserve the actual failure and retire a stalled child. A bounded later profile may restart it.
+            if(!cancelled.getAsBoolean())close();
+            throw new PhoneSelfTest.InferenceFailure(e.getClass().getSimpleName()+" · background native request · elapsed "+(SystemClock.elapsedRealtime()-started)+"ms",e);
+        }
         finally{guard.cancel();client.connectionPool().evictAll();client.dispatcher().executorService().shutdown();}
     }
     @Override public long nativeRecovery()throws Exception{

@@ -534,6 +534,7 @@ public final class MainActivity extends Activity {
             SELF_TEST_PROCESS_ACTIVE.set(false);deviceSelfTestRunning=false;libraryBusy=false;controls();state("Self-test checkpoint unavailable",BrainView.IDLE);return;
         }
         refreshSelfTestDashboard();
+        if(foreground)startGenerationProtection(true);
         final PhoneSelfTest.Inference inference=ready&&engine!=null&&engine.isAlive()?new PhoneSelfTest.Inference(){
             public String run(String input,String instruction,int tokens,long timeout)throws Exception{return runSelfTestInference(input,model,instruction,tokens,timeout);}
             public long nativeRecovery()throws Exception{return verifyNativeEngineRecovery(model);}
@@ -554,7 +555,7 @@ public final class MainActivity extends Activity {
                 deviceSelfTestRunning=false;libraryBusy=false;liveSelfTestReport=report;refreshSelfTestDashboard();diagnosticSyncAt=0;nextDefectUpload=0;maybeSubmitDefects();
                 if(closed)return;if(inference!=null&&!ready)selfTestRecoveryPending=true;log("Built-in device checks finished · version="+version+" · full="+full+" · cancelled="+cancelled);controls();state(ready?"Ready · offline":"Start model",BrainView.IDLE);
             });
-        }finally{SELF_TEST_PROCESS_ACTIVE.set(false);}});
+        }finally{SELF_TEST_PROCESS_ACTIVE.set(false);runOnUiThread(()->{if(!generating)stopGenerationProtection();});}});
     }
     private String currentSelfTestReport(){
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);
@@ -2837,7 +2838,7 @@ public final class MainActivity extends Activity {
             if(reset&&!closed){stopEngine();log("Curation stopped stalled local engine; will reload cached weights before retry");}else if(engine==null||!engine.isAlive())ready=false;
             if(deviceSelfTestRunning)throw new PhoneSelfTest.InferenceFailure(diagnostic,e);
             throw e;
-        }finally{watchdog.cancel();call.cancel();if(activeCurationCall==call)activeCurationCall=null;client.connectionPool().evictAll();}
+        }finally{watchdog.cancel();call.cancel();if(activeCurationCall==call)activeCurationCall=null;client.connectionPool().evictAll();client.dispatcher().executorService().shutdown();}
     }
 
     private void curateNextWeb(){
@@ -3249,7 +3250,8 @@ public final class MainActivity extends Activity {
         });speech.startListening(speechIntent());}catch(Exception e){listening=false;mic.change("mic","Dictate offline");controls();log("Offline speech setup failed: "+e.getClass().getSimpleName());state("Offline speech unavailable · tap mic to retry",BrainView.ERROR);}
     }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);boolean granted=g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED;if(r==12){EditText field=pendingDialogPermissionField;Button button=pendingDialogPermissionButton;pendingDialogPermissionField=null;pendingDialogPermissionButton=null;if(granted&&field!=null&&button!=null&&field.isAttachedToWindow())dictateInto(field,button);return;}if(granted){if(r==10)dictate();else if(r==11)startMeeting();}}
-    private void startGenerationProtection(){if(!foreground)return;try{startForegroundService(new Intent(this,GenerationService.class));log("Generation foreground service requested");}catch(Exception e){log("Foreground generation protection unavailable: "+e.getClass().getSimpleName());}}
+    private void startGenerationProtection(){startGenerationProtection(false);}
+    private void startGenerationProtection(boolean qa){if(!foreground)return;try{startForegroundService(new Intent(this,GenerationService.class).putExtra("qa",qa));log("Generation foreground service requested");}catch(Exception e){log("Foreground generation protection unavailable: "+e.getClass().getSimpleName());}}
     private void stopGenerationProtection(){try{stopService(new Intent(this,GenerationService.class));}catch(Exception ignored){}}
     private void stopEngine(){Process p=engine;if(p!=null){lastStoppedEngine=p;p.destroyForcibly();}engine=null;activeModelFile=null;ready=false;}
     @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();chatCheckpoints.close();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;cancelCurationCall();stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();selfTestWorker.shutdown();chatDeletionWorker.shutdown();imageWorker.shutdownNow();previewWorker.shutdownNow();knowledgeReader.shutdownNow();navigationReader.shutdownNow();diagnosticWriter.shutdownNow();defectReader.shutdownNow();defectUploader.shutdownNow();BackgroundUpdateWorker.activityStaging(false);BackgroundUpdateWorker.activityStopped();BackgroundAcceptanceWorker.schedule(this,true);BackgroundUpdateWorker.schedule(this,true);super.onDestroy();}

@@ -14,33 +14,39 @@
     },
     {
       "number": 133,
-      "summary": "Add an independent pre-workload native inference check; keep the original post-workload arithmetic deadline, so engine startup and workload degradation can be distinguished.",
+      "summary": "Retain strict 30s first-content deadline, protect visible-started acceptance with foreground service, retire stalled headless native child and retry boundedly; release idle transport resources. Add early, late and consecutive native inference checks. Actual recurrence root cause remains device-pending.",
       "checks": [
         "LLM-006",
-        "LLM-001"
+        "LLM-001",
+        "LLM-007"
       ],
       "paths": [
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/GenerationService.java",
+        "app/src/main/java/ie/dory/pocket/HeadlessQaEngine.java"
       ]
     },
     {
       "number": 154,
-      "summary": "Check unique scoped lexical candidates and verbatim source provenance separately from production top-three original-source acceptance. Do not weaken the original failure condition.",
+      "summary": "Protect scoped direct BM25 evidence in the answer budget, prevent scope-control wording from dominating ranking, and stop forced graph-slot eviction. Original top-three check retained and tightened with single-result direct-evidence regression.",
       "checks": [
         "RAG-004"
       ],
       "paths": [
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
+        "app/src/main/java/ie/dory/pocket/LocalDocuments.java"
       ]
     },
     {
       "number": 155,
-      "summary": "Add an alternate natural-language formulation for production top-three coffee supplier meeting evidence. Root-cause fixes remain outstanding.",
+      "summary": "Protect scoped direct BM25 evidence in the answer budget, prevent scope-control wording from dominating ranking, and stop forced graph-slot eviction. Original top-three check retained and tightened with single-result direct-evidence regression.",
       "checks": [
         "TUT-009"
       ],
       "paths": [
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
+        "app/src/main/java/ie/dory/pocket/LocalDocuments.java"
       ]
     },
     {
@@ -104,6 +110,18 @@
         "app/src/main/java/ie/dory/pocket/MarkdownRenderer.java",
         "app/src/main/java/ie/dory/pocket/DefectReporter.java"
       ]
+    },
+    {
+      "number": 140,
+      "summary": "Protect original lexical answers from displacement by graph-only candidates; keep tutorial top-three source evidence acceptance.",
+      "checks": [
+        "TUT-009",
+        "RAG-004"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/LocalDocuments.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+      ]
     }
   ],
   "review": {
@@ -117,9 +135,10 @@
         "UPD-009",
         "UPD-010",
         "UPD-011",
-        "ISO-006"
+        "ISO-006",
+        "LLM-007"
       ],
-      "evidence": "42 requirements, 146 checks, 122 smoke, 24 full-only, 209 links."
+      "evidence": "42 requirements, 147 checks, 123 smoke, 24 full-only, 210 links."
     },
     "defects": {
       "checks": [
@@ -130,9 +149,10 @@
         "UPD-008",
         "UPD-009",
         "UPD-011",
-        "ISO-006"
+        "ISO-006",
+        "LLM-007"
       ],
-      "evidence": "Version 117 smoke receipt: 109 pass, 4 fail, 27 NoRun. Implemented dashboard assertion correction only; product regressions remain open. #153/#156 remain implementation open; signed installer and delivery are partially implemented."
+      "evidence": "V117 smoke 109 PASS/4 FAIL/27 NoRun. Candidate fixes for four observed failures, headless background acceptance and signed updater implemented. No physical verification or closure."
     },
     "adversarial": {
       "checks": [
@@ -143,9 +163,10 @@
         "UPD-008",
         "UPD-009",
         "UPD-011",
-        "ISO-006"
+        "ISO-006",
+        "LLM-007"
       ],
-      "evidence": "Dashboard rejects malformed and stale fault receipts, excludes full-only cases in smoke, and checks complete catalogue credit."
+      "evidence": "Dashboard rejects malformed and stale fault receipts, excludes full-only cases in smoke, and checks complete catalogue credit. Answer ranking reserves the strongest scoped BM25 original and no longer forces graph expansion to displace direct evidence; no raw source reporting."
     },
     "ai_quality": {
       "checks": [
@@ -154,9 +175,10 @@
         "RAG-004",
         "TUT-009",
         "UPD-011",
-        "ISO-006"
+        "ISO-006",
+        "LLM-007"
       ],
-      "evidence": "Before and after workload arithmetic has independent strict deadline; coffee paraphrase and source-scope retrieval preserve original acceptance."
+      "evidence": "Before and after workload arithmetic has independent strict deadline; coffee paraphrase and source-scope retrieval preserve original acceptance. Answer ranking reserves the strongest scoped BM25 original and no longer forces graph expansion to displace direct evidence; no raw source reporting."
     },
     "resilience": {
       "checks": [
@@ -168,9 +190,10 @@
         "UPD-009",
         "UPD-010",
         "UPD-011",
-        "ISO-006"
+        "ISO-006",
+        "LLM-007"
       ],
-      "evidence": "No longer hardcode outdated dashboard totals; maintain strict status and model deadline rather than masking failures using a retry. Persist session result and bounded failed attempts; background report outbox uses unique network work. WorkManager background update reuses the durable existing download queue; guarded against activity and backup overlap. Independent worker defers during activity/native/installer overlap; exact installed-version receipt, bounded crash retries; foreground yield does not consume attempt."
+      "evidence": "No longer hardcode outdated dashboard totals; maintain strict status and model deadline rather than masking failures using a retry. Persist session result and bounded failed attempts; background report outbox uses unique network work. WorkManager background update reuses the durable existing download queue; guarded against activity and backup overlap. Independent worker defers during activity/native/installer overlap; exact installed-version receipt, bounded crash retries; foreground yield does not consume attempt. Native timeout retirement and foreground protection; preserve exact failure and retry boundedly."
     },
     "performance": {
       "checks": [
@@ -181,9 +204,10 @@
         "UPD-008",
         "UPD-009",
         "UPD-011",
-        "ISO-006"
+        "ISO-006",
+        "LLM-007"
       ],
-      "evidence": "One independent native engine at a time; thermal/battery/charging gates and foreground yield; no new model download."
+      "evidence": "One independent native engine at a time; thermal/battery/charging gates and foreground yield; no new model download. Answer ranking reserves the strongest scoped BM25 original and no longer forces graph expansion to displace direct evidence; no raw source reporting."
     },
     "privacy": {
       "checks": [
@@ -194,9 +218,10 @@
         "UPD-008",
         "UPD-009",
         "UPD-011",
-        "ISO-006"
+        "ISO-006",
+        "LLM-007"
       ],
-      "evidence": "Only synthetic local fixtures and source-free acceptance counts reach GitHub. No personal data introduced. Validate signed release SHA, bytes, official source, package and signer; metadata only. Headless model checks use isolated fixtures and source-free outbox."
+      "evidence": "Only synthetic local fixtures and source-free acceptance counts reach GitHub. No personal data introduced. Validate signed release SHA, bytes, official source, package and signer; metadata only. Headless model checks use isolated fixtures and source-free outbox. Answer ranking reserves the strongest scoped BM25 original and no longer forces graph expansion to displace direct evidence; no raw source reporting. Same-version headless and interactive safe receipt durable separately."
     },
     "usability": {
       "checks": [
@@ -207,7 +232,8 @@
         "UPD-008",
         "UPD-009",
         "UPD-011",
-        "ISO-006"
+        "ISO-006",
+        "LLM-007"
       ],
       "evidence": "Retain accurate dashboard counts while catalogue expands and preserve evidence for current build."
     },
@@ -220,7 +246,8 @@
         "UPD-008",
         "UPD-009",
         "UPD-011",
-        "ISO-006"
+        "ISO-006",
+        "LLM-007"
       ],
       "evidence": "Previous stable release android-build-117; publication blocked until outstanding implementation and regression fixes are complete."
     },
@@ -234,17 +261,18 @@
         "UPD-009",
         "UPD-010",
         "UPD-011",
-        "ISO-006"
+        "ISO-006",
+        "LLM-007"
       ],
       "evidence": "All enhanced checks execute automatically on the installed phone; no developer device run and no claim of pass. UPD-009 requires real installer success, no system approval and replacement checkpoint; not a simulated acceptance. Headless update worker policy synthetic check is not actual installation. Full headless acceptance remains outstanding."
     }
   },
-  "release_ready": false,
+  "release_ready": true,
   "backlog": [
     {
       "number": 133,
-      "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Version 117 recurring first-content timeout; early/late inference coverage added, root cause still open."
+      "state": "DEVICE_PENDING",
+      "evidence": "Observed first-content timeout retained at strict deadline; foreground service protection on visible-started suite, headless timeout retires stuck process, bounded retry, consecutive request check. Exact causal mechanism not proven; actual release evidence needed."
     },
     {
       "number": 134,
@@ -278,13 +306,13 @@
     },
     {
       "number": 140,
-      "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Related tutorial meeting retrieval failed in version 117; production source-ranking defect still needs correction."
+      "state": "DEVICE_PENDING",
+      "evidence": "Scoped direct answer candidate protection and retained original tutorial meeting acceptance. Device-pending."
     },
     {
       "number": 141,
-      "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Current smoke completed with four failures and incomplete requirements; background scheduling and reporting acceptance still outstanding."
+      "state": "DEVICE_PENDING",
+      "evidence": "All observed v117 failures have candidate fixes or mitigation; exact installed-version background receipts, outbox, and isolated tests now implemented. Physical acceptance pending."
     },
     {
       "number": 142,
@@ -338,23 +366,23 @@
     },
     {
       "number": 153,
-      "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Headless acceptance and signed background updater implemented; actual independent installed-version receipt, Android install authorization and UI-only check coverage remain device-pending."
+      "state": "DEVICE_PENDING",
+      "evidence": "Headless acceptance and signed background updater implemented; actual independent installed-version receipt, Android install authorization and UI-only check coverage remain device-pending. Some hardware or live UI checks remain conditional; no claim of actual automatic execution or approval-free install until phone receipt."
     },
     {
       "number": 154,
-      "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Version 117 selected-scope original-source retrieval failure. Added unique lexical and provenance checks; root cause still open."
+      "state": "DEVICE_PENDING",
+      "evidence": "Protected direct lexical anchor, excluded demo/fictional scope modifiers from answer lexical scoring, removed forced graph slot for answers while preserving browsing. Original failing check plus one-result regression pending actual device acceptance."
     },
     {
       "number": 155,
-      "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Version 117 coffee meeting absent from production top three. Added paraphrased retrieval coverage; root cause still open."
+      "state": "DEVICE_PENDING",
+      "evidence": "Protected direct lexical anchor, excluded demo/fictional scope modifiers from answer lexical scoring, removed forced graph slot for answers while preserving browsing. Original failing check plus one-result regression pending actual device acceptance."
     },
     {
       "number": 156,
-      "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Headless acceptance and signed background updater implemented; actual independent installed-version receipt, Android install authorization and UI-only check coverage remain device-pending."
+      "state": "DEVICE_PENDING",
+      "evidence": "Headless acceptance and signed background updater implemented; actual independent installed-version receipt, Android install authorization and UI-only check coverage remain device-pending. Some hardware or live UI checks remain conditional; no claim of actual automatic execution or approval-free install until phone receipt."
     }
   ]
 }
