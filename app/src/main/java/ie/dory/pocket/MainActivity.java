@@ -508,8 +508,7 @@ public final class MainActivity extends Activity {
                 else{
                     try{if(defects().summary().pending>0)reporter.submitPending(defects());}
                     finally{
-                        SharedPreferences p=getPreferences(MODE_PRIVATE);String current=getString(R.string.app_build_number);
-                        for(String profile:new String[]{"smoke","full"})if(current.equals(p.getString("selftest_last_version_"+profile,"")))try{reporter.submitAcceptance(current,"full".equals(profile),p.getString("selftest_last_"+profile,""));}catch(Exception failure){log("QA acceptance receipt deferred · "+failure.getClass().getSimpleName());}
+                        try{reporter.submitAcceptanceOutbox(getPreferences(MODE_PRIVATE));}catch(Exception failure){log("QA acceptance receipt deferred · "+failure.getClass().getSimpleName());}
                     }
                     delay=30000;
                 }
@@ -552,7 +551,8 @@ public final class MainActivity extends Activity {
             if(!cancelled&&inference!=null&&!ready)SelfTestSchedule.armEngineRetry(prefs,receipt,version,full);
             if(!cancelled){int missing=(report.contains("BLOCKED (verified offline voice packs required)")?1:0)|(full&&semanticQaEnabled()&&report.contains("BLOCKED (downloaded verified MiniLM required)")?2:0);SelfTestSchedule.recordBlockedAssets(prefs,receipt,version,full,missing);}
             if(interrupted){SelfTestSchedule.markAbandoned(receipt);receipt.putString("selftest_partial",report).commit();return;}
-            receipt.putString("selftest_version",version).putString("selftest_report",report).putLong("selftest_time",System.currentTimeMillis()).putBoolean("selftest_interrupted",false).putBoolean("selftest_cancelled",cancelled).remove("selftest_partial").commit();
+            receipt.putString("selftest_version",version).putString("selftest_report",report).putLong("selftest_time",System.currentTimeMillis()).putBoolean("selftest_interrupted",false).putBoolean("selftest_cancelled",cancelled).remove("selftest_partial");
+            try{if(!(cancelled?receipt.commit():DefectReporter.commitAcceptance(prefs,receipt,version,full,report)))log("Self-test receipt persistence failed");}catch(Exception e){log("Self-test acceptance receipt unavailable · "+e.getClass().getSimpleName());receipt.commit();}
             runOnUiThread(()->{
                 deviceSelfTestRunning=false;libraryBusy=false;liveSelfTestReport=report;refreshSelfTestDashboard();diagnosticSyncAt=0;nextDefectUpload=0;maybeSubmitDefects();
                 if(closed)return;if(inference!=null&&!ready)selfTestRecoveryPending=true;log("Built-in device checks finished · version="+version+" · full="+full+" · cancelled="+cancelled);controls();state(ready?"Ready · offline":"Start model",BrainView.IDLE);

@@ -268,3 +268,9 @@ Android CI [53228295279](https://github.com/MonsterMunch/orak/actions/runs/53228
 - 42 requirements / 137 checks / 192 links / 55 controlled faults. All 17 issues remain open, device pending. No developer-run app tests or claimed device passes.
 
 - #147/#138: healthy source queue and exact legacy cleanup isolate unrelated corrupt ciphertext. Partial source reconciliation retains damaged task and reports incomplete, strict backup unchanged. MTG-011 verifies healthy source indexing, legacy cleanup and recovery with deliberately damaged isolated ciphertext. 138 checks / 194 links / 57 faults; all device pending.
+
+## Acceptance delivery maintenance after v115
+
+- v115 published successfully on 88e8fdd9d8bf3979892009028e3297e4ee57b77c (Android CI 53230144763, publisher 53230425947); APK 26,200,992 bytes. No actual phone receipts on #141 at this audit.
+- #141/#144: completed profile receipt is now persisted source-free with the local result, keyed by version/profile, with migration of last pre-outbox results. Bounded rotating uploader retries offline/ambiguous submissions, validates strict payload format, retains newer pending data and honours per-request consent. Same-build/profile newer results supersede older pending ones.
+- DEF-014: isolated outbox test covers upgrade retention, lost POST response and unsafe persisted body; verifies consent opt-out. 42 requirements / 139 checks / 197 links / 60 controlled faults. All 17 open issues remain device pending; no developer-run app/device tests.

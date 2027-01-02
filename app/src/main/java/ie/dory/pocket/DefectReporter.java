@@ -124,16 +124,52 @@ final class DefectReporter {
         String encrypted=prefs.getString("token","");String credential=token();
         submitPendingWithTransport(journal,consentGuard(()->enabled()&&encrypted.equals(prefs.getString("token","")),(url,method,payload)->request(url,method,payload,credential)));
     }
-    /** One deduplicated, source-free acceptance receipt per distinct result, no issue state changes. */
-    void submitAcceptance(String version,boolean full,String report)throws Exception{
-        if(!enabled()||report.isEmpty())return;
+    private static final Object ACCEPTANCE_LOCK=new Object();
+    private static final String ACCEPTANCE_PREFIX="qa_pending_";
+    private static String acceptanceKey(String version,boolean full){return ACCEPTANCE_PREFIX+version+"_"+(full?"full":"smoke");}
+    /** Persist the safe receipt atomically with the completed local profile, even when offline. */
+    static boolean commitAcceptance(SharedPreferences state,SharedPreferences.Editor completed,String version,boolean full,String report)throws Exception{
         String body=PhoneSelfTest.publicAcceptanceReceipt(version,full,report);
-        String marker=acceptanceMarker(version,full,body),key="qa_receipt_"+(full?"full":"smoke");
-        if(marker.equals(prefs.getString(key,"")))return;
+        synchronized(ACCEPTANCE_LOCK){seedAcceptanceOutbox(state);return completed.putString(acceptanceKey(version,full),body).commit();}
+    }
+    /** Import last completed profiles from older releases once; never persist their raw reports in the outbox. */
+    static void seedAcceptanceOutbox(SharedPreferences state)throws Exception{
+        synchronized(ACCEPTANCE_LOCK){
+            if(state.getBoolean("qa_outbox_migrated",false))return;
+            SharedPreferences.Editor edit=state.edit();
+            for(String profile:new String[]{"smoke","full"}){
+                boolean full="full".equals(profile);String version=state.getString("selftest_last_version_"+profile,""),report=state.getString("selftest_last_"+profile,"");
+                if(version.matches("[0-9]{1,12}")&&!report.isEmpty()&&!state.contains(acceptanceKey(version,full)))edit.putString(acceptanceKey(version,full),PhoneSelfTest.publicAcceptanceReceipt(version,full,report));
+            }
+            if(!edit.putBoolean("qa_outbox_migrated",true).commit())throw new IOException("QA outbox migration failed");
+        }
+    }
+    void submitAcceptanceOutbox(SharedPreferences state)throws Exception{
+        if(!enabled())return;
+        seedAcceptanceOutbox(state);
         String encrypted=prefs.getString("token",""),credential=token();
         Transport guarded=consentGuard(()->enabled()&&encrypted.equals(prefs.getString("token","")),(url,method,payload)->request(url,method,payload,credential));
-        submitAcceptanceWithTransport(version,full,report,guarded);
-        if(!prefs.edit().putString(key,marker).commit())throw new IOException("QA receipt persistence failed");
+        flushAcceptanceOutbox(state,guarded);
+    }
+    static void flushAcceptanceOutbox(SharedPreferences state,Transport transport)throws Exception{
+        int attempts=0,failures=0;
+        Map<String,?> snapshot=state.getAll();List<String> keys=new ArrayList<>();
+        for(String key:snapshot.keySet())if(key.matches("qa_pending_[0-9]{1,12}_(smoke|full)")&&snapshot.get(key) instanceof String)keys.add(key);
+        // Oldest versions first, with a bounded number of network submissions per cycle.
+        keys.sort(Comparator.comparingLong(key->Long.parseLong(key.split("_")[2])));
+        int start=keys.indexOf(state.getString("qa_outbox_cursor",""));
+        for(int offset=0;offset<keys.size()&&attempts++<4;offset++){
+            String key=keys.get((start+1+offset)%keys.size());
+            if(!state.edit().putString("qa_outbox_cursor",key).commit())throw new IOException("QA outbox cursor failed");
+            String[] parts=key.split("_");String body=(String)snapshot.get(key);
+            try{
+                submitAcceptanceBody(parts[2],"full".equals(parts[3]),body,transport);
+                synchronized(ACCEPTANCE_LOCK){
+                    if(body.equals(state.getString(key,""))&&!state.edit().remove(key).commit())throw new IOException("QA outbox acknowledgement failed");
+                }
+            }catch(ConsentRevoked stopped){return;}catch(Exception failure){failures++;}
+        }
+        if(failures>0)throw new IOException("One or more QA receipts deferred");
     }
     private static String acceptanceMarker(String version,boolean full,String body)throws Exception{
         byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(body.getBytes(StandardCharsets.UTF_8));
@@ -141,7 +177,16 @@ final class DefectReporter {
         return "ORAK-QA-"+version+"-"+(full?"FULL":"SMOKE")+"-"+id;
     }
     static void submitAcceptanceWithTransport(String version,boolean full,String report,Transport transport)throws Exception{
-        String body=PhoneSelfTest.publicAcceptanceReceipt(version,full,report),marker=acceptanceMarker(version,full,body),endpoint=REPO+"/issues/141/comments";
+        submitAcceptanceBody(version,full,PhoneSelfTest.publicAcceptanceReceipt(version,full,report),transport);
+    }
+    private static void submitAcceptanceBody(String version,boolean full,String body,Transport transport)throws Exception{
+        String[] lines=body.split("\n",-1);
+        String ids="(?: none| [A-Z]{2,6}-[0-9]{3}(?:, [A-Z]{2,6}-[0-9]{3})*)";
+        if(body.length()>12000||lines.length!=7||!lines[0].equals("ORAK device acceptance · version "+version+" · "+(full?"full":"smoke"))||
+            !lines[1].matches("Pass: [0-9]+ · Fail: [0-9]+ · NoRun: [0-9]+ · Harness failures: [0-9]+")||
+            !lines[2].matches("Requirements fully passed: [0-9]+/[0-9]+")||!lines[3].matches("Controlled faults detected: [0-9]+/[0-9]+")||
+            !lines[4].matches("PASS:"+ids)||!lines[5].matches("FAIL:"+ids)||!lines[6].matches("NORUN:"+ids))throw new IOException("Unsafe QA receipt rejected");
+        String marker=acceptanceMarker(version,full,body),endpoint=REPO+"/issues/141/comments";
         JSONArray comments=new JSONArray(transport.request(endpoint+"?per_page=100&sort=created&direction=desc","GET",null));
         for(int i=0;i<comments.length();i++)if(marked(comments.getJSONObject(i),marker))return;
         JSONObject receipt=new JSONObject(transport.request(endpoint,"POST",new JSONObject().put("body",marker+"\n\n"+body)));

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = ROOT / 'engineering/release-contract.json'
 SOURCE = ROOT / 'app/src/main/java/ie/dory/pocket/PhoneSelfTest.java'
 REVIEW = {'requirements','defects','adversarial','ai_quality','resilience','performance','privacy','usability','release','device_acceptance'}
-FAULT_BASE = {'RAG-001':2,'CHAT-010':2,'CHAT-011':4,'CHAT-007':2,'CHAT-009':2,'BAK-003':5,'UPD-004':3,'UPD-005':2,'DEF-010':1,'DEF-005':1,'DEF-006':7,'DEF-013':2,'MTG-010':2,'MTG-011':2,'ISO-004':10,'LLM-004':6,'LLM-005':1,'RAG-004':3}
+FAULT_BASE = {'RAG-001':2,'CHAT-010':2,'CHAT-011':4,'CHAT-007':2,'CHAT-009':2,'BAK-003':5,'UPD-004':3,'UPD-005':2,'DEF-010':1,'DEF-005':1,'DEF-006':7,'DEF-013':2,'DEF-014':3,'MTG-010':2,'MTG-011':2,'ISO-004':10,'LLM-004':6,'LLM-005':1,'RAG-004':3}
 APK_NAMES = ('app-release.apk','orak-mobile.apk')
 MAX_BYTES = 32_000_000
 

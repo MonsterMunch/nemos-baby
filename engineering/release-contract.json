@@ -1,36 +1,37 @@
 {
   "schema": 1,
-  "previous_release": "android-build-114",
+  "previous_release": "android-build-115",
   "issues": [
     {
-      "number": 147,
-      "summary": "Allow healthy saved meetings to reconcile and index even when an unrelated encrypted record is unreadable. Preserve failed queued receipt and report partial reconciliation; targeted legacy cleanup removes only readable exact demos.",
+      "number": 141,
+      "summary": "Persist sanitized completed device acceptance receipts by build and profile alongside completion, retaining them across upgrade/offline periods; migrate older completed profiles, confirm delivery before removing, retry with consent and deduplication.",
       "checks": [
-        "MTG-011",
-        "CHAT-010"
+        "DEF-014",
+        "DEF-013"
       ],
       "paths": [
-        "app/src/main/java/ie/dory/pocket/MeetingSourceIndex.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
-      ]
-    },
-    {
-      "number": 138,
-      "summary": "Exact readable legacy demo cleanup no longer fails due to unrelated encrypted corruption; preserve unknown records and identify cleanup of readable samples only.",
-      "checks": [
-        "MTG-011",
-        "MTG-009"
-      ],
-      "paths": [
+        "app/src/main/java/ie/dory/pocket/DefectReporter.java",
         "app/src/main/java/ie/dory/pocket/MainActivity.java",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
       ]
     },
     {
-      "number": 146,
-      "summary": "57 planned controlled faults including healthy indexing and exact cleanup despite a real corrupt neighbour record.",
+      "number": 144,
+      "summary": "Bounded rotating acceptance receipt dispatch preserves per-request consent, avoids blocking newer receipts behind persistent failures, and rejects malformed stored payloads before network.",
       "checks": [
-        "MTG-011"
+        "DEF-014",
+        "DEF-006"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/DefectReporter.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+      ]
+    },
+    {
+      "number": 146,
+      "summary": "60 controlled faults including acceptance receipt retention across upgrades, ambiguous submission retry, and unsafe persisted body rejection.",
+      "checks": [
+        "DEF-014"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
@@ -42,73 +43,73 @@
   "review": {
     "requirements": {
       "checks": [
-        "MTG-011",
-        "CHAT-010"
+        "DEF-014",
+        "DEF-013"
       ],
-      "evidence": "42 requirements, 138 implemented checks (114 smoke, 24 full-only), 194 links. MTG-011 maps to durable ingestion and legacy cleanup."
+      "evidence": "42 requirements, 139 checks (115 smoke, 24 full-only), 197 links. DEF-014 maps to schedule, automatic reporting and privacy."
     },
     "defects": {
       "checks": [
-        "MTG-011",
-        "CHAT-010"
+        "DEF-014",
+        "DEF-013"
       ],
-      "evidence": "17 open device-pending issues; address source isolation and targeted cleanup of healthy records."
+      "evidence": "17 open device-pending issues. Address concrete missing acceptance receipt across version rollover and offline periods."
     },
     "adversarial": {
       "checks": [
-        "MTG-011",
-        "CHAT-010"
+        "DEF-014",
+        "DEF-013"
       ],
-      "evidence": "57 controlled scenarios; corrupt real synthetic ciphertext, verify preserved bytes, healthy indexing and targeted cleanup then recovery."
+      "evidence": "60 controlled scenarios. DEF-014 tests old/new receipts, lost POST response, revoked consent and malformed payload refusal."
     },
     "ai_quality": {
       "checks": [
-        "MTG-011",
-        "CHAT-010"
+        "DEF-014",
+        "DEF-013"
       ],
-      "evidence": "Healthy transcripts remain searchable; no model or ranking changes; strict encrypted backup remains unchanged."
+      "evidence": "No change to model behavior or ranking; reliable build-specific test delivery enables subsequent evidence based repairs."
     },
     "resilience": {
       "checks": [
-        "MTG-011",
-        "CHAT-010"
+        "DEF-014",
+        "DEF-013"
       ],
-      "evidence": "Preserve bad source receipt and report incomplete reconciliation, continue healthy queue, retry on recovery."
+      "evidence": "Store safe outbox with completed local receipt; migrate latest legacy results, retry lost receipts, compare pending body before removing after acknowledgement."
     },
     "performance": {
       "checks": [
-        "MTG-011",
-        "CHAT-010"
+        "DEF-014",
+        "DEF-013"
       ],
-      "evidence": "Existing source and cleanup worker; no extra threads. Idle reconciliation retries at existing cadence."
+      "evidence": "No network on main; bounded rotating dispatch of four queued profiles per cycle on existing uploader."
     },
     "privacy": {
       "checks": [
-        "MTG-011",
-        "CHAT-010"
+        "DEF-014",
+        "DEF-013"
       ],
-      "evidence": "No user records transmitted; unknown ciphertext preserved and only exact readable legacy demos eligible for removal."
+      "evidence": "Only generated source-free status IDs and numeric counts in queue, validate saved payload against exact format, guard consent and unchanged credentials on every request."
     },
     "usability": {
       "checks": [
-        "MTG-011",
-        "CHAT-010"
+        "DEF-014",
+        "DEF-013"
       ],
-      "evidence": "Healthy meeting sources indexed even with a damaged record; targeted legacy cleanup identifies readable samples."
+      "evidence": "Completed build evidence no longer disappears when updating offline; no new user step or interface."
     },
     "release": {
       "checks": [
-        "MTG-011",
-        "CHAT-010"
+        "DEF-014",
+        "DEF-013"
       ],
-      "evidence": "Exact v114 release anchor; unchanged signed build and independent publication gates."
+      "evidence": "Exact v115 stable release anchor. Signing and independent publication gates unchanged."
     },
     "device_acceptance": {
       "checks": [
-        "MTG-011",
-        "CHAT-010"
+        "DEF-014",
+        "DEF-013"
       ],
-      "evidence": "MTG-011 exercises encrypted corruption, real isolated queue and index, exact cleanup and recovery; phone verification pending."
+      "evidence": "DEF-014 uses isolated SharedPreferences and simulated network, real installed receipt delivery still pending."
     }
   },
   "release_ready": true,
@@ -151,7 +152,7 @@
     {
       "number": 141,
       "state": "DEVICE_PENDING",
-      "evidence": "Under automatic reporting opt-in, send deduplicated source-free build/profile check status IDs and aggregate requirement/fault counts on the acceptance issue. No raw report, names, private context, user IDs or secrets. DEF-013 verifies privacy and ambiguous receipt retry. Physical device still pending."
+      "evidence": "Persist sanitized completed device acceptance receipts by build and profile alongside completion, retaining them across upgrade/offline periods; migrate older completed profiles, confirm delivery before removing, retry with consent and deduplication. Actual phone delivery pending."
     },
     {
       "number": 142,
@@ -166,7 +167,7 @@
     {
       "number": 144,
       "state": "DEVICE_PENDING",
-      "evidence": "Gate each automated transport request on current consent and unchanged provisioned credential. Revocation stops dispatch without discarding pending evidence; resuming uses existing deduplication. Manual reviewed reports remain independent. Isolated DEF-006 covers mid-dispatch and pre-dispatch opt-out."
+      "evidence": "Bounded rotating acceptance receipt dispatch preserves per-request consent, avoids blocking newer receipts behind persistent failures, and rejects malformed stored payloads before network. Actual phone delivery pending."
     },
     {
       "number": 145,
@@ -176,7 +177,7 @@
     {
       "number": 146,
       "state": "DEVICE_PENDING",
-      "evidence": "57 planned controlled faults including healthy indexing and exact cleanup despite a real corrupt neighbour record. Physical verification pending."
+      "evidence": "60 controlled faults including acceptance receipt retention across upgrades, ambiguous submission retry, and unsafe persisted body rejection. Physical verification pending."
     },
     {
       "number": 147,

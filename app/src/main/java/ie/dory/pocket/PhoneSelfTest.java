@@ -63,6 +63,7 @@ final class PhoneSelfTest {
         names.put("DEF-011","Manual approved payload filters optional diagnostic attachment");
         names.put("DEF-012","Concurrent reopened journals preserve failures and receipts");
         names.put("DEF-013","Public acceptance receipt reports only stable check results and retries safely");
+        names.put("DEF-014","Completed acceptance receipts survive upgrade and retry");
         names.put("DEV-001","Android native engine executable starts and returns build metadata");
         names.put("DEV-002","TinyASR native load and silent-audio rejection");
         names.put("DOC-001","Actual Android content-provider UTF-8 document import");
@@ -206,11 +207,11 @@ final class PhoneSelfTest {
         requirements.put("REQ-033","MIG-001 UPD-001 UPD-006 MIG-002".split(" "));
         requirements.put("REQ-034","UPD-002 UPD-003 UPD-004 UPD-005".split(" "));
         requirements.put("REQ-035","UPD-001 UPD-004 UPD-005 UPD-006 UPD-007".split(" "));
-        requirements.put("REQ-036","ISO-001 ISO-004 ISO-005 UI-010 DEF-013".split(" "));
+        requirements.put("REQ-036","ISO-001 ISO-004 ISO-005 UI-010 DEF-013 DEF-014".split(" "));
         requirements.put("REQ-037","DEF-001 DEF-007 DEF-012".split(" "));
-        requirements.put("REQ-038","DEF-004 DEF-005 DEF-006 UPD-007 DEF-009 DEF-013".split(" "));
+        requirements.put("REQ-038","DEF-004 DEF-005 DEF-006 UPD-007 DEF-009 DEF-013 DEF-014".split(" "));
         requirements.put("REQ-039","DEF-003 DEF-008 DEF-009 DEF-011".split(" "));
-        requirements.put("REQ-040","DEF-002 DEF-010 DEF-011 DEF-013".split(" "));
+        requirements.put("REQ-040","DEF-002 DEF-010 DEF-011 DEF-013 DEF-014".split(" "));
         requirements.put("REQ-041","TTS-001 TTS-002 TTS-003".split(" "));
         requirements.put("REQ-042","UI-007 UI-008 UI-009 UI-001".split(" "));
         REQUIREMENT_CHECKS=Collections.unmodifiableMap(requirements);
@@ -220,7 +221,7 @@ final class PhoneSelfTest {
     static {
         Map<String,Integer> faults=new LinkedHashMap<>();
         faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-011",4);faults.put("CHAT-007",2);faults.put("CHAT-009",2);faults.put("BAK-003",5);faults.put("UPD-004",3);faults.put("UPD-005",2);
-        faults.put("LLM-004",6);faults.put("LLM-005",1);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",7);faults.put("DEF-013",2);faults.put("ISO-004",10);faults.put("MTG-010",2);faults.put("MTG-011",2);
+        faults.put("LLM-004",6);faults.put("LLM-005",1);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",7);faults.put("DEF-013",2);faults.put("DEF-014",3);faults.put("ISO-004",10);faults.put("MTG-010",2);faults.put("MTG-011",2);
         FAULT_COUNTS=Collections.unmodifiableMap(faults);
     }
     private static boolean validFaultMetric(String metric,int expected){return metric.startsWith("FAULTS "+expected+"/"+expected+": ");}
@@ -1552,6 +1553,35 @@ final class PhoneSelfTest {
             check("DEF-004","Automatic report creation and receipt deduplication",()->reporterFixture(0));
             check("DEF-005","Automatic report retries ambiguous submission",()->reporterFixture(1));
             check("DEF-006","Automatic recurrence and recovery submission",()->reporterFixture(2));
+            check("DEF-014","Completed acceptance receipts survive upgrade and retry",()->{
+                SharedPreferences pending=context.getSharedPreferences("orak-qa-acceptance-outbox",Context.MODE_PRIVATE);
+                require(pending.edit().clear().commit(),"acceptance outbox reset failed");
+                String old="RAG-001 Synthetic: PASS (PRIVATE_MARKER) · 1ms\n",newer="RAG-001 Synthetic: FAIL (PRIVATE_MARKER) · 1ms\n";
+                try{
+                    require(pending.edit().putString("selftest_last_version_smoke","115").putString("selftest_last_smoke",old).commit(),"old receipt fixture failed");
+                    require(DefectReporter.commitAcceptance(pending,pending.edit().putString("selftest_last_version_smoke","116").putString("selftest_last_smoke",newer),"116",false,newer),"new receipt not durable");
+                    SharedPreferences reopened=context.getSharedPreferences("orak-qa-acceptance-outbox",Context.MODE_PRIVATE);
+                    require(reopened.contains("qa_pending_115_smoke")&&reopened.contains("qa_pending_116_smoke")&&!reopened.getString("qa_pending_115_smoke","").contains("PRIVATE_MARKER"),"upgrade lost old receipt or saved raw data");
+                    JSONArray comments=new JSONArray();int[] posts={0};boolean[] consent={false};
+                    DefectReporter.Transport remote=(url,method,payload)->{
+                        if(method.equals("GET"))return comments.toString();
+                        require(!payload.toString().contains("PRIVATE_MARKER"),"raw outbox content disclosed");
+                        JSONObject response=new JSONObject().put("id",++posts[0]).put("body",payload.getString("body"));comments.put(response);
+                        if(posts[0]==1)throw new IOException("synthetic lost POST response");
+                        return response.toString();
+                    };
+                    DefectReporter.flushAcceptanceOutbox(reopened,DefectReporter.consentGuard(()->consent[0],remote));
+                    require(posts[0]==0&&reopened.contains("qa_pending_115_smoke")&&reopened.contains("qa_pending_116_smoke"),"revoked consent lost queued receipt");
+                    consent[0]=true;
+                    try{DefectReporter.flushAcceptanceOutbox(reopened,DefectReporter.consentGuard(()->consent[0],remote));throw new Assertion("ambiguous response credited as complete");}catch(IOException expected){}
+                    DefectReporter.flushAcceptanceOutbox(reopened,DefectReporter.consentGuard(()->consent[0],remote));
+                    require(posts[0]==2&&!reopened.contains("qa_pending_115_smoke")&&!reopened.contains("qa_pending_116_smoke"),"retry duplicated or lost a versioned receipt");
+                    require(reopened.edit().putString("qa_pending_117_smoke","PRIVATE_MARKER").commit(),"corrupt fixture failed");
+                    try{DefectReporter.flushAcceptanceOutbox(reopened,remote);throw new Assertion("unsafe persisted body accepted");}catch(IOException expected){}
+                    require(posts[0]==2&&reopened.contains("qa_pending_117_smoke"),"unsafe body sent or silently discarded");
+                    measured("FAULTS 3/3: upgrade retention, ambiguous retry, unsafe persisted body; consent guarded");
+                }finally{pending.edit().clear().commit();}
+            });
             check("DEF-013","Public acceptance receipt reports only stable check results and retries safely",()->{
                 String report="RAG-001 Synthetic: PASS (FAULTS 2/2: PRIVATE_MARKER) · 1ms\nCHAT-011 Synthetic: BLOCKED (PRIVATE_MARKER) · 1ms\nUI-003 Synthetic: FAIL (PRIVATE_MARKER) · 2ms\nSYS-003 Harness: FAIL (PRIVATE_MARKER) · 3ms\n";
                 String safe=publicAcceptanceReceipt("112",false,report);
