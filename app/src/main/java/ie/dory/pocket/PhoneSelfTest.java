@@ -123,6 +123,7 @@ final class PhoneSelfTest {
         names.put("RAG-008","Alias survives index reopening");
         names.put("RAG-009","Cross-scope and AI feedback contamination under competing fixture load");
         names.put("RAG-010","Explicit distinct-identity decision persists without merge");
+        names.put("RAG-011","Graph source candidates resist competing AI mentions");
         names.put("REC-001","Recording checkpoint persists encrypted partial transcript and queues");
         names.put("REC-002","Recording finalization replaces checkpoint and retains speaker evidence");
         names.put("REC-003","Empty final recording preserves searchable interrupted checkpoint");
@@ -196,11 +197,11 @@ final class PhoneSelfTest {
         requirements.put("REQ-022","SEM-002 CHAT-001 UPD-006 CHAT-011".split(" "));
         requirements.put("REQ-023","RAG-001 POL-006 CUR-001".split(" "));
         requirements.put("REQ-024","SEM-001 SEM-004 SEM-005 SEM-006".split(" "));
-        requirements.put("REQ-025","RAG-005 TUT-006 POL-006".split(" "));
+        requirements.put("REQ-025","RAG-005 TUT-006 POL-006 RAG-011".split(" "));
         requirements.put("REQ-026","RAG-007 RAG-008 RAG-010".split(" "));
         requirements.put("REQ-027","RAG-006 TUT-007 LLM-003".split(" "));
         requirements.put("REQ-028","GAP-001 GAP-002 GAP-003".split(" "));
-        requirements.put("REQ-029","RAG-004 RAG-009 TUT-002 TUT-009 GAP-002 CUR-003 ENC-002".split(" "));
+        requirements.put("REQ-029","RAG-004 RAG-009 TUT-002 TUT-009 GAP-002 CUR-003 ENC-002 RAG-011".split(" "));
         requirements.put("REQ-030","UI-008 ENC-001 ENC-002 UI-001".split(" "));
         requirements.put("REQ-031","TUT-001 TUT-002 TUT-003 TUT-004 TUT-005 TUT-006 TUT-007 TUT-008 TUT-009".split(" "));
         requirements.put("REQ-032","BAK-001 BAK-002 BAK-003".split(" "));
@@ -221,7 +222,7 @@ final class PhoneSelfTest {
     static {
         Map<String,Integer> faults=new LinkedHashMap<>();
         faults.put("RAG-001",2);faults.put("CHAT-010",2);faults.put("CHAT-011",4);faults.put("CHAT-007",2);faults.put("CHAT-009",2);faults.put("BAK-003",5);faults.put("UPD-004",3);faults.put("UPD-005",2);
-        faults.put("LLM-004",6);faults.put("LLM-005",1);faults.put("RAG-004",3);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",7);faults.put("DEF-013",2);faults.put("DEF-014",3);faults.put("ISO-004",10);faults.put("MTG-010",2);faults.put("MTG-011",2);
+        faults.put("LLM-004",6);faults.put("LLM-005",1);faults.put("RAG-004",3);faults.put("RAG-011",2);faults.put("DEF-010",1);faults.put("DEF-005",1);faults.put("DEF-006",7);faults.put("DEF-013",2);faults.put("DEF-014",3);faults.put("ISO-004",10);faults.put("MTG-010",2);faults.put("MTG-011",2);
         FAULT_COUNTS=Collections.unmodifiableMap(faults);
     }
     private static boolean validFaultMetric(String metric,int expected){return metric.startsWith("FAULTS "+expected+"/"+expected+": ");}
@@ -1510,6 +1511,29 @@ final class PhoneSelfTest {
                 String q="Where do we get coffee beans from?";JSONArray hits=LocalDocuments.isolatedAcceptance(context).searchAnswerEvidence(q,3,phase->{},true);sourceHits(vault,hits);boolean meetingFound=false;
                 for(int i=0;i<hits.length();i++){JSONObject hit=hits.getJSONObject(i);JSONObject doc=vault.detail(hit.getString("id"));if(doc.optString("origin").equals("meeting:"+GuidedDemo.meetingId(3))&&hit.getString("excerpt").contains("Ember Beans"))meetingFound=true;}
                 require(meetingFound,"coffee supplier meeting evidence missing from production three-result budget");require(LocalDocuments.citationMetadata(hits).length()==hits.length(),"citation metadata lost tutorial evidence");require(noHits(vault,"Ember Beans"),"fictional coffee supplier leaked into personal scope");
+            });
+            check("RAG-011","Graph source candidates resist competing AI mentions",()->{
+                needs(reset,"fixture reset failed");String original="qa:graph-source-budget",derived="chat:qa-graph-budget";int prior=vault.count();
+                try{
+                    for(int n=0;n<14;n++)vault.importKnowledgeEntry(derived,"turn "+n,"Generated fixture "+n,"Kaldrex Trading supplies fictional material number "+n+".","");
+                    Set<String> wrong=new HashSet<>();JSONArray docs=vault.exportIndex();for(int n=0;n<docs.length();n++){JSONObject d=docs.getJSONObject(n);if(derived.equals(d.optString("origin")))wrong.add(d.getString("id"));}
+                    require(wrong.size()==14&&vault.indexEntityBatch(20,phase->{},wrong)==14,"competing entity fixture missing");
+                    JSONArray browsing=vault.graphExpand("Kaldrex Trading",new JSONArray(),false,phase->{});Set<String> competing=new HashSet<>();
+                    for(int n=0;n<browsing.length();n++)if(wrong.contains(browsing.getJSONObject(n).getString("id")))competing.add(browsing.getJSONObject(n).getString("id"));
+                    require(competing.size()>=13,"fixture did not create enough actual competing graph mentions");
+                    vault.importKnowledgeEntry(original,"one","Original meeting A","Jexvorn Workshop owns Kaldrex Trading.","");
+                    vault.importKnowledgeEntry(original,"two","Original meeting B","Kaldrex Trading supplies Vornel Components.","");
+                    Set<String> originals=new HashSet<>();docs=vault.exportIndex();for(int n=0;n<docs.length();n++){JSONObject d=docs.getJSONObject(n);if(original.equals(d.optString("origin")))originals.add(d.getString("id"));}
+                    require(originals.size()==2&&vault.indexEntityBatch(20,phase->{},originals)==2&&vault.indexGraphBatch(10,phase->{},originals)==2,"original graph fixture missing");
+                    // Every competing record was indexed first, so post-LIMIT rejection cannot rescue the original seeds.
+                    JSONArray seeds=vault.graphExpand("Kaldrex Trading",new JSONArray(),false,phase->{},true);
+                    require(seeds.length()>=2,"derived mentions exhausted original seed shortlist");
+                    for(int n=0;n<seeds.length();n++)require(originals.contains(seeds.getJSONObject(n).getString("id")),"derived source reached answer graph");
+                    JSONArray links=vault.graphExpand("Jexvorn Workshop",new JSONArray(),false,phase->{},true);boolean reached=false;
+                    for(int n=0;n<links.length();n++){JSONObject h=links.getJSONObject(n);require(originals.contains(h.getString("id")),"derived neighbor reached answer graph");if(h.getString("excerpt").contains("Vornel Components")&&h.optString("graphPath").contains("matching wording"))reached=true;}
+                    require(reached,"derived neighbors exhausted cross-source link shortlist");
+                    measured("FAULTS 2/2: original seeds and matching-word neighbors survive competing derived mentions");
+                }finally{vault.deleteOrigin(original);vault.deleteOrigin(derived);}require(vault.count()==prior,"graph fixture cleanup incomplete");
             });
             if(full)check("RAG-009","Cross-scope and AI feedback contamination under competing fixture load",()->{
                 needs(reset,"fixture reset failed");String origin="tutorial:qa-scope-load",pollution="chat:qa-scope-load";int previous=vault.count();try{

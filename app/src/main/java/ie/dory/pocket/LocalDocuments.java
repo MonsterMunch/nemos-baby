@@ -883,21 +883,31 @@ final class LocalDocuments {
         for(int i=0;i<hits.length();i++){JSONObject hit=hits.getJSONObject(i);String id=hit.getString("id");Boolean scope=seen.get(id);if(scope==null){JSONObject doc=read(id);if(doc==null)continue;scope=demoDocument(doc);seen.put(id,scope);}if(scope==demo)out.put(hit);}
         return out;
     }
-    private Set<Long> graphSeeds(SQLiteDatabase db,String query,JSONArray hits,boolean demo)throws Exception{
+    private Set<Long> graphSeeds(SQLiteDatabase db,String query,JSONArray hits,boolean demo)throws Exception{return graphSeeds(db,query,hits,demo,null);}
+    private Set<Long> graphSeeds(SQLiteDatabase db,String query,JSONArray hits,boolean demo,String primaryTag)throws Exception{
         Set<Long> seeds=new LinkedHashSet<>();Mac mac=termMac();String[] words=EntityCandidates.normalize(query).split("[^\\p{L}\\p{M}\\p{N}'\\-]+");
         Set<String> tags=new LinkedHashSet<>();
         for(int i=0;i<Math.min(words.length,24);i++)for(int n=1;n<=4&&i+n<=words.length;n++){
             String name=String.join(" ",Arrays.copyOfRange(words,i,i+n));if(name.length()>=3)tags.add(hash(mac,"entity-preview-v1:"+(demo?"demo:":"real:")+name));
         }
-        for(String tag:tags){try(Cursor c=db.rawQuery("SELECT rowid FROM entity_mentions WHERE tag=? UNION SELECT mention FROM entity_aliases WHERE tag=? LIMIT 8",new String[]{tag,tag})){while(c.moveToNext()&&seeds.size()<16)seeds.add(c.getLong(0));}if(seeds.size()>=16)break;}
+        for(String tag:tags){
+            String sql=primaryTag==null?"SELECT rowid FROM entity_mentions WHERE tag=? UNION SELECT mention FROM entity_aliases WHERE tag=? LIMIT 8":
+                "SELECT m.rowid FROM entity_mentions m JOIN answer_scopes s ON s.doc=m.doc WHERE m.tag=? AND s.tag=? UNION SELECT a.mention FROM entity_aliases a JOIN entity_mentions m ON m.rowid=a.mention JOIN answer_scopes s ON s.doc=m.doc WHERE a.tag=? AND s.tag=? LIMIT 8";
+            String[] args=primaryTag==null?new String[]{tag,tag}:new String[]{tag,primaryTag,tag,primaryTag};
+            try(Cursor c=db.rawQuery(sql,args)){while(c.moveToNext()&&seeds.size()<16)seeds.add(c.getLong(0));}if(seeds.size()>=16)break;
+        }
         for(int i=0;i<Math.min(4,hits.length())&&seeds.size()<16;i++){
-            JSONObject h=hits.getJSONObject(i);try(Cursor c=db.rawQuery("SELECT rowid FROM entity_mentions WHERE doc=? AND part=? ORDER BY span_start LIMIT 5",new String[]{h.getString("id"),String.valueOf(h.optInt("part"))})){while(c.moveToNext()&&seeds.size()<16)seeds.add(c.getLong(0));}
+            JSONObject h=hits.getJSONObject(i);String id=h.getString("id"),part=String.valueOf(h.optInt("part"));
+            String sql=primaryTag==null?"SELECT rowid FROM entity_mentions WHERE doc=? AND part=? ORDER BY span_start LIMIT 5":"SELECT m.rowid FROM entity_mentions m JOIN answer_scopes s ON s.doc=m.doc WHERE m.doc=? AND m.part=? AND s.tag=? ORDER BY m.span_start LIMIT 5";
+            try(Cursor c=db.rawQuery(sql,primaryTag==null?new String[]{id,part}:new String[]{id,part,primaryTag})){while(c.moveToNext()&&seeds.size()<16)seeds.add(c.getLong(0));}
         }return seeds;
     }
     /** Matching words suggest evidence to inspect, never a canonical identity merge. */
-    private Set<Long> spellingLinks(SQLiteDatabase db,Identities ids,long row)throws Exception{
+    private Set<Long> spellingLinks(SQLiteDatabase db,Identities ids,long row)throws Exception{return spellingLinks(db,ids,row,null);}
+    private Set<Long> spellingLinks(SQLiteDatabase db,Identities ids,long row,String primaryTag)throws Exception{
         Set<Long> result=new LinkedHashSet<>();
-        try(Cursor c=db.rawQuery("SELECT n.rowid FROM entity_mentions m JOIN entity_mentions n ON m.tag=n.tag AND m.doc<>n.doc WHERE m.rowid=? AND n.rowid<>m.rowid ORDER BY n.rowid LIMIT 12",new String[]{Long.toString(row)})){
+        String sql="SELECT n.rowid FROM entity_mentions m JOIN entity_mentions n ON m.tag=n.tag AND m.doc<>n.doc"+(primaryTag==null?"":" JOIN answer_scopes s ON s.doc=n.doc")+" WHERE m.rowid=? AND n.rowid<>m.rowid"+(primaryTag==null?"":" AND s.tag=?")+" ORDER BY n.rowid LIMIT 12";
+        try(Cursor c=db.rawQuery(sql,primaryTag==null?new String[]{Long.toString(row)}:new String[]{Long.toString(row),primaryTag})){
             while(c.moveToNext()){long candidate=c.getLong(0);if(ids.root(row)==ids.root(candidate))continue;boolean rejected=false;
                 for(long[] pair:ids.different){long a=ids.root(pair[0]),b=ids.root(pair[1]);if((a==ids.root(row)&&b==ids.root(candidate))||(b==ids.root(row)&&a==ids.root(candidate))){rejected=true;break;}}
                 if(!rejected)result.add(candidate);
@@ -940,9 +950,10 @@ final class LocalDocuments {
         GraphStep(long row,int depth,String path){this.row=row;this.depth=depth;this.path=path;}
     }
     JSONArray graphExpand(String query,JSONArray initial,boolean demo,java.util.function.Consumer<String> stage)throws Exception{return graphExpand(query,initial,demo,stage,false);}
-    private JSONArray graphExpand(String query,JSONArray initial,boolean demo,java.util.function.Consumer<String> stage,boolean primary)throws Exception{synchronized(LocalDocuments.class){
+    JSONArray graphExpand(String query,JSONArray initial,boolean demo,java.util.function.Consumer<String> stage,boolean primary)throws Exception{synchronized(LocalDocuments.class){
         JSONArray result=new JSONArray();try(SQLiteDatabase db=database()){
-            Set<Long> seeds=graphSeeds(db,query,initial,demo);if(seeds.isEmpty())return result;
+            String primaryTag=primary?scopeTag(termMac(),demo):null;
+            Set<Long> seeds=graphSeeds(db,query,initial,demo,primaryTag);if(seeds.isEmpty())return result;
             stage.accept("GraphRAG · traversing source evidence");
             Identities ids=identities(db);ArrayDeque<GraphStep> todo=new ArrayDeque<>();Set<Long> visited=new HashSet<>();Set<String> passages=new HashSet<>();
             Set<String> initialKeys=new HashSet<>();for(int i=0;i<initial.length();i++){JSONObject h=initial.getJSONObject(i);initialKeys.add(h.getString("id")+":"+h.optInt("part"));}
@@ -958,7 +969,7 @@ final class LocalDocuments {
                 if(depth<4){
                     for(long alias:ids.members(row))if(!visited.contains(alias)&&todo.size()<144)todo.addLast(new GraphStep(alias,depth+1,path+" → confirmed identity → "));
                     for(long next:adjacent(db,row))if(!visited.contains(next)&&todo.size()<144)todo.addLast(new GraphStep(next,depth+1,path+" → "+edgeEvidence(db,row,next)+" → "));
-                    for(long next:spellingLinks(db,ids,row))if(!visited.contains(next)&&todo.size()<144)todo.addLast(new GraphStep(next,depth+1,path+" → matching wording, not confirmed identity → "));
+                    for(long next:spellingLinks(db,ids,row,primaryTag))if(!visited.contains(next)&&todo.size()<144)todo.addLast(new GraphStep(next,depth+1,path+" → matching wording, not confirmed identity → "));
                 }
             }
         }return result;

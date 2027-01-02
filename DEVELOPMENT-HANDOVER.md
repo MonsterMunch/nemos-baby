@@ -274,3 +274,9 @@ Android CI [53228295279](https://github.com/MonsterMunch/orak/actions/runs/53228
 - v115 published successfully on 88e8fdd9d8bf3979892009028e3297e4ee57b77c (Android CI 53230144763, publisher 53230425947); APK 26,200,992 bytes. No actual phone receipts on #141 at this audit.
 - #141/#144: completed profile receipt is now persisted source-free with the local result, keyed by version/profile, with migration of last pre-outbox results. Bounded rotating uploader retries offline/ambiguous submissions, validates strict payload format, retains newer pending data and honours per-request consent. Same-build/profile newer results supersede older pending ones.
 - DEF-014: isolated outbox test covers upgrade retention, lost POST response and unsafe persisted body; verifies consent opt-out. 42 requirements / 139 checks / 197 links / 60 controlled faults. All 17 open issues remain device pending; no developer-run app/device tests.
+
+## Graph candidate maintenance after v116
+
+- v116 published on 69e4986535cb10f052fd240937c76d532cd22a12 (CI 53285727536, publisher 53285968786); APK 26,205,088 bytes. No physical QA receipt on #141 at audit.
+- #142: GraphRAG answer seed, alias and matching-word shortlist queries now join existing answer scopes before LIMIT, preventing older generated chat mentions consuming original-source candidate budgets. Browsing unchanged; final decrypted-source checks retained. RAG-011 uses fourteen competing sources indexed first, verifies original seeds and cross-source spelling link.
+- 42 requirements / 140 checks / 199 links / 62 planned controlled faults. 17 open issues, device pending. No developer-run app/device tests.

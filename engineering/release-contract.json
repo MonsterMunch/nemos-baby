@@ -1,37 +1,25 @@
 {
   "schema": 1,
-  "previous_release": "android-build-115",
+  "previous_release": "android-build-116",
   "issues": [
     {
-      "number": 141,
-      "summary": "Persist sanitized completed device acceptance receipts by build and profile alongside completion, retaining them across upgrade/offline periods; migrate older completed profiles, confirm delivery before removing, retry with consent and deduplication.",
+      "number": 142,
+      "summary": "Apply existing keyed primary-source scope before GraphRAG seed, alias and matching-word neighbor shortlist limits. Generated chats remain browsable without crowding original-source answer traversal. RAG-011 indexes fourteen competing AI records first and checks original seeds and cross-source traversal.",
       "checks": [
-        "DEF-014",
-        "DEF-013"
+        "RAG-011",
+        "RAG-001",
+        "RAG-009"
       ],
       "paths": [
-        "app/src/main/java/ie/dory/pocket/DefectReporter.java",
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
-      ]
-    },
-    {
-      "number": 144,
-      "summary": "Bounded rotating acceptance receipt dispatch preserves per-request consent, avoids blocking newer receipts behind persistent failures, and rejects malformed stored payloads before network.",
-      "checks": [
-        "DEF-014",
-        "DEF-006"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/DefectReporter.java",
+        "app/src/main/java/ie/dory/pocket/LocalDocuments.java",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
       ]
     },
     {
       "number": 146,
-      "summary": "60 controlled faults including acceptance receipt retention across upgrades, ambiguous submission retry, and unsafe persisted body rejection.",
+      "summary": "62 controlled faults including original seed and matching-word neighbor shortlist starvation under real competing encrypted AI mentions.",
       "checks": [
-        "DEF-014"
+        "RAG-011"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
@@ -43,73 +31,73 @@
   "review": {
     "requirements": {
       "checks": [
-        "DEF-014",
-        "DEF-013"
+        "RAG-011",
+        "RAG-001"
       ],
-      "evidence": "42 requirements, 139 checks (115 smoke, 24 full-only), 197 links. DEF-014 maps to schedule, automatic reporting and privacy."
+      "evidence": "42 requirements, 140 checks (116 smoke, 24 full-only), 199 links; RAG-011 maps to GraphRAG and source scope."
     },
     "defects": {
       "checks": [
-        "DEF-014",
-        "DEF-013"
+        "RAG-011",
+        "RAG-001"
       ],
-      "evidence": "17 open device-pending issues. Address concrete missing acceptance receipt across version rollover and offline periods."
+      "evidence": "17 open device-pending issues; #142 graph candidates now pre-filtered, not merely rejected after limited candidate collection."
     },
     "adversarial": {
       "checks": [
-        "DEF-014",
-        "DEF-013"
+        "RAG-011",
+        "RAG-001"
       ],
-      "evidence": "60 controlled scenarios. DEF-014 tests old/new receipts, lost POST response, revoked consent and malformed payload refusal."
+      "evidence": "62 controlled scenarios; RAG-011 indexes fourteen competing generated sources before original graph evidence then verifies both seed and link retention."
     },
     "ai_quality": {
       "checks": [
-        "DEF-014",
-        "DEF-013"
+        "RAG-011",
+        "RAG-001"
       ],
-      "evidence": "No change to model behavior or ranking; reliable build-specific test delivery enables subsequent evidence based repairs."
+      "evidence": "Use existing original-source scope for graph seed and spelling candidate SQL; preserve source identity and no generated answers as independent evidence."
     },
     "resilience": {
       "checks": [
-        "DEF-014",
-        "DEF-013"
+        "RAG-011",
+        "RAG-001"
       ],
-      "evidence": "Store safe outbox with completed local receipt; migrate latest legacy results, retry lost receipts, compare pending body before removing after acknowledgement."
+      "evidence": "No schema, migration or key change; existing source scopes and final decrypted-source checks retained."
     },
     "performance": {
       "checks": [
-        "DEF-014",
-        "DEF-013"
+        "RAG-011",
+        "RAG-001"
       ],
-      "evidence": "No network on main; bounded rotating dispatch of four queued profiles per cycle on existing uploader."
+      "evidence": "Filter before bounded query limits, keeping existing seed and neighbor budgets; no new worker or full index rebuild."
     },
     "privacy": {
       "checks": [
-        "DEF-014",
-        "DEF-013"
+        "RAG-011",
+        "RAG-001"
       ],
-      "evidence": "Only generated source-free status IDs and numeric counts in queue, validate saved payload against exact format, guard consent and unchanged credentials on every request."
+      "evidence": "Only existing local keyed scope joins; no user data transmitted; isolated synthetic regression."
     },
     "usability": {
       "checks": [
-        "DEF-014",
-        "DEF-013"
+        "RAG-011",
+        "RAG-001"
       ],
-      "evidence": "Completed build evidence no longer disappears when updating offline; no new user step or interface."
+      "evidence": "Original graph links remain available under AI-source competition, while chat browsing remains unchanged."
     },
     "release": {
       "checks": [
-        "DEF-014",
-        "DEF-013"
+        "RAG-011",
+        "RAG-001"
       ],
-      "evidence": "Exact v115 stable release anchor. Signing and independent publication gates unchanged."
+      "evidence": "Exact v116 stable release anchor. Signing and independent publication gates unchanged."
     },
     "device_acceptance": {
       "checks": [
-        "DEF-014",
-        "DEF-013"
+        "RAG-011",
+        "RAG-001"
       ],
-      "evidence": "DEF-014 uses isolated SharedPreferences and simulated network, real installed receipt delivery still pending."
+      "evidence": "RAG-011 uses real encrypted isolated documents and production graph traversal. Phone execution and real source results still pending."
     }
   },
   "release_ready": true,
@@ -157,7 +145,7 @@
     {
       "number": 142,
       "state": "DEVICE_PENDING",
-      "evidence": "Original-source ranking, explicit scope and adversarial competing AI record test implemented; real phone model answer pending."
+      "evidence": "Apply existing keyed primary-source scope before GraphRAG seed, alias and matching-word neighbor shortlist limits. Generated chats remain browsable without crowding original-source answer traversal. RAG-011 indexes fourteen competing AI records first and checks original seeds and cross-source traversal. Physical verification pending."
     },
     {
       "number": 143,
@@ -177,7 +165,7 @@
     {
       "number": 146,
       "state": "DEVICE_PENDING",
-      "evidence": "60 controlled faults including acceptance receipt retention across upgrades, ambiguous submission retry, and unsafe persisted body rejection. Physical verification pending."
+      "evidence": "62 controlled faults including original seed and matching-word neighbor shortlist starvation under real competing encrypted AI mentions. Physical verification pending."
     },
     {
       "number": 147,
