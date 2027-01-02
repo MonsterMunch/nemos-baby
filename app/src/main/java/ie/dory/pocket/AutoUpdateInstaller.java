@@ -62,12 +62,21 @@ final class AutoUpdateInstaller {
         }catch(Exception e){abandon(c,id);throw e;}
         return id;
     }
+    static boolean recordSessionSuccess(SharedPreferences p,long code,int session){
+        if(code!=p.getLong("code",-1)||session!=p.getInt("session",-1)||code<=0||session<0)return false;
+        String status=p.getString("status","");
+        return ("COMMITTED".equals(status)||"PENDING_USER_ACTION".equals(status)||"INSTALLED".equals(status))&&p.edit().putBoolean("session_success",true).commit();
+    }
+    static boolean confirmInstalled(SharedPreferences p,long observed,boolean exactUpgrade){
+        return exactUpgrade&&observed==p.getLong("code",-1)&&p.getBoolean("session_success",false)&&p.edit().putString("status","INSTALLED").commit();
+    }
     static void reconcile(Context c){
         SharedPreferences p=state(c);String status=p.getString("status","");
         if(!"COMMITTED".equals(status)&&!"PENDING_USER_ACTION".equals(status))return;
         long code=p.getLong("code",-1);
         try{
-            if(UpdateEvidence.installed(c).getLongVersionCode()>=code)return;
+            PackageInfo actual=UpdateEvidence.installed(c);
+            if(actual.getLongVersionCode()>=code){confirmInstalled(p,actual.getLongVersionCode(),UpdateEvidence.exactUpgrade(c,actual)&&UpdateEvidence.identityPreserved(c,actual));return;}
             int id=p.getInt("session",-1);
             if(System.currentTimeMillis()-p.getLong("submitted_at",0)>600000L&&c.getPackageManager().getPackageInstaller().getSessionInfo(id)==null)failed(c,code);
         }catch(Exception ignored){}
@@ -82,6 +91,22 @@ final class AutoUpdateInstaller {
         catch(Exception e){failed(c,code);abandon(c,id);throw e;}
     }
     static void failed(Context c,long code){SharedPreferences p=state(c);int attempts=code==p.getLong("code",-1)?Math.max(1,p.getInt("attempts",0)):1;p.edit().putLong("code",code).putInt("attempts",attempts).putString("status","FAILED").putLong("retry_at",System.currentTimeMillis()+3600000L).commit();}
+    static boolean permissionNoticeDue(long installed,long offered,long notified){return offered>installed&&offered!=notified;}
+    static void notifyInstallPermission(Context c,long offered){
+        try{
+            long installed=UpdateEvidence.installed(c).getLongVersionCode();SharedPreferences p=state(c);
+            if(!permissionNoticeDue(installed,offered,p.getLong("permission_notified_code",-1)))return;
+            SharedPreferences qa=activityState(c);
+            DefectReporter.recordLifecycle(qa,Long.toString(installed),DefectReporter.Lifecycle.UPDATE_PERMISSION_REQUIRED);
+            BackgroundReceiptWorker.schedule(c,true);
+            NotificationManager nm=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);if(nm==null||!nm.areNotificationsEnabled())return;
+            String channel="orak-update-approval";nm.createNotificationChannel(new NotificationChannel(channel,"ORAK system update approval",NotificationManager.IMPORTANCE_DEFAULT));
+            Intent settings=new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+c.getPackageName()));
+            PendingIntent action=PendingIntent.getActivity(c,NOTICE+1,settings,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+            nm.notify(NOTICE+1,new Notification.Builder(c,channel).setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("ORAK update needs Android permission").setContentText("Allow ORAK to install signed updates in Android Settings.").setContentIntent(action).setAutoCancel(true).build());
+            p.edit().putLong("permission_notified_code",offered).commit();
+        }catch(Exception ignored){}
+    }
     static void showPendingApproval(Activity activity){
         Intent approval=pendingApproval;if(approval==null)return;
         if(!"PENDING_USER_ACTION".equals(state(activity).getString("status",""))) {pendingApproval=null;return;}

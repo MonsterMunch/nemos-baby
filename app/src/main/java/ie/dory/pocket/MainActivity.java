@@ -855,7 +855,7 @@ public final class MainActivity extends Activity {
         if(automaticInstallStaging||!automaticInstallIdle()||id!=p.getLong("apk_job",-1)||!UpdateEvidence.fresh(releaseVerifiedAt,SystemClock.elapsedRealtime(),code,cachedReleaseCode,updateChecking)||!AutoUpdateInstaller.mayAttempt(AutoUpdateInstaller.state(this),code,System.currentTimeMillis()))return;
         boolean permission=getPackageManager().canRequestPackageInstalls();
         if(!AutoUpdateInstaller.eligible(Build.VERSION.SDK_INT,getApplicationInfo().targetSdkVersion,p.getBoolean("auto_app_updates",true),permission,true)){
-            if(!permission)showUpdateState("Android install permission required",true);return;
+            if(!permission){showUpdateState("Android install permission required",true);AutoUpdateInstaller.notifyInstallPermission(this,code);}return;
         }
         String name=p.getString("apk_name","");File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
         if(dir==null||!name.equals("nemo-update-code"+code+".apk"))return;

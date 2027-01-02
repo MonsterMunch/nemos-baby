@@ -23,8 +23,9 @@ public final class BackgroundAcceptanceWorker extends Worker {
         wm.enqueueUniquePeriodicWork(PERIODIC,ExistingPeriodicWorkPolicy.KEEP,new PeriodicWorkRequest.Builder(BackgroundAcceptanceWorker.class,15,TimeUnit.MINUTES).setConstraints(constraints).build());
         if(immediate)wm.enqueueUniqueWork(IMMEDIATE,ExistingWorkPolicy.KEEP,new OneTimeWorkRequest.Builder(BackgroundAcceptanceWorker.class).setConstraints(constraints).build());
     }
-    static boolean due(String current,String interactive,String completed,boolean previouslyMissing,boolean modelAvailable,int attempts){
-        return !current.equals(interactive)&&(!current.equals(completed)||previouslyMissing&&modelAvailable)&&attempts<3;
+    static boolean due(String current,String completed,boolean previouslyMissing,boolean modelAvailable,int attempts){
+        // Interactive completion is not proof of the independent worker path.
+        return (!current.equals(completed)||previouslyMissing&&modelAvailable)&&attempts<3;
     }
     private static boolean enabled(SharedPreferences p,String version){return p.getBoolean("auto_selftest",true)&&!version.equals(p.getString("selftest_stop_version",""));}
     private static boolean charging(Context c){BatteryManager bm=(BatteryManager)c.getSystemService(Context.BATTERY_SERVICE);return bm!=null&&bm.isCharging();}
@@ -42,8 +43,8 @@ public final class BackgroundAcceptanceWorker extends Worker {
         File model=HeadlessQaEngine.verifiedCachedModel(c,p,slot);
         boolean full=false;
         String smoke="qa_headless_smoke_",regression="qa_headless_full_";
-        if(!due(version,p.getString("selftest_last_version_smoke",""),p.getString(smoke+"done",""),p.getBoolean(smoke+"missing",false),model!=null,attempts(p,smoke,version))){
-            if(!charging(c)||!p.getBoolean("auto_full_selftest",true)||!due(version,p.getString("selftest_last_version_full",""),p.getString(regression+"done",""),p.getBoolean(regression+"missing",false),model!=null,attempts(p,regression,version)))return Result.success();
+        if(!due(version,p.getString(smoke+"done",""),p.getBoolean(smoke+"missing",false),model!=null,attempts(p,smoke,version))){
+            if(!charging(c)||!p.getBoolean("auto_full_selftest",true)||!due(version,p.getString(regression+"done",""),p.getBoolean(regression+"missing",false),model!=null,attempts(p,regression,version)))return Result.success();
             full=true;
         }
         final boolean selectedFull=full;final String profile=full?"full":"smoke",prefix=full?regression:smoke;
@@ -54,9 +55,11 @@ public final class BackgroundAcceptanceWorker extends Worker {
         HeadlessQaEngine engine=null;
         BooleanSupplier cancelled=()->isStopped()||!enabled(p,version)||!BackgroundUpdateWorker.idle(c)||selectedFull&&!charging(c);
         try{
-            try{setForegroundAsync(foreground(c)).get(10,TimeUnit.SECONDS);}catch(Exception unavailable){return Result.retry();}
+            try{setForegroundAsync(foreground(c)).get(10,TimeUnit.SECONDS);}catch(Exception unavailable){DefectReporter.recordLifecycle(p,version,DefectReporter.Lifecycle.HEADLESS_FOREGROUND_DEFERRED);return Result.retry();}
             if(cancelled.getAsBoolean())return Result.success();
             if(!p.edit().putString(prefix+"version",version).putInt(prefix+"attempts",attempts(p,prefix,version)+1).putString(prefix+"partial","").commit())return Result.retry();
+            DefectReporter.recordLifecycle(p,version,full?DefectReporter.Lifecycle.HEADLESS_FULL_STARTED:DefectReporter.Lifecycle.HEADLESS_SMOKE_STARTED);
+            BackgroundReceiptWorker.schedule(c,true);
             if(model!=null){
                 engine=new HeadlessQaEngine(c,model,slot,threads,cancelled);
                 try{engine.start();}catch(Exception startup){engine.close();MainActivity.appLog(c.getFilesDir(),"Background native startup unavailable · "+startup.getClass().getSimpleName());}

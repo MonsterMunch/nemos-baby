@@ -24,7 +24,7 @@ public final class BackgroundReceiptWorker extends Worker {
     }
     @NonNull @Override public Result doWork(){
         Context c=getApplicationContext();
-        try{deliver(c,AutoUpdateInstaller.activityState(c));return Result.success();}
+        try{SharedPreferences p=AutoUpdateInstaller.activityState(c);String version=Long.toString(UpdateEvidence.installed(c).getLongVersionCode());DefectReporter.recordLifecycle(p,version,DefectReporter.Lifecycle.INSTALLED_OBSERVED);deliver(c,p);return Result.success();}
         catch(Exception e){MainActivity.appLog(c.getFilesDir(),"Background QA delivery deferred · "+e.getClass().getSimpleName());return Result.retry();}
     }
 }

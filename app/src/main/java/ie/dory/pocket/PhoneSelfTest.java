@@ -64,6 +64,7 @@ final class PhoneSelfTest {
         names.put("DEF-012","Concurrent reopened journals preserve failures and receipts");
         names.put("DEF-013","Public acceptance receipt reports only stable check results and retries safely");
         names.put("DEF-014","Completed acceptance receipts survive upgrade and retry");
+        names.put("DEF-015","Intermediate lifecycle receipts are safe, durable and not acceptance");
         names.put("DEV-001","Android native engine executable starts and returns build metadata");
         names.put("DEV-002","TinyASR native load and silent-audio rejection");
         names.put("DOC-001","Actual Android content-provider UTF-8 document import");
@@ -215,11 +216,11 @@ final class PhoneSelfTest {
         requirements.put("REQ-033","MIG-001 UPD-001 UPD-006 MIG-002".split(" "));
         requirements.put("REQ-034","UPD-002 UPD-003 UPD-004 UPD-005 UPD-008 UPD-010".split(" "));
         requirements.put("REQ-035","UPD-001 UPD-004 UPD-005 UPD-006 UPD-007 UPD-008 UPD-009 UPD-010 UPD-011".split(" "));
-        requirements.put("REQ-036","ISO-001 ISO-004 ISO-005 UI-010 DEF-013 DEF-014 UPD-009 UPD-011 ISO-006".split(" "));
+        requirements.put("REQ-036","ISO-001 ISO-004 ISO-005 UI-010 DEF-013 DEF-014 UPD-009 UPD-011 ISO-006 DEF-015".split(" "));
         requirements.put("REQ-037","DEF-001 DEF-007 DEF-012".split(" "));
-        requirements.put("REQ-038","DEF-004 DEF-005 DEF-006 UPD-007 DEF-009 DEF-013 DEF-014".split(" "));
+        requirements.put("REQ-038","DEF-004 DEF-005 DEF-006 UPD-007 DEF-009 DEF-013 DEF-014 DEF-015".split(" "));
         requirements.put("REQ-039","DEF-003 DEF-008 DEF-009 DEF-011".split(" "));
-        requirements.put("REQ-040","DEF-002 DEF-010 DEF-011 DEF-013 DEF-014".split(" "));
+        requirements.put("REQ-040","DEF-002 DEF-010 DEF-011 DEF-013 DEF-014 DEF-015".split(" "));
         requirements.put("REQ-041","TTS-001 TTS-002 TTS-003".split(" "));
         requirements.put("REQ-042","UI-007 UI-008 UI-009 UI-001".split(" "));
         REQUIREMENT_CHECKS=Collections.unmodifiableMap(requirements);
@@ -413,6 +414,11 @@ final class PhoneSelfTest {
             SharedPreferences fixture=context.getSharedPreferences("orak-qa-autoupdate",Context.MODE_PRIVATE);fixture.edit().clear().commit();
             try{require(AutoUpdateInstaller.mayAttempt(fixture,123,0),"fresh release refused");fixture.edit().putLong("code",123).putString("status","PENDING_USER_ACTION").commit();require(!AutoUpdateInstaller.mayAttempt(fixture,123,100000),"duplicate system approval submitted");
                 fixture.edit().putString("status","FAILED").putLong("retry_at",1000).putInt("attempts",2).commit();require(!AutoUpdateInstaller.mayAttempt(fixture,123,999)&&AutoUpdateInstaller.mayAttempt(fixture,123,1000),"retry backoff not respected");fixture.edit().putInt("attempts",3).commit();require(!AutoUpdateInstaller.mayAttempt(fixture,123,100000)&&AutoUpdateInstaller.mayAttempt(fixture,124,100000),"retry bound or new version handling incorrect");
+                fixture.edit().putString("status","COMMITTED").putInt("session",17).putBoolean("session_success",false).commit();
+                require(!AutoUpdateInstaller.recordSessionSuccess(fixture,123,18)&&!AutoUpdateInstaller.recordSessionSuccess(fixture,124,17),"wrong version or session accepted");
+                require(AutoUpdateInstaller.recordSessionSuccess(fixture,123,17)&&fixture.getBoolean("session_success",false),"correlated success lost before metadata visibility");
+                require(!AutoUpdateInstaller.confirmInstalled(fixture,122,true)&&!AutoUpdateInstaller.confirmInstalled(fixture,123,false)&&"COMMITTED".equals(fixture.getString("status","")),"early callback credited as installation");
+                require(AutoUpdateInstaller.confirmInstalled(fixture,123,true)&&"INSTALLED".equals(fixture.getString("status","")),"later exact installed version not reconciled");
             }finally{fixture.edit().clear().commit();}
         });
         check("UPD-010","Independent update worker idle and release selection",()->{
@@ -420,14 +426,16 @@ final class PhoneSelfTest {
             require(!BackgroundUpdateWorker.headlessIdle(true,false,false,false,true,true)&&!BackgroundUpdateWorker.headlessIdle(false,true,false,false,true,true),"Activity or staged session did not exclude worker");
             require(!BackgroundUpdateWorker.headlessIdle(false,false,true,false,true,true)&&!BackgroundUpdateWorker.headlessIdle(false,false,false,true,true,true),"recording or scheduled backup did not exclude worker");
             require(!BackgroundUpdateWorker.headlessIdle(false,false,false,false,false,true)&&!BackgroundUpdateWorker.headlessIdle(false,false,false,false,true,false),"unsafe thermal or battery state did not exclude worker");
+            require(AutoUpdateInstaller.permissionNoticeDue(117,118,-1)&&!AutoUpdateInstaller.permissionNoticeDue(117,118,118)&&!AutoUpdateInstaller.permissionNoticeDue(118,118,-1),"Android permission notice was stale or duplicated");
             require(BackgroundUpdateWorker.offerCurrent(117,118,117,117)&&!BackgroundUpdateWorker.offerCurrent(117,117,117,117)&&!BackgroundUpdateWorker.offerCurrent(117,118,119,117)&&!BackgroundUpdateWorker.offerCurrent(117,118,117,119),"headless updater accepted stale or non-newer release");
         });
         check("ISO-006","Bounded independent acceptance and asset retry",()->{
-            require(BackgroundAcceptanceWorker.due("118","117","117",false,true,0),"new version refused");
-            require(!BackgroundAcceptanceWorker.due("118","118","117",false,true,0),"completed interactive profile rerun");
-            require(!BackgroundAcceptanceWorker.due("118","","118",false,true,0),"completed independent profile rerun");
-            require(!BackgroundAcceptanceWorker.due("118","","118",true,false,1)&&BackgroundAcceptanceWorker.due("118","","118",true,true,1),"asset availability retry incorrect");
-            require(!BackgroundAcceptanceWorker.due("118","","",false,true,3),"repeated interruption not bounded");
+            require(BackgroundAcceptanceWorker.due("118","117",false,true,0),"new version refused");
+            // Only independent completion suppresses this profile; interactive completion is deliberately not input.
+            require(BackgroundAcceptanceWorker.due("118","",false,true,0),"missing independent receipt suppressed");
+            require(!BackgroundAcceptanceWorker.due("118","118",false,true,0),"completed independent profile rerun");
+            require(!BackgroundAcceptanceWorker.due("118","118",true,false,1)&&BackgroundAcceptanceWorker.due("118","118",true,true,1),"asset availability retry incorrect");
+            require(!BackgroundAcceptanceWorker.due("118","",false,true,3),"repeated interruption not bounded");
         });
         check("UPD-011","Actual independent installed-version acceptance",()->{
             needs(BackgroundAcceptanceWorker.running,"independent worker not executing this profile");
@@ -1685,6 +1693,30 @@ final class PhoneSelfTest {
                     require(posts[0]==4&&!reopened.contains("qa_pending_118_smoke_headless")&&!reopened.contains("qa_pending_118_smoke"),"same-version independent and interactive receipts not both delivered");
                     measured("FAULTS 3/3: upgrade retention, ambiguous retry, unsafe persisted body; consent guarded");
                 }finally{pending.edit().clear().commit();}
+            });
+            check("DEF-015","Intermediate lifecycle receipts are safe, durable and not acceptance",()->{
+                SharedPreferences state=context.getSharedPreferences("orak-qa-lifecycle-outbox",Context.MODE_PRIVATE);require(state.edit().clear().commit(),"lifecycle fixture reset failed");
+                try{
+                    require(!DefectReporter.recordLifecycle(state,"PRIVATE_MARKER",DefectReporter.Lifecycle.PACKAGE_REPLACED),"unsafe version accepted");
+                    require(DefectReporter.recordLifecycle(state,"122",DefectReporter.Lifecycle.PACKAGE_REPLACED)&&DefectReporter.recordLifecycle(state,"122",DefectReporter.Lifecycle.HEADLESS_SMOKE_STARTED),"lifecycle evidence not queued");
+                    state.edit().putBoolean("qa_lifecycle_122_PRIVATE_MARKER",false).commit();
+                    JSONArray comments=new JSONArray();int[] posts={0};boolean[] consent={false};
+                    DefectReporter.Transport remote=(url,method,payload)->{
+                        require(url.startsWith("https://api.github.com/repos/MonsterMunch/orak/issues/141/comments"),"unexpected lifecycle destination");
+                        if(method.equals("GET"))return comments.toString();
+                        String body=payload.getString("body");require(!body.contains("PRIVATE_MARKER")&&!body.contains("ORAK-QA-")&&body.contains("no completed acceptance claimed"),"unsafe or misleading lifecycle evidence");
+                        JSONObject receipt=new JSONObject().put("id",++posts[0]).put("body",body);comments.put(receipt);
+                        if(posts[0]==1)throw new IOException("lost POST response");
+                        return receipt.toString();
+                    };
+                    DefectReporter.flushLifecycle(state,DefectReporter.consentGuard(()->consent[0],remote));require(posts[0]==0,"revoked consent allowed lifecycle delivery");
+                    consent[0]=true;
+                    try{DefectReporter.flushLifecycle(state,DefectReporter.consentGuard(()->consent[0],remote));throw new AssertionError("ambiguous response credited");}catch(IOException expected){}
+                    DefectReporter.flushLifecycle(state,remote);
+                    require(posts[0]==2&&state.getBoolean("qa_lifecycle_122_PACKAGE_REPLACED",false)&&state.getBoolean("qa_lifecycle_122_HEADLESS_SMOKE_STARTED",false),"lifecycle receipt lost or duplicated");
+                    require(DefectReporter.recordLifecycle(state,"122",DefectReporter.Lifecycle.PACKAGE_REPLACED),"repeat checkpoint rejected");
+                    DefectReporter.flushLifecycle(state,remote);require(posts[0]==2,"acknowledged lifecycle event was requeued");
+                }finally{state.edit().clear().commit();}
             });
             check("DEF-013","Public acceptance receipt reports only stable check results and retries safely",()->{
                 String report="RAG-001 Synthetic: PASS (FAULTS 2/2: PRIVATE_MARKER) · 1ms\nCHAT-011 Synthetic: BLOCKED (PRIVATE_MARKER) · 1ms\nUI-003 Synthetic: FAIL (PRIVATE_MARKER) · 2ms\nSYS-003 Harness: FAIL (PRIVATE_MARKER) · 3ms\n";

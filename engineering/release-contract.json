@@ -1,125 +1,48 @@
 {
   "schema": 1,
-  "previous_release": "android-build-117",
+  "previous_release": "android-build-122",
   "issues": [
     {
-      "number": 152,
-      "summary": "Fix stale dashboard controlled-fault catalogue expectation and exercise stale, malformed, full-only and fully measured cases.",
+      "number": 153,
+      "summary": "Independent smoke/full completion is no longer suppressed by an interactive result; publish durable and source-free startup/foreground-denial checkpoints independently of final acceptance.",
       "checks": [
-        "UI-010"
+        "ISO-006",
+        "UPD-011",
+        "DEF-015"
       ],
       "paths": [
+        "app/src/main/java/ie/dory/pocket/BackgroundAcceptanceWorker.java",
+        "app/src/main/java/ie/dory/pocket/BackgroundReceiptWorker.java",
+        "app/src/main/java/ie/dory/pocket/DefectReporter.java",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
       ]
     },
     {
-      "number": 133,
-      "summary": "Retain strict 30s first-content deadline, protect visible-started acceptance with foreground service, retire stalled headless native child and retry boundedly; release idle transport resources. Add early, late and consecutive native inference checks. Actual recurrence root cause remains device-pending.",
-      "checks": [
-        "LLM-006",
-        "LLM-001",
-        "LLM-007"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/GenerationService.java",
-        "app/src/main/java/ie/dory/pocket/HeadlessQaEngine.java"
-      ]
-    },
-    {
-      "number": 154,
-      "summary": "Protect scoped direct BM25 evidence in the answer budget, prevent scope-control wording from dominating ranking, and stop forced graph-slot eviction. Original top-three check retained and tightened with single-result direct-evidence regression.",
-      "checks": [
-        "RAG-004"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "app/src/main/java/ie/dory/pocket/LocalDocuments.java"
-      ]
-    },
-    {
-      "number": 155,
-      "summary": "Protect scoped direct BM25 evidence in the answer budget, prevent scope-control wording from dominating ranking, and stop forced graph-slot eviction. Original top-three check retained and tightened with single-result direct-evidence regression.",
-      "checks": [
-        "TUT-009"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "app/src/main/java/ie/dory/pocket/LocalDocuments.java"
-      ]
-    },
-    {
-      "number": 141,
-      "summary": "Record current version 117 automatic failure evidence and enhance requirements-linked onboard regression; withhold publication while background execution and product fixes remain open.",
-      "checks": [
-        "UI-010",
-        "LLM-006",
-        "RAG-004",
-        "TUT-009"
-      ],
-      "paths": [
-        "engineering/release-contract.json"
-      ]
-    },
-    {
-      "number": 153,
-      "summary": "Independent installed-version background acceptance with local native engine, bounded interruption/asset retry and durable source-free receipt; actual device execution remains pending.",
-      "checks": [
-        "UPD-009",
-        "DEF-013",
-        "DEF-014",
-        "ISO-005",
-        "UPD-011",
-        "ISO-006"
-      ],
-      "paths": [
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
-        "app/src/main/java/ie/dory/pocket/BackgroundReceiptWorker.java",
-        "app/src/main/AndroidManifest.xml",
-        "app/src/main/java/ie/dory/pocket/BackgroundAcceptanceWorker.java",
-        "app/src/main/java/ie/dory/pocket/HeadlessQaEngine.java",
-        "app/src/main/java/ie/dory/pocket/MarkdownRenderer.java",
-        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "app/src/main/java/ie/dory/pocket/BackgroundUpdateWorker.java",
-        "app/src/main/java/ie/dory/pocket/AutoUpdateResultReceiver.java",
-        "app/src/main/java/ie/dory/pocket/DefectReporter.java"
-      ]
-    },
-    {
       "number": 156,
-      "summary": "Independent installed-version background acceptance with local native engine, bounded interruption/asset retry and durable source-free receipt; actual device execution remains pending.",
+      "summary": "Persist matched installer success before metadata visibility; reconcile actual expected signed package, and notify once about an Android install-permission prerequisite when a newer release exists.",
       "checks": [
         "UPD-008",
         "UPD-009",
         "UPD-010",
-        "UPD-011",
-        "ISO-006"
+        "DEF-015"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/AutoUpdateInstaller.java",
         "app/src/main/java/ie/dory/pocket/AutoUpdateResultReceiver.java",
+        "app/src/main/java/ie/dory/pocket/BackgroundUpdateWorker.java",
         "app/src/main/java/ie/dory/pocket/MainActivity.java",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
-        "app/src/main/AndroidManifest.xml",
-        "engineering/release-contract.json",
-        "app/src/main/java/ie/dory/pocket/BackgroundUpdateWorker.java",
-        "app/src/main/java/ie/dory/pocket/ScheduledBackup.java",
-        "app/src/main/java/ie/dory/pocket/BackgroundAcceptanceWorker.java",
-        "app/src/main/java/ie/dory/pocket/HeadlessQaEngine.java",
-        "app/src/main/java/ie/dory/pocket/MarkdownRenderer.java",
         "app/src/main/java/ie/dory/pocket/DefectReporter.java"
       ]
     },
     {
-      "number": 140,
-      "summary": "Protect original lexical answers from displacement by graph-only candidates; keep tutorial top-three source evidence acceptance.",
+      "number": 141,
+      "summary": "Add an isolated transport test of lifecycle receipt durability, consent revocation, ambiguous POST and public allowlist. Lifecycle evidence is not a completed QA result.",
       "checks": [
-        "TUT-009",
-        "RAG-004"
+        "DEF-015"
       ],
       "paths": [
-        "app/src/main/java/ie/dory/pocket/LocalDocuments.java",
+        "engineering/release-contract.json",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
       ]
     }
@@ -127,147 +50,116 @@
   "review": {
     "requirements": {
       "checks": [
-        "UI-010",
-        "LLM-006",
-        "RAG-004",
-        "TUT-009",
+        "ISO-006",
         "UPD-008",
         "UPD-009",
         "UPD-010",
         "UPD-011",
-        "ISO-006",
-        "LLM-007"
+        "DEF-015"
       ],
-      "evidence": "42 requirements, 147 checks, 123 smoke, 24 full-only, 210 links."
+      "evidence": "42 requirements, 148 checks, 124 smoke, 24 full-only, 213 mappings; all requirements have at least three checks."
     },
     "defects": {
       "checks": [
-        "UI-010",
-        "LLM-006",
-        "RAG-004",
-        "TUT-009",
+        "ISO-006",
         "UPD-008",
         "UPD-009",
+        "UPD-010",
         "UPD-011",
-        "ISO-006",
-        "LLM-007"
+        "DEF-015"
       ],
-      "evidence": "V117 smoke 109 PASS/4 FAIL/27 NoRun. Candidate fixes for four observed failures, headless background acceptance and signed updater implemented. No physical verification or closure."
+      "evidence": "Same-version interactive completion suppresses independent acceptance in v122; callback metadata ordering can lose success, and absent install permission silently prevents unattended installation. Candidate fixes await CI and device."
     },
     "adversarial": {
       "checks": [
-        "UI-010",
-        "LLM-006",
-        "RAG-004",
-        "TUT-009",
+        "ISO-006",
         "UPD-008",
         "UPD-009",
+        "UPD-010",
         "UPD-011",
-        "ISO-006",
-        "LLM-007"
+        "DEF-015"
       ],
-      "evidence": "Dashboard rejects malformed and stale fault receipts, excludes full-only cases in smoke, and checks complete catalogue credit. Answer ranking reserves the strongest scoped BM25 original and no longer forces graph expansion to displace direct evidence; no raw source reporting."
+      "evidence": "ISO-006 preserves bounded retries and independent completion; UPD-008 rejects wrong session/version and premature success; DEF-015 rejects unsafe version, verifies opt-out and lost POST deduplication."
     },
     "ai_quality": {
       "checks": [
-        "UI-010",
-        "LLM-006",
-        "RAG-004",
-        "TUT-009",
-        "UPD-011",
         "ISO-006",
-        "LLM-007"
+        "UPD-008",
+        "UPD-009",
+        "UPD-010",
+        "UPD-011",
+        "DEF-015"
       ],
-      "evidence": "Before and after workload arithmetic has independent strict deadline; coffee paraphrase and source-scope retrieval preserve original acceptance. Answer ranking reserves the strongest scoped BM25 original and no longer forces graph expansion to displace direct evidence; no raw source reporting."
+      "evidence": "Existing strict inference and retrieval acceptance from v122 unchanged; no result softened by lifecycle changes."
     },
     "resilience": {
       "checks": [
-        "UI-010",
-        "LLM-006",
-        "RAG-004",
-        "TUT-009",
+        "ISO-006",
         "UPD-008",
         "UPD-009",
         "UPD-010",
         "UPD-011",
-        "ISO-006",
-        "LLM-007"
+        "DEF-015"
       ],
-      "evidence": "No longer hardcode outdated dashboard totals; maintain strict status and model deadline rather than masking failures using a retry. Persist session result and bounded failed attempts; background report outbox uses unique network work. WorkManager background update reuses the durable existing download queue; guarded against activity and backup overlap. Independent worker defers during activity/native/installer overlap; exact installed-version receipt, bounded crash retries; foreground yield does not consume attempt. Native timeout retirement and foreground protection; preserve exact failure and retry boundedly."
+      "evidence": "Independent completion and install-success correlation are version-specific; durable idempotent lifecycle events use existing receipt worker and consent guarded transport."
     },
     "performance": {
       "checks": [
-        "UI-010",
-        "LLM-006",
-        "RAG-004",
-        "TUT-009",
-        "UPD-008",
-        "UPD-009",
-        "UPD-011",
         "ISO-006",
-        "LLM-007"
-      ],
-      "evidence": "One independent native engine at a time; thermal/battery/charging gates and foreground yield; no new model download. Answer ranking reserves the strongest scoped BM25 original and no longer forces graph expansion to displace direct evidence; no raw source reporting."
-    },
-    "privacy": {
-      "checks": [
-        "UI-010",
-        "LLM-006",
-        "RAG-004",
-        "TUT-009",
-        "UPD-008",
-        "UPD-009",
-        "UPD-011",
-        "ISO-006",
-        "LLM-007"
-      ],
-      "evidence": "Only synthetic local fixtures and source-free acceptance counts reach GitHub. No personal data introduced. Validate signed release SHA, bytes, official source, package and signer; metadata only. Headless model checks use isolated fixtures and source-free outbox. Answer ranking reserves the strongest scoped BM25 original and no longer forces graph expansion to displace direct evidence; no raw source reporting. Same-version headless and interactive safe receipt durable separately."
-    },
-    "usability": {
-      "checks": [
-        "UI-010",
-        "LLM-006",
-        "RAG-004",
-        "TUT-009",
-        "UPD-008",
-        "UPD-009",
-        "UPD-011",
-        "ISO-006",
-        "LLM-007"
-      ],
-      "evidence": "Retain accurate dashboard counts while catalogue expands and preserve evidence for current build."
-    },
-    "release": {
-      "checks": [
-        "UI-010",
-        "LLM-006",
-        "RAG-004",
-        "TUT-009",
-        "UPD-008",
-        "UPD-009",
-        "UPD-011",
-        "ISO-006",
-        "LLM-007"
-      ],
-      "evidence": "Previous stable release android-build-117; publication blocked until outstanding implementation and regression fixes are complete."
-    },
-    "device_acceptance": {
-      "checks": [
-        "UI-010",
-        "LLM-006",
-        "RAG-004",
-        "TUT-009",
         "UPD-008",
         "UPD-009",
         "UPD-010",
         "UPD-011",
-        "ISO-006",
-        "LLM-007"
+        "DEF-015"
       ],
-      "evidence": "All enhanced checks execute automatically on the installed phone; no developer device run and no claim of pass. UPD-009 requires real installer success, no system approval and replacement checkpoint; not a simulated acceptance. Headless update worker policy synthetic check is not actual installation. Full headless acceptance remains outstanding."
+      "evidence": "Only bounded once-per-version/event notifications and lifecycle comments; one independent smoke/full profile per version, with bounded asset retry. No continuous native execution or added polling cadence."
+    },
+    "privacy": {
+      "checks": [
+        "ISO-006",
+        "UPD-008",
+        "UPD-009",
+        "UPD-010",
+        "UPD-011",
+        "DEF-015"
+      ],
+      "evidence": "Lifecycle wire body is reconstructed from fixed enum and validated numeric version; no exception text, sources, model output, credentials or logs included."
+    },
+    "usability": {
+      "checks": [
+        "ISO-006",
+        "UPD-008",
+        "UPD-009",
+        "UPD-010",
+        "UPD-011",
+        "DEF-015"
+      ],
+      "evidence": "If Android permission is required for newer signed release, notify once and open only Android settings; ordinary app use does not suppress background acceptance."
+    },
+    "release": {
+      "checks": [
+        "ISO-006",
+        "UPD-008",
+        "UPD-009",
+        "UPD-010",
+        "UPD-011",
+        "DEF-015"
+      ],
+      "evidence": "v122 stable remains current; follow-up held pending phone receipt, consolidated CI publication only after actual evidence or precisely documented blocked installation."
+    },
+    "device_acceptance": {
+      "checks": [
+        "ISO-006",
+        "UPD-008",
+        "UPD-009",
+        "UPD-010",
+        "UPD-011",
+        "DEF-015"
+      ],
+      "evidence": "v117 latest completed receipt, 109 PASS/4 FAIL/27 NoRun. v122 published, no completed device receipt yet. No closure without exact installed-version evidence."
     }
   },
-  "release_ready": true,
+  "release_ready": false,
   "backlog": [
     {
       "number": 133,
@@ -312,7 +204,7 @@
     {
       "number": 141,
       "state": "DEVICE_PENDING",
-      "evidence": "All observed v117 failures have candidate fixes or mitigation; exact installed-version background receipts, outbox, and isolated tests now implemented. Physical acceptance pending."
+      "evidence": "All observed v117 failures have candidate fixes or mitigation; exact installed-version background receipts, outbox, and isolated tests now implemented. Physical acceptance pending. Follow-up source correction for independent scheduling, install callback order and lifecycle diagnostics prepared; v122 actual receipt still pending."
     },
     {
       "number": 142,
@@ -367,7 +259,7 @@
     {
       "number": 153,
       "state": "DEVICE_PENDING",
-      "evidence": "Headless acceptance and signed background updater implemented; actual independent installed-version receipt, Android install authorization and UI-only check coverage remain device-pending. Some hardware or live UI checks remain conditional; no claim of actual automatic execution or approval-free install until phone receipt."
+      "evidence": "Headless acceptance and signed background updater implemented; actual independent installed-version receipt, Android install authorization and UI-only check coverage remain device-pending. Some hardware or live UI checks remain conditional; no claim of actual automatic execution or approval-free install until phone receipt. Follow-up source correction for independent scheduling, install callback order and lifecycle diagnostics prepared; v122 actual receipt still pending."
     },
     {
       "number": 154,
@@ -382,7 +274,7 @@
     {
       "number": 156,
       "state": "DEVICE_PENDING",
-      "evidence": "Headless acceptance and signed background updater implemented; actual independent installed-version receipt, Android install authorization and UI-only check coverage remain device-pending. Some hardware or live UI checks remain conditional; no claim of actual automatic execution or approval-free install until phone receipt."
+      "evidence": "Headless acceptance and signed background updater implemented; actual independent installed-version receipt, Android install authorization and UI-only check coverage remain device-pending. Some hardware or live UI checks remain conditional; no claim of actual automatic execution or approval-free install until phone receipt. Follow-up source correction for independent scheduling, install callback order and lifecycle diagnostics prepared; v122 actual receipt still pending."
     }
   ]
 }

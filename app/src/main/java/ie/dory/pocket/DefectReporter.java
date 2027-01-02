@@ -154,7 +154,7 @@ final class DefectReporter {
         seedAcceptanceOutbox(state);
         String encrypted=prefs.getString("token",""),credential=token();
         Transport guarded=consentGuard(()->enabled()&&encrypted.equals(prefs.getString("token","")),(url,method,payload)->request(url,method,payload,credential));
-        flushAcceptanceOutbox(state,guarded);
+        try{flushAcceptanceOutbox(state,guarded);}finally{flushLifecycle(state,guarded);}
     }
     static void flushAcceptanceOutbox(SharedPreferences state,Transport transport)throws Exception{
         int attempts=0,failures=0;
@@ -175,6 +175,34 @@ final class DefectReporter {
             }catch(ConsentRevoked stopped){return;}catch(Exception failure){failures++;}
         }
         if(failures>0)throw new IOException("One or more QA receipts deferred");
+    }
+    /** Source-free intermediate evidence; never a completed acceptance or a PASS. */
+    enum Lifecycle { PACKAGE_REPLACED, INSTALLED_OBSERVED, HEADLESS_SMOKE_STARTED, HEADLESS_FULL_STARTED, HEADLESS_FOREGROUND_DEFERRED, UPDATE_PERMISSION_REQUIRED }
+    private static String lifecycleKey(String version,Lifecycle event){return "qa_lifecycle_"+version+"_"+event.name();}
+    static boolean recordLifecycle(SharedPreferences state,String version,Lifecycle event){
+        if(!version.matches("[0-9]{1,12}")||event==null)return false;
+        String key=lifecycleKey(version,event);
+        synchronized(ACCEPTANCE_LOCK){return state.contains(key)||state.edit().putBoolean(key,false).commit();}
+    }
+    static void flushLifecycle(SharedPreferences state,Transport transport)throws Exception{
+        int sent=0,failed=0;
+        Map<String,?> snapshot=state.getAll();
+        List<String> keys=new ArrayList<>(snapshot.keySet());Collections.sort(keys);
+        for(String key:keys){
+            if(!key.matches("qa_lifecycle_[0-9]{1,12}_[A-Z_]+")||!Boolean.FALSE.equals(snapshot.get(key)))continue;
+            String[] parts=key.split("_",4);String version=parts[2];Lifecycle event;
+            try{event=Lifecycle.valueOf(parts[3]);}catch(IllegalArgumentException unsafe){continue;}
+            if(sent++>=4)break;
+            String marker="ORAK-LIFECYCLE-"+version+"-"+event.name(),endpoint=REPO+"/issues/141/comments";
+            String body=marker+"\n\nInstalled version: "+version+"\nEvent: "+event.name()+"\nLifecycle checkpoint only; no completed acceptance claimed.";
+            try{
+                JSONArray comments=new JSONArray(transport.request(endpoint+"?per_page=100&sort=created&direction=desc","GET",null));boolean found=false;
+                for(int n=0;n<comments.length();n++)if(marked(comments.getJSONObject(n),marker)){found=true;break;}
+                if(!found){JSONObject receipt=new JSONObject(transport.request(endpoint,"POST",new JSONObject().put("body",body)));if(receipt.optLong("id")<=0||!marked(receipt,marker))throw new IOException("Lifecycle receipt not confirmed");}
+                synchronized(ACCEPTANCE_LOCK){if(!state.edit().putBoolean(key,true).commit())throw new IOException("Lifecycle acknowledgement failed");}
+            }catch(ConsentRevoked stopped){return;}catch(Exception error){failed++;}
+        }
+        if(failed>0)throw new IOException("Lifecycle receipts deferred");
     }
     private static String acceptanceMarker(String version,boolean full,String body)throws Exception{
         byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(body.getBytes(StandardCharsets.UTF_8));

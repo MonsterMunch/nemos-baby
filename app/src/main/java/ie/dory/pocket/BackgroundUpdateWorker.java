@@ -57,10 +57,11 @@ public final class BackgroundUpdateWorker extends Worker {
         Context c=getApplicationContext();SharedPreferences p=AutoUpdateInstaller.activityState(c);
         synchronized(LOCK){int staged=-1;long code=-1;
             try{
-                if(isStopped()||!allowed(c,p))return Result.success();
+                if(isStopped()||!p.getBoolean("auto_app_updates",true)||!idle(c)||BackgroundAcceptanceWorker.running)return Result.success();
                 AutoUpdateInstaller.reconcile(c);
                 MainActivity.ReleaseChoice release=newest(c);code=release.code;
                 if(release.url==null||isStopped())return Result.success();
+                if(!c.getPackageManager().canRequestPackageInstalls()){AutoUpdateInstaller.notifyInstallPermission(c,code);return Result.success();}
                 DownloadManager dm=(DownloadManager)c.getSystemService(Context.DOWNLOAD_SERVICE);if(dm==null)return Result.retry();
                 File dir=c.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);if(dir==null)return Result.retry();
                 String fileName="nemo-update-code"+code+".apk";File apk=new File(dir,fileName);
