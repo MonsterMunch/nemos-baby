@@ -18,6 +18,7 @@ public final class BackgroundUpdateWorker extends Worker {
     private static final Object LOCK=new Object();
     static final Object ACTIVITY_GATE=new Object();
     private static volatile boolean activityAlive, activityStaging;
+    private static volatile boolean workerStaging;
     static void activityStarted(){synchronized(ACTIVITY_GATE){activityAlive=true;}}
     static void activityStopped(){synchronized(ACTIVITY_GATE){activityAlive=false;}}
     static void activityStaging(boolean active){activityStaging=active;}
@@ -29,9 +30,9 @@ public final class BackgroundUpdateWorker extends Worker {
         if(immediate)wm.enqueueUniqueWork(IMMEDIATE,ExistingWorkPolicy.KEEP,new OneTimeWorkRequest.Builder(BackgroundUpdateWorker.class).setConstraints(constraints).build());
     }
     public BackgroundUpdateWorker(@NonNull Context c,@NonNull WorkerParameters p){super(c,p);}
-    private static boolean idle(Context c){
+    static boolean idle(Context c){
         BatteryManager bm=(BatteryManager)c.getSystemService(Context.BATTERY_SERVICE);PowerManager pm=(PowerManager)c.getSystemService(Context.POWER_SERVICE);
-        return headlessIdle(activityAlive,activityStaging,MeetingService.active||MeetingService.finishing,ScheduledBackup.running,pm!=null&&pm.getCurrentThermalStatus()<PowerManager.THERMAL_STATUS_SEVERE,bm!=null&&bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)>=20);
+        return headlessIdle(activityAlive,activityStaging||workerStaging,MeetingService.active||MeetingService.finishing,ScheduledBackup.running,pm!=null&&pm.getCurrentThermalStatus()<PowerManager.THERMAL_STATUS_SEVERE,bm!=null&&bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)>=20);
     }
     static boolean offerCurrent(long installed,long selected,long known,long queued){return selected>installed&&UpdateEvidence.nonRegressing(selected,known,queued);}
     private static MainActivity.ReleaseChoice newest(Context c)throws Exception{
@@ -46,7 +47,7 @@ public final class BackgroundUpdateWorker extends Worker {
         }finally{conn.disconnect();}
     }
     private static boolean allowed(Context c,SharedPreferences p){
-        return AutoUpdateInstaller.eligible(Build.VERSION.SDK_INT,c.getApplicationInfo().targetSdkVersion,p.getBoolean("auto_app_updates",true),c.getPackageManager().canRequestPackageInstalls(),idle(c));
+        return AutoUpdateInstaller.eligible(Build.VERSION.SDK_INT,c.getApplicationInfo().targetSdkVersion,p.getBoolean("auto_app_updates",true),c.getPackageManager().canRequestPackageInstalls(),idle(c)&&!BackgroundAcceptanceWorker.running);
     }
     private static int status(DownloadManager dm,long id){
         try(Cursor cursor=dm.query(new DownloadManager.Query().setFilterById(id))){return cursor!=null&&cursor.moveToFirst()?cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)):DownloadManager.STATUS_FAILED;}
@@ -78,17 +79,18 @@ public final class BackgroundUpdateWorker extends Worker {
                         return Result.success();
                     }
                     if(status(dm,old)!=DownloadManager.STATUS_SUCCESSFUL||!p.getBoolean("apk_auto",false)||!fileName.equals(p.getString("apk_name","")))return Result.success();
-                    job=old;
+                    job=old;workerStaging=true;
                 }
                 staged=AutoUpdateInstaller.stage(c,apk,code);
                 synchronized(ACTIVITY_GATE){
+                    workerStaging=false;
                     if(isStopped()||!allowed(c,p)||!UpdateEvidence.stillCurrent(job,code,p.getLong("apk_job",-1),p.getLong("apk_code",-1),p.getLong("latest_published_code",-1)))return Result.success();
                     AutoUpdateInstaller.commit(c,staged,code);staged=-1;
                 }
                 return Result.success();
             }catch(SecurityException ex){if(code>0)AutoUpdateInstaller.failed(c,code);MainActivity.appLog(c.getFilesDir(),"Background update rejected");return Result.success();}
             catch(Exception ex){if(code>0&&staged>=0)AutoUpdateInstaller.failed(c,code);MainActivity.appLog(c.getFilesDir(),"Background update deferred · "+ex.getClass().getSimpleName());return Result.retry();}
-            finally{if(staged>=0)AutoUpdateInstaller.abandon(c,staged);}
+            finally{workerStaging=false;if(staged>=0)AutoUpdateInstaller.abandon(c,staged);}
         }
     }
 }

@@ -132,6 +132,11 @@ final class DefectReporter {
         String body=PhoneSelfTest.publicAcceptanceReceipt(version,full,report);
         synchronized(ACCEPTANCE_LOCK){seedAcceptanceOutbox(state);return completed.putString(acceptanceKey(version,full),body).commit();}
     }
+    /** Never let a later interactive receipt overwrite undelivered independent execution evidence. */
+    static boolean commitHeadlessAcceptance(SharedPreferences state,SharedPreferences.Editor completed,String version,boolean full,String report)throws Exception{
+        String body=PhoneSelfTest.publicAcceptanceReceipt(version,full,report);
+        synchronized(ACCEPTANCE_LOCK){seedAcceptanceOutbox(state);return completed.putString(acceptanceKey(version,full)+"_headless",body).commit();}
+    }
     /** Import last completed profiles from older releases once; never persist their raw reports in the outbox. */
     static void seedAcceptanceOutbox(SharedPreferences state)throws Exception{
         synchronized(ACCEPTANCE_LOCK){
@@ -154,7 +159,7 @@ final class DefectReporter {
     static void flushAcceptanceOutbox(SharedPreferences state,Transport transport)throws Exception{
         int attempts=0,failures=0;
         Map<String,?> snapshot=state.getAll();List<String> keys=new ArrayList<>();
-        for(String key:snapshot.keySet())if(key.matches("qa_pending_[0-9]{1,12}_(smoke|full)")&&snapshot.get(key) instanceof String)keys.add(key);
+        for(String key:snapshot.keySet())if(key.matches("qa_pending_[0-9]{1,12}_(smoke|full)(_headless)?")&&snapshot.get(key) instanceof String)keys.add(key);
         // Oldest versions first, with a bounded number of network submissions per cycle.
         keys.sort(Comparator.comparingLong(key->Long.parseLong(key.split("_")[2])));
         int start=keys.indexOf(state.getString("qa_outbox_cursor",""));

@@ -53,7 +53,7 @@ public final class MainActivity extends Activity {
     private static final long LIMIT_MS=600000;
     private static final int DEFAULT_OUTPUT_TOKENS=2048,MAX_OUTPUT_TOKENS=3072;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private static final java.util.concurrent.atomic.AtomicBoolean SELF_TEST_PROCESS_ACTIVE=new java.util.concurrent.atomic.AtomicBoolean();
+    static final java.util.concurrent.atomic.AtomicBoolean SELF_TEST_PROCESS_ACTIVE=new java.util.concurrent.atomic.AtomicBoolean();
     private final ExecutorService selfTestWorker=Executors.newSingleThreadExecutor();
     private final List<JSONObject> history=new ArrayList<>();
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -216,7 +216,7 @@ public final class MainActivity extends Activity {
         }
     }
     @Override public void onCreate(Bundle state){
-        BackgroundUpdateWorker.activityStarted();super.onCreate(state);BackgroundReceiptWorker.schedule(this,true);BackgroundUpdateWorker.schedule(this,false);if(getPreferences(MODE_PRIVATE).getBoolean("amoled",false)){BG=0xff000000;PANEL=0xff101014;EDGE=0xff30343a;} installCrashLogging();logPreviousExit();log("App start · "+versionDisplay()+" · Android "+Build.VERSION.RELEASE+" · "+Build.MODEL); loadCustomModels();variant=getPreferences(MODE_PRIVATE).getInt("variant",0);if(variant<0||variant>=MODEL_FILES.length)variant=0;
+        BackgroundUpdateWorker.activityStarted();super.onCreate(state);BackgroundReceiptWorker.schedule(this,true);BackgroundAcceptanceWorker.schedule(this,false);BackgroundUpdateWorker.schedule(this,false);if(getPreferences(MODE_PRIVATE).getBoolean("amoled",false)){BG=0xff000000;PANEL=0xff101014;EDGE=0xff30343a;} installCrashLogging();logPreviousExit();log("App start · "+versionDisplay()+" · Android "+Build.VERSION.RELEASE+" · "+Build.MODEL); loadCustomModels();variant=getPreferences(MODE_PRIVATE).getInt("variant",0);if(variant<0||variant>=MODEL_FILES.length)variant=0;
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().setNavigationBarContrastEnforced(false);
         getWindow().getDecorView().setSystemUiVisibility(0);
         LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BG);
@@ -1436,6 +1436,7 @@ public final class MainActivity extends Activity {
     private boolean dory(int model){return model<2;}
     private void boot(){
         if(startupLoading||busy||ready||closed||libraryBusy||modelMaintenance)return;
+        if(BackgroundAcceptanceWorker.running){ui.postDelayed(()->{if(!closed&&!ready)boot();},1000);return;}
         long required=ModelStoragePolicy.downloadSpace(MODEL_SIZES[variant]);File partial=new File(getFilesDir(),catalogFile(variant).getName()+".part");
         if(!installedModel(variant)&&modelJob(variant)<0&&!directMode(variant)&&partial.length()!=MODEL_SIZES[variant]&&getFilesDir().getUsableSpace()<required){autoResumeAt=0;suggestModelCleanup(variant,required);return;}
         autoResumeAt=0;busy=true;downloadCommand=0;downloadBytes=0;watchingDownload=!installedModel(variant);log("Boot model "+MODEL_NAMES[variant]);controls();loading("Preparing model…",-1); final int chosen=variant;
@@ -1450,6 +1451,10 @@ public final class MainActivity extends Activity {
         });
     }
     /** Shared real native launch; a stopped child must exit before another can allocate model memory. */
+    static List<String> nativeCommand(File bin,File model,int port,String key,int threads,boolean dory){
+        ArrayList<String> command=new ArrayList<>(Arrays.asList(bin.getAbsolutePath(),"-m",model.getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-c",String.valueOf(InferencePolicy.CONTEXT),"-t",String.valueOf(threads),"-ngl","0","-np","1","--jinja","--reasoning","auto"));
+        if(dory){command.add("--override-kv");command.add("dory2.num_loops=int:2");}return command;
+    }
     private void launchNativeEngine(File file,int chosen,boolean qaRecovery)throws Exception{
         if(closed||file==null||!file.isFile())throw new IOException("Cached model unavailable");
         if(qaRecovery&&deviceSelfTestCancel)throw new InterruptedIOException("Native recovery cancelled");
@@ -1460,7 +1465,7 @@ public final class MainActivity extends Activity {
         try(ServerSocket socket=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=socket.getLocalPort();}
         File bin=new File(getApplicationInfo().nativeLibraryDir,"libdory.so");
         if(!bin.canExecute())throw new IOException("Native inference engine missing");
-        activeThreads=configuredThreads(chosen);ArrayList<String> command=new ArrayList<>(Arrays.asList(bin.getAbsolutePath(),"-m",file.getAbsolutePath(),"--host","127.0.0.1","--port",String.valueOf(port),"--api-key",key,"--no-webui","-c",String.valueOf(InferencePolicy.CONTEXT),"-t",String.valueOf(activeThreads),"-ngl","0","-np","1","--jinja","--reasoning","auto"));if(dory(chosen)){command.add("--override-kv");command.add("dory2.num_loops=int:2");}ProcessBuilder pb=new ProcessBuilder(command);
+        activeThreads=configuredThreads(chosen);ProcessBuilder pb=new ProcessBuilder(nativeCommand(bin,file,port,key,activeThreads,dory(chosen)));
         pb.redirectErrorStream(true);engine=pb.start();engineStartedAt=SystemClock.elapsedRealtime();engineSession++;drainEngine(engine);log("Native engine started · session="+engineSession+" · port="+port+" · threads="+activeThreads);
         long end=SystemClock.elapsedRealtime()+180000;
         while(!closed&&requestedVariant<0&&downloadCommand!=2&&(!qaRecovery||!deviceSelfTestCancel)&&SystemClock.elapsedRealtime()<end){
@@ -2422,11 +2427,11 @@ public final class MainActivity extends Activity {
         });
     }
     static boolean horizontalDeleteSwipe(float dx,float dy,float threshold){return Math.abs(dx)>=threshold&&Math.abs(dx)>1.5f*Math.abs(dy);}
-    void attachMeetingSwipe(View row,Runnable delete){
-        final float[] origin=new float[2];final boolean[] horizontal={false};int threshold=dp(72),slop=android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+    static void attachMeetingSwipe(View row,Runnable delete){
+        final float[] origin=new float[2];final boolean[] horizontal={false};float density=row.getResources().getDisplayMetrics().density;int threshold=Math.round(72*density),slop=android.view.ViewConfiguration.get(row.getContext()).getScaledTouchSlop();
         row.setOnTouchListener((v,event)->{switch(event.getActionMasked()){
             case MotionEvent.ACTION_DOWN:origin[0]=event.getRawX();origin[1]=event.getRawY();horizontal[0]=false;return false;
-            case MotionEvent.ACTION_MOVE:float dx=event.getRawX()-origin[0],dy=event.getRawY()-origin[1];if(!horizontal[0]&&horizontalDeleteSwipe(dx,dy,slop)){horizontal[0]=true;v.cancelLongPress();v.setPressed(false);v.getParent().requestDisallowInterceptTouchEvent(true);}if(horizontal[0]){v.setTranslationX(Math.max(-dp(90),Math.min(dp(90),dx)));return true;}return false;
+            case MotionEvent.ACTION_MOVE:float dx=event.getRawX()-origin[0],dy=event.getRawY()-origin[1];if(!horizontal[0]&&horizontalDeleteSwipe(dx,dy,slop)){horizontal[0]=true;v.cancelLongPress();v.setPressed(false);v.getParent().requestDisallowInterceptTouchEvent(true);}if(horizontal[0]){v.setTranslationX(Math.max(-90*density,Math.min(90*density,dx)));return true;}return false;
             case MotionEvent.ACTION_UP:case MotionEvent.ACTION_CANCEL:boolean swiped=horizontal[0];horizontal[0]=false;v.setTranslationX(0);v.getParent().requestDisallowInterceptTouchEvent(false);if(swiped){v.setPressed(false);if(event.getActionMasked()==MotionEvent.ACTION_UP&&horizontalDeleteSwipe(event.getRawX()-origin[0],event.getRawY()-origin[1],threshold))delete.run();return true;}return false;
             default:return false;
         }});
@@ -3247,5 +3252,5 @@ public final class MainActivity extends Activity {
     private void startGenerationProtection(){if(!foreground)return;try{startForegroundService(new Intent(this,GenerationService.class));log("Generation foreground service requested");}catch(Exception e){log("Foreground generation protection unavailable: "+e.getClass().getSimpleName());}}
     private void stopGenerationProtection(){try{stopService(new Intent(this,GenerationService.class));}catch(Exception ignored){}}
     private void stopEngine(){Process p=engine;if(p!=null){lastStoppedEngine=p;p.destroyForcibly();}engine=null;activeModelFile=null;ready=false;}
-    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();chatCheckpoints.close();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;cancelCurationCall();stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();selfTestWorker.shutdown();chatDeletionWorker.shutdown();imageWorker.shutdownNow();previewWorker.shutdownNow();knowledgeReader.shutdownNow();navigationReader.shutdownNow();diagnosticWriter.shutdownNow();defectReader.shutdownNow();defectUploader.shutdownNow();BackgroundUpdateWorker.activityStaging(false);BackgroundUpdateWorker.activityStopped();BackgroundUpdateWorker.schedule(this,true);super.onDestroy();}
+    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();chatCheckpoints.close();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;cancelCurationCall();stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();selfTestWorker.shutdown();chatDeletionWorker.shutdown();imageWorker.shutdownNow();previewWorker.shutdownNow();knowledgeReader.shutdownNow();navigationReader.shutdownNow();diagnosticWriter.shutdownNow();defectReader.shutdownNow();defectUploader.shutdownNow();BackgroundUpdateWorker.activityStaging(false);BackgroundUpdateWorker.activityStopped();BackgroundAcceptanceWorker.schedule(this,true);BackgroundUpdateWorker.schedule(this,true);super.onDestroy();}
 }

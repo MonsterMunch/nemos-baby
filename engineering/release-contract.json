@@ -58,26 +58,37 @@
     },
     {
       "number": 153,
-      "summary": "Remove visible-Activity gate for running-process automatic tests and delivery; add WorkManager unique network-constrained receipt transmission. Fully headless runner after process replacement remains outstanding.",
+      "summary": "Independent installed-version background acceptance with local native engine, bounded interruption/asset retry and durable source-free receipt; actual device execution remains pending.",
       "checks": [
         "UPD-009",
         "DEF-013",
         "DEF-014",
-        "ISO-005"
+        "ISO-005",
+        "UPD-011",
+        "ISO-006"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/MainActivity.java",
         "app/src/main/java/ie/dory/pocket/BackgroundReceiptWorker.java",
-        "app/src/main/AndroidManifest.xml"
+        "app/src/main/AndroidManifest.xml",
+        "app/src/main/java/ie/dory/pocket/BackgroundAcceptanceWorker.java",
+        "app/src/main/java/ie/dory/pocket/HeadlessQaEngine.java",
+        "app/src/main/java/ie/dory/pocket/MarkdownRenderer.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
+        "app/src/main/java/ie/dory/pocket/BackgroundUpdateWorker.java",
+        "app/src/main/java/ie/dory/pocket/AutoUpdateResultReceiver.java",
+        "app/src/main/java/ie/dory/pocket/DefectReporter.java"
       ]
     },
     {
       "number": 156,
-      "summary": "Add independent WorkManager release polling and resumable download queue plus verified PackageInstaller session, callback and package-replaced scheduling. Complete independent acceptance remains outstanding.",
+      "summary": "Independent installed-version background acceptance with local native engine, bounded interruption/asset retry and durable source-free receipt; actual device execution remains pending.",
       "checks": [
         "UPD-008",
         "UPD-009",
-        "UPD-010"
+        "UPD-010",
+        "UPD-011",
+        "ISO-006"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/AutoUpdateInstaller.java",
@@ -87,7 +98,11 @@
         "app/src/main/AndroidManifest.xml",
         "engineering/release-contract.json",
         "app/src/main/java/ie/dory/pocket/BackgroundUpdateWorker.java",
-        "app/src/main/java/ie/dory/pocket/ScheduledBackup.java"
+        "app/src/main/java/ie/dory/pocket/ScheduledBackup.java",
+        "app/src/main/java/ie/dory/pocket/BackgroundAcceptanceWorker.java",
+        "app/src/main/java/ie/dory/pocket/HeadlessQaEngine.java",
+        "app/src/main/java/ie/dory/pocket/MarkdownRenderer.java",
+        "app/src/main/java/ie/dory/pocket/DefectReporter.java"
       ]
     }
   ],
@@ -100,9 +115,11 @@
         "TUT-009",
         "UPD-008",
         "UPD-009",
-        "UPD-010"
+        "UPD-010",
+        "UPD-011",
+        "ISO-006"
       ],
-      "evidence": "42 requirements, 144 checks, 120 smoke, 24 full-only, 206 links; UPD-010 adds independent scheduler safety."
+      "evidence": "42 requirements, 146 checks, 122 smoke, 24 full-only, 209 links."
     },
     "defects": {
       "checks": [
@@ -111,7 +128,9 @@
         "RAG-004",
         "TUT-009",
         "UPD-008",
-        "UPD-009"
+        "UPD-009",
+        "UPD-011",
+        "ISO-006"
       ],
       "evidence": "Version 117 smoke receipt: 109 pass, 4 fail, 27 NoRun. Implemented dashboard assertion correction only; product regressions remain open. #153/#156 remain implementation open; signed installer and delivery are partially implemented."
     },
@@ -122,7 +141,9 @@
         "RAG-004",
         "TUT-009",
         "UPD-008",
-        "UPD-009"
+        "UPD-009",
+        "UPD-011",
+        "ISO-006"
       ],
       "evidence": "Dashboard rejects malformed and stale fault receipts, excludes full-only cases in smoke, and checks complete catalogue credit."
     },
@@ -131,7 +152,9 @@
         "UI-010",
         "LLM-006",
         "RAG-004",
-        "TUT-009"
+        "TUT-009",
+        "UPD-011",
+        "ISO-006"
       ],
       "evidence": "Before and after workload arithmetic has independent strict deadline; coffee paraphrase and source-scope retrieval preserve original acceptance."
     },
@@ -143,9 +166,11 @@
         "TUT-009",
         "UPD-008",
         "UPD-009",
-        "UPD-010"
+        "UPD-010",
+        "UPD-011",
+        "ISO-006"
       ],
-      "evidence": "No longer hardcode outdated dashboard totals; maintain strict status and model deadline rather than masking failures using a retry. Persist session result and bounded failed attempts; background report outbox uses unique network work. WorkManager background update reuses the durable existing download queue; guarded against activity and backup overlap."
+      "evidence": "No longer hardcode outdated dashboard totals; maintain strict status and model deadline rather than masking failures using a retry. Persist session result and bounded failed attempts; background report outbox uses unique network work. WorkManager background update reuses the durable existing download queue; guarded against activity and backup overlap. Independent worker defers during activity/native/installer overlap; exact installed-version receipt, bounded crash retries; foreground yield does not consume attempt."
     },
     "performance": {
       "checks": [
@@ -154,9 +179,11 @@
         "RAG-004",
         "TUT-009",
         "UPD-008",
-        "UPD-009"
+        "UPD-009",
+        "UPD-011",
+        "ISO-006"
       ],
-      "evidence": "One short native request before isolated workload, one additional retargeted tutorial query; no production scheduling changes in this batch."
+      "evidence": "One independent native engine at a time; thermal/battery/charging gates and foreground yield; no new model download."
     },
     "privacy": {
       "checks": [
@@ -165,9 +192,11 @@
         "RAG-004",
         "TUT-009",
         "UPD-008",
-        "UPD-009"
+        "UPD-009",
+        "UPD-011",
+        "ISO-006"
       ],
-      "evidence": "Only synthetic local fixtures and source-free acceptance counts reach GitHub. No personal data introduced. Validate signed release SHA, bytes, official source, package and signer; metadata only."
+      "evidence": "Only synthetic local fixtures and source-free acceptance counts reach GitHub. No personal data introduced. Validate signed release SHA, bytes, official source, package and signer; metadata only. Headless model checks use isolated fixtures and source-free outbox."
     },
     "usability": {
       "checks": [
@@ -176,7 +205,9 @@
         "RAG-004",
         "TUT-009",
         "UPD-008",
-        "UPD-009"
+        "UPD-009",
+        "UPD-011",
+        "ISO-006"
       ],
       "evidence": "Retain accurate dashboard counts while catalogue expands and preserve evidence for current build."
     },
@@ -187,7 +218,9 @@
         "RAG-004",
         "TUT-009",
         "UPD-008",
-        "UPD-009"
+        "UPD-009",
+        "UPD-011",
+        "ISO-006"
       ],
       "evidence": "Previous stable release android-build-117; publication blocked until outstanding implementation and regression fixes are complete."
     },
@@ -199,7 +232,9 @@
         "TUT-009",
         "UPD-008",
         "UPD-009",
-        "UPD-010"
+        "UPD-010",
+        "UPD-011",
+        "ISO-006"
       ],
       "evidence": "All enhanced checks execute automatically on the installed phone; no developer device run and no claim of pass. UPD-009 requires real installer success, no system approval and replacement checkpoint; not a simulated acceptance. Headless update worker policy synthetic check is not actual installation. Full headless acceptance remains outstanding."
     }
@@ -304,7 +339,7 @@
     {
       "number": 153,
       "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Activity visibility gate removed for retained-process tests and upload; independent WorkManager delivery implemented; actual independent headless test engine and post-replacement scheduling remain implementation-open."
+      "evidence": "Headless acceptance and signed background updater implemented; actual independent installed-version receipt, Android install authorization and UI-only check coverage remain device-pending."
     },
     {
       "number": 154,
@@ -319,7 +354,7 @@
     {
       "number": 156,
       "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Headless WorkManager stable release polling/queue and verified install session now implemented; still requires actual automatic install and complete independent background acceptance."
+      "evidence": "Headless acceptance and signed background updater implemented; actual independent installed-version receipt, Android install authorization and UI-only check coverage remain device-pending."
     }
   ]
 }

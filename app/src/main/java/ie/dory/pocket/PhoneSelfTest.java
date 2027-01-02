@@ -168,6 +168,8 @@ final class PhoneSelfTest {
         names.put("UPD-008","Unattended update eligibility integrity and retry");
         names.put("UPD-009","Actual unattended install and package-replaced checkpoint");
         names.put("UPD-010","Independent update worker idle and release selection");
+        names.put("UPD-011","Actual independent installed-version acceptance");
+        names.put("ISO-006","Bounded independent acceptance and asset retry");
         names.put("WEB-001","Web cache normalization, unsafe citation and refresh dedup");
         names.put("WEB-002","Full webpage preserved offline with attribution");
         names.put("WEB-003","Clear web entries and queue without deleting other sources");
@@ -211,8 +213,8 @@ final class PhoneSelfTest {
         requirements.put("REQ-032","BAK-001 BAK-002 BAK-003".split(" "));
         requirements.put("REQ-033","MIG-001 UPD-001 UPD-006 MIG-002".split(" "));
         requirements.put("REQ-034","UPD-002 UPD-003 UPD-004 UPD-005 UPD-008 UPD-010".split(" "));
-        requirements.put("REQ-035","UPD-001 UPD-004 UPD-005 UPD-006 UPD-007 UPD-008 UPD-009 UPD-010".split(" "));
-        requirements.put("REQ-036","ISO-001 ISO-004 ISO-005 UI-010 DEF-013 DEF-014 UPD-009".split(" "));
+        requirements.put("REQ-035","UPD-001 UPD-004 UPD-005 UPD-006 UPD-007 UPD-008 UPD-009 UPD-010 UPD-011".split(" "));
+        requirements.put("REQ-036","ISO-001 ISO-004 ISO-005 UI-010 DEF-013 DEF-014 UPD-009 UPD-011 ISO-006".split(" "));
         requirements.put("REQ-037","DEF-001 DEF-007 DEF-012".split(" "));
         requirements.put("REQ-038","DEF-004 DEF-005 DEF-006 UPD-007 DEF-009 DEF-013 DEF-014".split(" "));
         requirements.put("REQ-039","DEF-003 DEF-008 DEF-009 DEF-011".split(" "));
@@ -373,8 +375,8 @@ final class PhoneSelfTest {
             require(MainActivity.defectCommandDetails("What is a bug report?")==null&&MainActivity.defectCommandDetails("I heard someone report a bug yesterday")==null&&MainActivity.defectCommandDetails("report a buggy car")==null&&MainActivity.defectCommandDetails("You have a budget")==null,"ordinary speech routed as a defect");
         });
         check("UI-002","Production meeting swipe ignores taps, scrolls and cancelled gestures",()->{
-            MainActivity activity=qaActivity();require(onMain(()->{
-                android.widget.LinearLayout parent=new android.widget.LinearLayout(activity);android.widget.Button row=new android.widget.Button(activity);parent.addView(row);int[] requested={0};activity.attachMeetingSwipe(row,()->requested[0]++);
+            Context activity=new android.view.ContextThemeWrapper(context,R.style.OrakTheme);require(onMain(()->{
+                android.widget.LinearLayout parent=new android.widget.LinearLayout(activity);android.widget.Button row=new android.widget.Button(activity);parent.addView(row);int[] requested={0};MainActivity.attachMeetingSwipe(row,()->requested[0]++);
                 float density=activity.getResources().getDisplayMetrics().density;
                 for(float[] gesture:new float[][]{{6,0,android.view.MotionEvent.ACTION_UP},{12,120,android.view.MotionEvent.ACTION_UP},{120,0,android.view.MotionEvent.ACTION_CANCEL},{-120,0,android.view.MotionEvent.ACTION_CANCEL}}){
                     long now=SystemClock.uptimeMillis();for(int action:new int[]{android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_MOVE,(int)gesture[2]}){
@@ -418,6 +420,21 @@ final class PhoneSelfTest {
             require(!BackgroundUpdateWorker.headlessIdle(false,false,true,false,true,true)&&!BackgroundUpdateWorker.headlessIdle(false,false,false,true,true,true),"recording or scheduled backup did not exclude worker");
             require(!BackgroundUpdateWorker.headlessIdle(false,false,false,false,false,true)&&!BackgroundUpdateWorker.headlessIdle(false,false,false,false,true,false),"unsafe thermal or battery state did not exclude worker");
             require(BackgroundUpdateWorker.offerCurrent(117,118,117,117)&&!BackgroundUpdateWorker.offerCurrent(117,117,117,117)&&!BackgroundUpdateWorker.offerCurrent(117,118,119,117)&&!BackgroundUpdateWorker.offerCurrent(117,118,117,119),"headless updater accepted stale or non-newer release");
+        });
+        check("ISO-006","Bounded independent acceptance and asset retry",()->{
+            require(BackgroundAcceptanceWorker.due("118","117","117",false,true,0),"new version refused");
+            require(!BackgroundAcceptanceWorker.due("118","118","117",false,true,0),"completed interactive profile rerun");
+            require(!BackgroundAcceptanceWorker.due("118","","118",false,true,0),"completed independent profile rerun");
+            require(!BackgroundAcceptanceWorker.due("118","","118",true,false,1)&&BackgroundAcceptanceWorker.due("118","","118",true,true,1),"asset availability retry incorrect");
+            require(!BackgroundAcceptanceWorker.due("118","","",false,true,3),"repeated interruption not bounded");
+        });
+        check("UPD-011","Actual independent installed-version acceptance",()->{
+            needs(BackgroundAcceptanceWorker.running,"independent worker not executing this profile");
+            String installed=Long.toString(UpdateEvidence.installed(context).getLongVersionCode());
+            SharedPreferences p=AutoUpdateInstaller.activityState(context);
+            require(!(context instanceof MainActivity)&&MainActivity.SELF_TEST_PROCESS_ACTIVE.get(),"background runner not independent or not exclusive");
+            require(installed.equals(p.getString("qa_headless_"+(full?"full":"smoke")+"_version","")),"run checkpoint is not for installed version");
+            require(installed.equals(context.getString(R.string.app_build_number)),"packaged version differs from installed version");
         });
         check("UPD-009","Actual unattended install and package-replaced checkpoint",()->{
             long installed=UpdateEvidence.installed(context).getLongVersionCode();SharedPreferences p=AutoUpdateInstaller.state(context);
@@ -882,7 +899,7 @@ final class PhoneSelfTest {
     }
     private void viewChecks(){
         check("UI-004","Native Markdown heading, emphasis and link rendering",()->{
-            MainActivity activity=qaActivity();require(onMain(()->{
+            Context activity=new android.view.ContextThemeWrapper(context,R.style.OrakTheme);require(onMain(()->{
                 android.widget.TextView view=new android.widget.TextView(activity);new MarkdownRenderer(activity).render(view,"# Fixture heading\n\n**Bold phrase** [site](https://example.invalid)");
                 CharSequence rendered=view.getText();if(!(rendered instanceof android.text.Spanned))return false;android.text.Spanned spans=(android.text.Spanned)rendered;
                 return rendered.toString().contains("Fixture heading")&&rendered.toString().contains("Bold phrase")&&!rendered.toString().contains("**")
@@ -890,7 +907,7 @@ final class PhoneSelfTest {
             }),"native formatted response or clickable link missing");
         });
         check("UI-005","Plain URL turns into a clickable underlined native span",()->{
-            MainActivity activity=qaActivity();require(onMain(()->{
+            Context activity=new android.view.ContextThemeWrapper(context,R.style.OrakTheme);require(onMain(()->{
                 android.widget.TextView view=new android.widget.TextView(activity);new MarkdownRenderer(activity).render(view,"Visit https://example.com/resource.");
                 if(!(view.getText() instanceof android.text.Spanned))return false;android.text.Spanned spans=(android.text.Spanned)view.getText();
                 android.text.style.ClickableSpan[] links=spans.getSpans(0,spans.length(),android.text.style.ClickableSpan.class);
@@ -898,7 +915,7 @@ final class PhoneSelfTest {
             }),"plain web link not clickable or punctuation included");
         });
         check("UI-006","Repeated response rendering clears obsolete link spans",()->{
-            MainActivity activity=qaActivity();require(onMain(()->{
+            Context activity=new android.view.ContextThemeWrapper(context,R.style.OrakTheme);require(onMain(()->{
                 android.widget.TextView view=new android.widget.TextView(activity);MarkdownRenderer renderer=new MarkdownRenderer(activity);
                 renderer.render(view,"[Old link](https://example.invalid)");renderer.render(view,"New synthetic response.");
                 if(!view.getText().toString().equals("New synthetic response."))return false;
@@ -908,9 +925,9 @@ final class PhoneSelfTest {
         check("UI-007","Live composer accessibility and microphone actions",()->{MainActivity activity=qaActivity();require(onMain(activity::qaAccessibleComposer),"composer controls not accessible or missing actions");});
         check("UI-008","Live knowledge and model navigation accessibility",()->{MainActivity activity=qaActivity();require(onMain(activity::qaAccessibleKnowledgeNavigation),"knowledge navigation not discoverable");});
         check("UI-009","Actual Android meeting swipe dispatch",()->{
-            MainActivity activity=qaActivity();require(onMain(()->{
+            Context activity=new android.view.ContextThemeWrapper(context,R.style.OrakTheme);require(onMain(()->{
                 android.widget.LinearLayout parent=new android.widget.LinearLayout(activity);android.widget.Button row=new android.widget.Button(activity);parent.addView(row);
-                int[] deleted={0};activity.attachMeetingSwipe(row,()->deleted[0]++);
+                int[] deleted={0};MainActivity.attachMeetingSwipe(row,()->deleted[0]++);
                 for(int sign:new int[]{-1,1}){
                     long now=SystemClock.uptimeMillis();float distance=activity.getResources().getDisplayMetrics().density*100*sign;
                     for(int action:new int[]{android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_MOVE,android.view.MotionEvent.ACTION_UP}){
@@ -1046,7 +1063,7 @@ final class PhoneSelfTest {
     }
     private void responsivenessCheck(LocalDocuments vault,boolean reset){
         if(full)check("UI-011","Native composer rendering during real isolated encrypted indexing",()->{
-            needs(reset,"fixture reset failed");MainActivity activity=qaActivity();String origin="tutorial:qa-responsiveness";
+            needs(reset,"fixture reset failed");Context activity=new android.view.ContextThemeWrapper(context,R.style.OrakTheme);String origin="tutorial:qa-responsiveness";
             java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newSingleThreadExecutor();
             java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1),interaction=new java.util.concurrent.CountDownLatch(1);
             try{
@@ -1158,7 +1175,7 @@ final class PhoneSelfTest {
             require(allMeasured.faultsDetected==fullFaults&&allMeasured.faultsUnmeasured==0,"complete controlled-fault inventory not credited");
             Dashboard stopped=dashboard("POL-004 Fourth: RUNNING\nPOL-005 Fifth: BLOCKED (cancelled)\n",true,false,true);
             require(stopped.totals.running==0&&stopped.totals.blocked==0&&stopped.totals.pending==CHECK_IDS.size()&&stopped.noRuns.stream().allMatch(row->row.contains("run stopped")),"stopped run still advertises active or blocked test");
-            MainActivity activity=qaActivity();require(onMain(()->{
+            Context activity=new android.view.ContextThemeWrapper(context,R.style.OrakTheme);require(onMain(()->{
                 android.widget.LinearLayout list=new android.widget.LinearLayout(activity);List<String> old=new ArrayList<>();
                 java.util.function.Function<String,android.view.View> factory=line->{android.widget.TextView row=new android.widget.TextView(activity);row.setText(line);return row;};
                 MainActivity.updateResultRows(list,old,Arrays.asList("one: PASS","two: PASS","three: RUNNING"),factory);

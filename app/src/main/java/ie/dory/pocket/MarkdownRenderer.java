@@ -1,6 +1,6 @@
 package ie.dory.pocket;
 
-import android.app.Activity;
+import android.content.Context;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
@@ -28,8 +28,8 @@ import io.noties.markwon.ext.tasklist.TaskListPlugin;
 final class MarkdownRenderer {
     private static final int TEXT=0xffe6edf7, ACCENT=0xff65e6cf, PANEL=0xff151f30, EDGE=0xff29374b, BG=0xff0a101d;
     private final Markwon markwon;
-    private final Activity activity;
-    MarkdownRenderer(Activity activity) {
+    private final Context activity;
+    MarkdownRenderer(Context activity) {
         this.activity=activity;
         float density=activity.getResources().getDisplayMetrics().density;
         markwon=Markwon.builder(activity)

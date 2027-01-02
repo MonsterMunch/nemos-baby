@@ -12,7 +12,7 @@ public final class AutoUpdateResultReceiver extends BroadcastReceiver {
                 if(installed==p.getLong("code",-1)&&UpdateEvidence.exactUpgrade(c,UpdateEvidence.installed(c))&&p.getBoolean("session_success",false))p.edit().putString("status","INSTALLED").commit();
                 AutoUpdateInstaller.activityState(c).edit().putLong("qa_package_replaced_code",installed).commit();
                 NotificationManager nm=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);if(nm!=null)nm.cancel(AutoUpdateInstaller.NOTICE);
-                BackgroundReceiptWorker.schedule(c,true);BackgroundUpdateWorker.schedule(c,true);
+                BackgroundReceiptWorker.schedule(c,true);BackgroundAcceptanceWorker.schedule(c,true);BackgroundUpdateWorker.schedule(c,true);
             }catch(Exception e){MainActivity.appLog(c.getFilesDir(),"Package replacement checkpoint deferred");}
             return;
         }
@@ -25,7 +25,7 @@ public final class AutoUpdateResultReceiver extends BroadcastReceiver {
             p.edit().putString("status","PENDING_USER_ACTION").putBoolean("required_user_action",true).commit();AutoUpdateInstaller.notifyApproval(c,intent.getParcelableExtra(Intent.EXTRA_INTENT),session);
         }else if(status==PackageInstaller.STATUS_SUCCESS){
             try{if(UpdateEvidence.installed(c).getLongVersionCode()==code)p.edit().putString("status","INSTALLED").putBoolean("session_success",true).commit();}catch(Exception ignored){}
-            BackgroundReceiptWorker.schedule(c,true);BackgroundUpdateWorker.schedule(c,true);
+            BackgroundReceiptWorker.schedule(c,true);BackgroundAcceptanceWorker.schedule(c,true);BackgroundUpdateWorker.schedule(c,true);
         }else AutoUpdateInstaller.failed(c,code);
     }
 }
