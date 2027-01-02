@@ -1,26 +1,36 @@
 {
   "schema": 1,
-  "previous_release": "android-build-113",
+  "previous_release": "android-build-114",
   "issues": [
     {
-      "number": 139,
-      "summary": "Persist explicit meeting deletion intent before acknowledgment; resume after restart, retry failed cleanup and suppress indexing or curation of pending records. MTG-010 checks an interrupted delete and reindex suppression on isolated data.",
+      "number": 147,
+      "summary": "Allow healthy saved meetings to reconcile and index even when an unrelated encrypted record is unreadable. Preserve failed queued receipt and report partial reconciliation; targeted legacy cleanup removes only readable exact demos.",
       "checks": [
-        "MTG-010",
-        "MTG-005",
-        "UI-009"
+        "MTG-011",
+        "CHAT-010"
       ],
       "paths": [
-        "app/src/main/java/ie/dory/pocket/MainActivity.java",
         "app/src/main/java/ie/dory/pocket/MeetingSourceIndex.java",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
       ]
     },
     {
-      "number": 146,
-      "summary": "55 controlled faults including two durable meeting deletion and reindex faults, required measured receipt.",
+      "number": 138,
+      "summary": "Exact readable legacy demo cleanup no longer fails due to unrelated encrypted corruption; preserve unknown records and identify cleanup of readable samples only.",
       "checks": [
-        "MTG-010"
+        "MTG-011",
+        "MTG-009"
+      ],
+      "paths": [
+        "app/src/main/java/ie/dory/pocket/MainActivity.java",
+        "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java"
+      ]
+    },
+    {
+      "number": 146,
+      "summary": "57 planned controlled faults including healthy indexing and exact cleanup despite a real corrupt neighbour record.",
+      "checks": [
+        "MTG-011"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
@@ -32,73 +42,73 @@
   "review": {
     "requirements": {
       "checks": [
-        "MTG-010",
-        "MTG-005"
+        "MTG-011",
+        "CHAT-010"
       ],
-      "evidence": "42 requirements, 137 implemented checks (113 smoke, 24 full-only), 192 links; durable deletion covers REQ-013 and REQ-016."
+      "evidence": "42 requirements, 138 implemented checks (114 smoke, 24 full-only), 194 links. MTG-011 maps to durable ingestion and legacy cleanup."
     },
     "defects": {
       "checks": [
-        "MTG-010",
-        "MTG-005"
+        "MTG-011",
+        "CHAT-010"
       ],
-      "evidence": "17 open device-pending issues; address the concrete pending meeting deletion restart loss in #139 without premature closure."
+      "evidence": "17 open device-pending issues; address source isolation and targeted cleanup of healthy records."
     },
     "adversarial": {
       "checks": [
-        "MTG-010",
-        "MTG-005"
+        "MTG-011",
+        "CHAT-010"
       ],
-      "evidence": "55 controlled scenarios; simulate a pending reindex and a stranded encrypted temporary path, then verify retry."
+      "evidence": "57 controlled scenarios; corrupt real synthetic ciphertext, verify preserved bytes, healthy indexing and targeted cleanup then recovery."
     },
     "ai_quality": {
       "checks": [
-        "MTG-010",
-        "MTG-005"
+        "MTG-011",
+        "CHAT-010"
       ],
-      "evidence": "Suppress curation and source reindex for confirmed pending deletion; no changes to prompts or retrieval ranking."
+      "evidence": "Healthy transcripts remain searchable; no model or ranking changes; strict encrypted backup remains unchanged."
     },
     "resilience": {
       "checks": [
-        "MTG-010",
-        "MTG-005"
+        "MTG-011",
+        "CHAT-010"
       ],
-      "evidence": "Retain persisted deletion intent until source, queues and ciphertext cleanup succeeds; retry on foreground after restart."
+      "evidence": "Preserve bad source receipt and report incomplete reconciliation, continue healthy queue, retry on recovery."
     },
     "performance": {
       "checks": [
-        "MTG-010",
-        "MTG-005"
+        "MTG-011",
+        "CHAT-010"
       ],
-      "evidence": "Existing worker performs encrypted deletion; local confirmation writes one durable preference; retry is throttled to one minute."
+      "evidence": "Existing source and cleanup worker; no extra threads. Idle reconciliation retries at existing cadence."
     },
     "privacy": {
       "checks": [
-        "MTG-010",
-        "MTG-005"
+        "MTG-011",
+        "CHAT-010"
       ],
-      "evidence": "Pending receipt is a local record UUID only; no transcript or notes transmitted to GitHub."
+      "evidence": "No user records transmitted; unknown ciphertext preserved and only exact readable legacy demos eligible for removal."
     },
     "usability": {
       "checks": [
-        "MTG-010",
-        "MTG-005"
+        "MTG-011",
+        "CHAT-010"
       ],
-      "evidence": "Explicit deletion queued, pending retry, success notification; no false success on incomplete deletion."
+      "evidence": "Healthy meeting sources indexed even with a damaged record; targeted legacy cleanup identifies readable samples."
     },
     "release": {
       "checks": [
-        "MTG-010",
-        "MTG-005"
+        "MTG-011",
+        "CHAT-010"
       ],
-      "evidence": "Exact v113 release anchor; existing signed build and independent publication gates."
+      "evidence": "Exact v114 release anchor; unchanged signed build and independent publication gates."
     },
     "device_acceptance": {
       "checks": [
-        "MTG-010",
-        "MTG-005"
+        "MTG-011",
+        "CHAT-010"
       ],
-      "evidence": "MTG-010 uses real isolated vault, index and preferences; physical confirmation and process restart remain pending."
+      "evidence": "MTG-011 exercises encrypted corruption, real isolated queue and index, exact cleanup and recovery; phone verification pending."
     }
   },
   "release_ready": true,
@@ -126,7 +136,7 @@
     {
       "number": 138,
       "state": "DEVICE_PENDING",
-      "evidence": "Exact legacy demo classification and targeted cleanup implemented; phone confirmation pending."
+      "evidence": "Exact readable legacy demo cleanup no longer fails due to unrelated encrypted corruption; preserve unknown records and identify cleanup of readable samples only. Physical verification pending."
     },
     {
       "number": 139,
@@ -166,12 +176,12 @@
     {
       "number": 146,
       "state": "DEVICE_PENDING",
-      "evidence": "55 controlled faults including two durable meeting deletion and reindex faults, required measured receipt. Physical verification pending."
+      "evidence": "57 planned controlled faults including healthy indexing and exact cleanup despite a real corrupt neighbour record. Physical verification pending."
     },
     {
       "number": 147,
       "state": "DEVICE_PENDING",
-      "evidence": "Completely unreadable chat vault disables new conversation and composer persistence, displays recovery-required status, and preserves ciphertext. Completely unreadable meeting vault shows dedicated recovery screen, not empty list or Add demo. Healthy partial browsing unchanged. Physical device still pending."
+      "evidence": "Allow healthy saved meetings to reconcile and index even when an unrelated encrypted record is unreadable. Preserve failed queued receipt and report partial reconciliation; targeted legacy cleanup removes only readable exact demos. Physical verification pending."
     },
     {
       "number": 149,

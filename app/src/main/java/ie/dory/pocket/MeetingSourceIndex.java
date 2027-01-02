@@ -47,19 +47,20 @@ final class MeetingSourceIndex {
         return reconcile(p,vault,lib,manual,"");
     }
     static int reconcile(SharedPreferences p,ChatVault vault,LocalDocuments lib,boolean manual,String deleting)throws Exception{
-        int added=0;
+        int added=0;boolean incomplete=false;
         if(manual||!p.getBoolean(MIGRATED,false)){
-            JSONArray notes=vault.load();
+            ChatVault.ReadableRecords readable=vault.loadReadable();JSONArray notes=readable.records;incomplete=readable.unreadable>0;
             for(int i=0;i<notes.length();i++){JSONObject note=notes.getJSONObject(i);if(!deleting.equals(note.getString("id")))added+=index(lib,note); }
-            if(!p.edit().putBoolean(MIGRATED,true).commit())throw new IOException("Meeting source reconciliation receipt failed");
+            if(!p.edit().putBoolean(MIGRATED,!incomplete).commit())throw new IOException("Meeting source reconciliation receipt failed");
         }
         for(Map.Entry<String,?> task:p.getAll().entrySet()){
             String id=task.getKey();if(MIGRATED.equals(id)||deleting.equals(id))continue;
             JSONObject note;
-            try{note=vault.read(id);}catch(java.io.FileNotFoundException gone){note=null;}
+            try{note=vault.read(id);}catch(java.io.FileNotFoundException gone){note=null;}catch(Exception unreadable){incomplete=true;continue;}
             if(note!=null)added+=index(lib,note);
             if(!p.edit().remove(id).commit())throw new IOException("Meeting source receipt failed");
         }
+        if(incomplete)throw new IOException("Unreadable meeting sources preserved; healthy sources reconciled");
         return added;
     }
 }

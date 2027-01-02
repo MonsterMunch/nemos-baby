@@ -2352,7 +2352,7 @@ public final class MainActivity extends Activity {
         }
     }
     static int removeLegacyDemoMeetings(ChatVault vault,LocalDocuments library,SharedPreferences...queues)throws Exception{
-        JSONArray notes=vault.load();int removed=0;
+        ChatVault.ReadableRecords readable=vault.loadReadable();if(readable.allUnreadable())throw new IOException("No readable meeting records");JSONArray notes=readable.records;int removed=0;
         for(int i=0;i<notes.length();i++){JSONObject row=notes.optJSONObject(i);if(row!=null&&isKnownDemo(row)){deleteMeetingEvidence(vault,library,row.getString("id"),queues);removed++;}}
         return removed;
     }
@@ -2364,7 +2364,7 @@ public final class MainActivity extends Activity {
             removed=removeLegacyDemoMeetings(vault,library,getSharedPreferences("meeting-curation",MODE_PRIVATE),getSharedPreferences("meeting-curation-errors",MODE_PRIVATE),getSharedPreferences("meeting-curation-attempts",MODE_PRIVATE),getSharedPreferences("meeting-source-index-v1",MODE_PRIVATE));
             ok=true;
         }catch(Exception e){log("Legacy demo cleanup incomplete · "+e.getClass().getSimpleName());}
-        final int count=removed;final boolean success=ok;runOnUiThread(()->{if(closed)return;demoCleanupRunning=false;libraryBusy=false;controls();if(foreground){Toast.makeText(this,count+" legacy sample(s) removed"+(success?"":" · cleanup incomplete, retry"),Toast.LENGTH_LONG).show();parent.dismiss();showSavedMeetings();}});});
+        final int count=removed;final boolean success=ok;runOnUiThread(()->{if(closed)return;demoCleanupRunning=false;libraryBusy=false;controls();if(foreground){Toast.makeText(this,count+" readable legacy sample(s) removed"+(success?"":" · cleanup incomplete, retry"),Toast.LENGTH_LONG).show();parent.dismiss();showSavedMeetings();}});});
     }
     private AlertDialog pendingMeetingDeleteParent;private long nextMeetingDeletion;
     private String pendingForegroundQuestion="",pendingForegroundChat="";private long pendingForegroundAt;

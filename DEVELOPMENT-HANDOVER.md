@@ -266,3 +266,5 @@ Android CI [53228295279](https://github.com/MonsterMunch/orak/actions/runs/53228
 - v113 published on 86b523ca8e207c1b2a56039d0fc459ee9303a45c.
 - #139: confirmed meeting deletion now persists one intent before acknowledged and retries on foreground after interruption/failure. Pending records skipped during source reconciliation and curation. MTG-010 exercises isolated real stores and obstruction/retry.
 - 42 requirements / 137 checks / 192 links / 55 controlled faults. All 17 issues remain open, device pending. No developer-run app tests or claimed device passes.
+
+- #147/#138: healthy source queue and exact legacy cleanup isolate unrelated corrupt ciphertext. Partial source reconciliation retains damaged task and reports incomplete, strict backup unchanged. MTG-011 verifies healthy source indexing, legacy cleanup and recovery with deliberately damaged isolated ciphertext. 138 checks / 194 links / 57 faults; all device pending.
