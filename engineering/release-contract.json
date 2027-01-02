@@ -73,10 +73,11 @@
     },
     {
       "number": 156,
-      "summary": "Stage verified signed APK with exact release artifact digest and size into Android PackageInstaller session; record installer callback, approval fallback and package-replaced checkpoint. Automatic installation relies on retained Activity for now; headless testing/update scheduling still outstanding.",
+      "summary": "Add independent WorkManager release polling and resumable download queue plus verified PackageInstaller session, callback and package-replaced scheduling. Complete independent acceptance remains outstanding.",
       "checks": [
         "UPD-008",
-        "UPD-009"
+        "UPD-009",
+        "UPD-010"
       ],
       "paths": [
         "app/src/main/java/ie/dory/pocket/AutoUpdateInstaller.java",
@@ -84,7 +85,9 @@
         "app/src/main/java/ie/dory/pocket/MainActivity.java",
         "app/src/main/java/ie/dory/pocket/PhoneSelfTest.java",
         "app/src/main/AndroidManifest.xml",
-        "engineering/release-contract.json"
+        "engineering/release-contract.json",
+        "app/src/main/java/ie/dory/pocket/BackgroundUpdateWorker.java",
+        "app/src/main/java/ie/dory/pocket/ScheduledBackup.java"
       ]
     }
   ],
@@ -96,9 +99,10 @@
         "RAG-004",
         "TUT-009",
         "UPD-008",
-        "UPD-009"
+        "UPD-009",
+        "UPD-010"
       ],
-      "evidence": "42 requirements, 143 checks, 119 smoke, 24 full-only, 204 links. UPD-008/009 enhance signed unattended installation and actual package-replacement acceptance."
+      "evidence": "42 requirements, 144 checks, 120 smoke, 24 full-only, 206 links; UPD-010 adds independent scheduler safety."
     },
     "defects": {
       "checks": [
@@ -138,9 +142,10 @@
         "RAG-004",
         "TUT-009",
         "UPD-008",
-        "UPD-009"
+        "UPD-009",
+        "UPD-010"
       ],
-      "evidence": "No longer hardcode outdated dashboard totals; maintain strict status and model deadline rather than masking failures using a retry. Persist session result and bounded failed attempts; background report outbox uses unique network work."
+      "evidence": "No longer hardcode outdated dashboard totals; maintain strict status and model deadline rather than masking failures using a retry. Persist session result and bounded failed attempts; background report outbox uses unique network work. WorkManager background update reuses the durable existing download queue; guarded against activity and backup overlap."
     },
     "performance": {
       "checks": [
@@ -193,9 +198,10 @@
         "RAG-004",
         "TUT-009",
         "UPD-008",
-        "UPD-009"
+        "UPD-009",
+        "UPD-010"
       ],
-      "evidence": "All enhanced checks execute automatically on the installed phone; no developer device run and no claim of pass. UPD-009 requires real installer success, no system approval and replacement checkpoint; not a simulated acceptance."
+      "evidence": "All enhanced checks execute automatically on the installed phone; no developer device run and no claim of pass. UPD-009 requires real installer success, no system approval and replacement checkpoint; not a simulated acceptance. Headless update worker policy synthetic check is not actual installation. Full headless acceptance remains outstanding."
     }
   },
   "release_ready": false,
@@ -313,7 +319,7 @@
     {
       "number": 156,
       "state": "IMPLEMENTATION_OPEN",
-      "evidence": "Verified CI artifact and PackageInstaller session path, OS callback and replacement checkpoint implemented. Independent background updater/test runner after app process death remains outstanding; no current device evidence."
+      "evidence": "Headless WorkManager stable release polling/queue and verified install session now implemented; still requires actual automatic install and complete independent background acceptance."
     }
   ]
 }

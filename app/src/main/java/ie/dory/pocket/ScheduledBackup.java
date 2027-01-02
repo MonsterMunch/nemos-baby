@@ -21,6 +21,7 @@ import javax.crypto.spec.GCMParameterSpec;
 
 /** Opt-in daily locally encrypted portable backups with explicit SAF location. */
 public final class ScheduledBackup extends Worker {
+    static volatile boolean running;
     private static final String WORK="nemo-daily-encrypted-backup",ALIAS="nemo.scheduled.backup.password.v1";
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences("scheduled-backup",Context.MODE_PRIVATE);}
     public ScheduledBackup(@NonNull Context c,@NonNull WorkerParameters parameters){super(c,parameters);}
@@ -46,6 +47,7 @@ public final class ScheduledBackup extends Worker {
         byte[] source=Base64.decode(p.getString("protectedPassword",""),Base64.NO_WRAP);if(source.length<29)throw new IOException("Backup password missing");SecretKey key=key(false);if(key==null)throw new IOException("Backup encryption key unavailable");Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key,new GCMParameterSpec(128,Arrays.copyOf(source,12)));byte[] plain=c.doFinal(source,12,source.length-12);try{return new String(plain,StandardCharsets.UTF_8).toCharArray();}finally{Arrays.fill(plain,(byte)0);}
     }
     @NonNull @Override public Result doWork(){
+        synchronized(BackgroundUpdateWorker.ACTIVITY_GATE){running=true;}
         Context c=getApplicationContext();SharedPreferences p=prefs(c);String generation=getInputData().getString("generation");Uri created=null;char[] password=null;boolean committed=false;
         try{
             if(generation==null||!generation.equals(p.getString("generation","")))return Result.success();password=password(p);
@@ -61,6 +63,6 @@ public final class ScheduledBackup extends Worker {
             JSONArray retained=new JSONArray(p.getString("retained","[]"));retained.put(created.toString());while(retained.length()>3){String oldest=retained.getString(0);try{if(!DocumentsContract.deleteDocument(c.getContentResolver(),Uri.parse(oldest)))break;retained.remove(0);}catch(Exception e){break;}}
             if(!p.edit().putString("retained",retained.toString()).putLong("last",System.currentTimeMillis()).putString("status",retained.length()>3?"Verified; older backup cleanup failed":"Verified · keeps 3 latest backups").commit())throw new IOException("Backup state not saved");committed=true;return Result.success();
         }catch(Exception e){if(generation!=null&&generation.equals(p.getString("generation","")))p.edit().putString("status","Backup failed · "+e.getClass().getSimpleName()+" · will retry").apply();return Result.retry();}
-        finally{if(password!=null)Arrays.fill(password,'\0');if(!committed&&created!=null)try{DocumentsContract.deleteDocument(c.getContentResolver(),created);}catch(Exception ignored){}}
+        finally{if(password!=null)Arrays.fill(password,'\0');if(!committed&&created!=null)try{DocumentsContract.deleteDocument(c.getContentResolver(),created);}catch(Exception ignored){}running=false;}
     }
 }

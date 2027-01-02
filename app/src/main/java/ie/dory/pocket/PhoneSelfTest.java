@@ -167,6 +167,7 @@ final class PhoneSelfTest {
         names.put("UPD-007","Actual update preserves enrolled reporting credential");
         names.put("UPD-008","Unattended update eligibility integrity and retry");
         names.put("UPD-009","Actual unattended install and package-replaced checkpoint");
+        names.put("UPD-010","Independent update worker idle and release selection");
         names.put("WEB-001","Web cache normalization, unsafe citation and refresh dedup");
         names.put("WEB-002","Full webpage preserved offline with attribution");
         names.put("WEB-003","Clear web entries and queue without deleting other sources");
@@ -209,8 +210,8 @@ final class PhoneSelfTest {
         requirements.put("REQ-031","TUT-001 TUT-002 TUT-003 TUT-004 TUT-005 TUT-006 TUT-007 TUT-008 TUT-009".split(" "));
         requirements.put("REQ-032","BAK-001 BAK-002 BAK-003".split(" "));
         requirements.put("REQ-033","MIG-001 UPD-001 UPD-006 MIG-002".split(" "));
-        requirements.put("REQ-034","UPD-002 UPD-003 UPD-004 UPD-005 UPD-008".split(" "));
-        requirements.put("REQ-035","UPD-001 UPD-004 UPD-005 UPD-006 UPD-007 UPD-008 UPD-009".split(" "));
+        requirements.put("REQ-034","UPD-002 UPD-003 UPD-004 UPD-005 UPD-008 UPD-010".split(" "));
+        requirements.put("REQ-035","UPD-001 UPD-004 UPD-005 UPD-006 UPD-007 UPD-008 UPD-009 UPD-010".split(" "));
         requirements.put("REQ-036","ISO-001 ISO-004 ISO-005 UI-010 DEF-013 DEF-014 UPD-009".split(" "));
         requirements.put("REQ-037","DEF-001 DEF-007 DEF-012".split(" "));
         requirements.put("REQ-038","DEF-004 DEF-005 DEF-006 UPD-007 DEF-009 DEF-013 DEF-014".split(" "));
@@ -410,6 +411,13 @@ final class PhoneSelfTest {
             try{require(AutoUpdateInstaller.mayAttempt(fixture,123,0),"fresh release refused");fixture.edit().putLong("code",123).putString("status","PENDING_USER_ACTION").commit();require(!AutoUpdateInstaller.mayAttempt(fixture,123,100000),"duplicate system approval submitted");
                 fixture.edit().putString("status","FAILED").putLong("retry_at",1000).putInt("attempts",2).commit();require(!AutoUpdateInstaller.mayAttempt(fixture,123,999)&&AutoUpdateInstaller.mayAttempt(fixture,123,1000),"retry backoff not respected");fixture.edit().putInt("attempts",3).commit();require(!AutoUpdateInstaller.mayAttempt(fixture,123,100000)&&AutoUpdateInstaller.mayAttempt(fixture,124,100000),"retry bound or new version handling incorrect");
             }finally{fixture.edit().clear().commit();}
+        });
+        check("UPD-010","Independent update worker idle and release selection",()->{
+            require(BackgroundUpdateWorker.headlessIdle(false,false,false,false,true,true),"headless idle worker rejected");
+            require(!BackgroundUpdateWorker.headlessIdle(true,false,false,false,true,true)&&!BackgroundUpdateWorker.headlessIdle(false,true,false,false,true,true),"Activity or staged session did not exclude worker");
+            require(!BackgroundUpdateWorker.headlessIdle(false,false,true,false,true,true)&&!BackgroundUpdateWorker.headlessIdle(false,false,false,true,true,true),"recording or scheduled backup did not exclude worker");
+            require(!BackgroundUpdateWorker.headlessIdle(false,false,false,false,false,true)&&!BackgroundUpdateWorker.headlessIdle(false,false,false,false,true,false),"unsafe thermal or battery state did not exclude worker");
+            require(BackgroundUpdateWorker.offerCurrent(117,118,117,117)&&!BackgroundUpdateWorker.offerCurrent(117,117,117,117)&&!BackgroundUpdateWorker.offerCurrent(117,118,119,117)&&!BackgroundUpdateWorker.offerCurrent(117,118,117,119),"headless updater accepted stale or non-newer release");
         });
         check("UPD-009","Actual unattended install and package-replaced checkpoint",()->{
             long installed=UpdateEvidence.installed(context).getLongVersionCode();SharedPreferences p=AutoUpdateInstaller.state(context);

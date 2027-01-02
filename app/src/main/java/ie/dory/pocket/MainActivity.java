@@ -216,7 +216,7 @@ public final class MainActivity extends Activity {
         }
     }
     @Override public void onCreate(Bundle state){
-        super.onCreate(state);BackgroundReceiptWorker.schedule(this,true);if(getPreferences(MODE_PRIVATE).getBoolean("amoled",false)){BG=0xff000000;PANEL=0xff101014;EDGE=0xff30343a;} installCrashLogging();logPreviousExit();log("App start · "+versionDisplay()+" · Android "+Build.VERSION.RELEASE+" · "+Build.MODEL); loadCustomModels();variant=getPreferences(MODE_PRIVATE).getInt("variant",0);if(variant<0||variant>=MODEL_FILES.length)variant=0;
+        BackgroundUpdateWorker.activityStarted();super.onCreate(state);BackgroundReceiptWorker.schedule(this,true);BackgroundUpdateWorker.schedule(this,false);if(getPreferences(MODE_PRIVATE).getBoolean("amoled",false)){BG=0xff000000;PANEL=0xff101014;EDGE=0xff30343a;} installCrashLogging();logPreviousExit();log("App start · "+versionDisplay()+" · Android "+Build.VERSION.RELEASE+" · "+Build.MODEL); loadCustomModels();variant=getPreferences(MODE_PRIVATE).getInt("variant",0);if(variant<0||variant>=MODEL_FILES.length)variant=0;
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().setNavigationBarContrastEnforced(false);
         getWindow().getDecorView().setSystemUiVisibility(0);
         LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BG);
@@ -810,7 +810,7 @@ public final class MainActivity extends Activity {
         form.addView(text("Installed: "+versionDisplay()+"\n"+updateState,14,TEXT));CheckBox app=new CheckBox(this);app.setText("Automatically install verified app updates");app.setChecked(prefs.getBoolean("auto_app_updates",true));form.addView(app);
         CheckBox models=new CheckBox(this);models.setText("Automatically update installed models");models.setChecked(prefs.getBoolean("auto_model_updates",false));form.addView(models);
         form.addView(text("Checks for signed updates while ORAK is running, including in the background. When enabled, installs verified releases while ORAK is idle in the background. Android may still require system approval. Model updates can use several GB; old weights remain until verified.",13,MUTED));
-        app.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_app_updates",on).apply();if(on){lastAppCheckAt=-APP_CHECK_INTERVAL_MS;checkAutomaticUpdates();}else cancelAppUpdate();});
+        app.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_app_updates",on).apply();if(on){lastAppCheckAt=-APP_CHECK_INTERVAL_MS;checkAutomaticUpdates();BackgroundUpdateWorker.schedule(this,true);}else cancelAppUpdate();});
         models.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_model_updates",on).apply();if(on)maintainModels(false);else cancelAutoModelJobs();});
         new AlertDialog.Builder(this).setTitle("Updates").setView(form).setNeutralButton("Check models",(d,w)->maintainModels(true)).setNegativeButton("Close",null).setPositiveButton("Check app",(d,w)->checkUpdate(false)).show();
     }
@@ -858,10 +858,10 @@ public final class MainActivity extends Activity {
         }
         String name=p.getString("apk_name","");File dir=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
         if(dir==null||!name.equals("nemo-update-code"+code+".apk"))return;
-        automaticInstallStaging=true;navigationReader.execute(()->{
+        automaticInstallStaging=true;BackgroundUpdateWorker.activityStaging(true);navigationReader.execute(()->{
             int staged=-1;try{staged=AutoUpdateInstaller.stage(this,new File(dir,name),code);}catch(Exception error){AutoUpdateInstaller.failed(this,code);log("Automatic update staging deferred · "+error.getClass().getSimpleName());}
             final int session=staged;runOnUiThread(()->{
-                automaticInstallStaging=false;
+                automaticInstallStaging=false;BackgroundUpdateWorker.activityStaging(false);
                 if(session<0)return;
                 if(!automaticInstallIdle()||!p.getBoolean("auto_app_updates",true)||!UpdateEvidence.stillCurrent(id,code,p.getLong("apk_job",-1),p.getLong("apk_code",-1),cachedReleaseCode)||!UpdateEvidence.fresh(releaseVerifiedAt,SystemClock.elapsedRealtime(),code,cachedReleaseCode,updateChecking)){AutoUpdateInstaller.abandon(this,session);return;}
                 try{AutoUpdateInstaller.commit(this,session,code);showUpdateState("Verified update submitted to Android",true);}
@@ -3247,5 +3247,5 @@ public final class MainActivity extends Activity {
     private void startGenerationProtection(){if(!foreground)return;try{startForegroundService(new Intent(this,GenerationService.class));log("Generation foreground service requested");}catch(Exception e){log("Foreground generation protection unavailable: "+e.getClass().getSimpleName());}}
     private void stopGenerationProtection(){try{stopService(new Intent(this,GenerationService.class));}catch(Exception ignored){}}
     private void stopEngine(){Process p=engine;if(p!=null){lastStoppedEngine=p;p.destroyForcibly();}engine=null;activeModelFile=null;ready=false;}
-    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();chatCheckpoints.close();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;cancelCurationCall();stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();selfTestWorker.shutdown();chatDeletionWorker.shutdown();imageWorker.shutdownNow();previewWorker.shutdownNow();knowledgeReader.shutdownNow();navigationReader.shutdownNow();diagnosticWriter.shutdownNow();defectReader.shutdownNow();defectUploader.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){log("Activity destroyed · generating="+generating+" · finishing="+isFinishing()+" · changingConfig="+isChangingConfigurations());saveChats();chatCheckpoints.close();if(backupPassword!=null)Arrays.fill(backupPassword,'\0');closed=true;cancelCurationCall();stopGenerationProtection();cancelDictation();speechSession++;ui.removeCallbacksAndMessages(null);if(speech!=null)speech.destroy();if(tts!=null){tts.stop();tts.shutdown();tts=null;}stopEngine();if(active!=null)active.disconnect();worker.shutdownNow();selfTestWorker.shutdown();chatDeletionWorker.shutdown();imageWorker.shutdownNow();previewWorker.shutdownNow();knowledgeReader.shutdownNow();navigationReader.shutdownNow();diagnosticWriter.shutdownNow();defectReader.shutdownNow();defectUploader.shutdownNow();BackgroundUpdateWorker.activityStaging(false);BackgroundUpdateWorker.activityStopped();BackgroundUpdateWorker.schedule(this,true);super.onDestroy();}
 }
